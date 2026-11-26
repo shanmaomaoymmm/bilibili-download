@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/bili-core",
     "packages/native",
+    "apps/desktop/src-tauri",
 ]
 
 [workspace.package]

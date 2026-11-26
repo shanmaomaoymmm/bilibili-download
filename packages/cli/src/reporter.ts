@@ -1,5 +1,6 @@
 import * as readline from 'node:readline';
 import type { Reporter } from '@bili/core';
+import { coverDisplay, type InspectResult } from '@bili/core';
 
 /** 人类可读终端输出。 */
 export class TerminalReporter implements Reporter {
@@ -16,6 +17,27 @@ export class TerminalReporter implements Reporter {
     const line = prefix[level] + message;
     if (level === 'error') console.error(line);
     else console.log(line);
+  }
+
+  data(payload: Record<string, unknown>): void {
+    if (payload.type === 'info' && payload.result) {
+      if (this.jsonMode) {
+        // Tauri 调用：原样输出，图像数据（封面 URL）保留原值供 GUI 渲染
+        process.stdout.write(JSON.stringify(payload) + '\n');
+        return;
+      }
+      // 命令行调用：图像数据换成文件名/哈希，不把 URL/图片塞进终端
+      const result = payload.result as InspectResult;
+      if (result.kind === 'video') {
+        const safe = { ...result, pic: coverDisplay(result.pic) };
+        console.log(JSON.stringify(safe, null, 2));
+      } else {
+        console.log(JSON.stringify(result, null, 2));
+      }
+      return;
+    }
+    if (this.jsonMode) process.stdout.write(JSON.stringify(payload) + '\n');
+    else console.log(JSON.stringify(payload, null, 2));
   }
 
   progress(current: number, total: number, label?: string): void {

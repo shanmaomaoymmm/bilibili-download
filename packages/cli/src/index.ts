@@ -85,6 +85,25 @@ program
   .action(makeRun('series'));
 
 program
+  .command('info <target>')
+  .description('解析视频/UP主/合集信息，不下载（GUI 用于填充下载表单）')
+  .action(async (target: string) => {
+    const opts = { ...program.opts() };
+    const reporter = new TerminalReporter(!!opts.json);
+    try {
+      await run('info', [target], { maxPages: opts.maxPages }, reporter);
+      if (opts.json) {
+        process.stdout.write(JSON.stringify({ type: 'done', command: 'info' }) + '\n');
+      }
+    } catch (e: any) {
+      const msg = e?.message || String(e);
+      reporter.log(msg, 'error');
+      if (opts.json) process.stdout.write(JSON.stringify({ type: 'error', message: msg }) + '\n');
+      process.exitCode = 1;
+    }
+  });
+
+program
   .command('login')
   .description('扫码登录并保存 Cookie')
   .action(async (opts: any) => {

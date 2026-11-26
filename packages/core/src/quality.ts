@@ -98,6 +98,11 @@ export function qualityCandidates(choice: QualityChoice): number[] {
   return out;
 }
 
+/** qn 代码 → 档位 token（用于解析结果里把实际流映射到可选档位）。 */
+export function qnToToken(qn: number): QualityToken | undefined {
+  return QN_TO_TOKEN[qn];
+}
+
 /** 便于日志展示的档位名称。 */
 export function qualityLabel(choice: QualityChoice): string {
   if (choice.mode === 'auto') return '自动最高';

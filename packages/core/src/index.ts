@@ -9,6 +9,10 @@ import { downloadDir } from './config';
 import { parseQuality } from './quality';
 import { parseCodecs } from './codec';
 import type { Codec } from './codec';
+import { inspect } from './inspect';
+
+export { inspect, coverDisplay } from './inspect';
+export type { InspectResult, InspectVideo, InspectList, InspectItem } from './inspect';
 
 export * from './types';
 export { parseQuality, qualityCandidates, qualityLabel, QUALITY_TOKENS } from './quality';
@@ -72,6 +76,14 @@ export async function run(
   }
 
   switch (command) {
+    case 'info': {
+      if (inputs.length === 0) throw new Error('请提供输入: info <视频链接|BV号|用户空间|合集>');
+      const api = new BiliApi(loadCookies());
+      const result = await inspect(inputs[0], api, options.maxPages || 100);
+      reporter.data({ type: 'info', result });
+      return { auth: { state: { isLogin: false }, mode: 'guest' } };
+    }
+
     case 'config': {
       if (inputs.length === 0) {
         reporter.log(JSON.stringify(loadConfig(), null, 2));

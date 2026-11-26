@@ -6,6 +6,7 @@ import {
 import type { LoginState, VideoRef } from '../types';
 import { parseCodecs } from '../codec';
 import type { Codec } from '../codec';
+import { qnToToken } from '../quality';
 
 /** 风控错误码。 */
 const RISK_CODES = new Set([-352, -403, -412, -799]);
@@ -16,7 +17,25 @@ export interface VideoInfo {
   title: string;
   owner: string;
   ownerMid: number;
+  pic: string;
   pages: Array<{ page: number; cid: number; part: string; duration: number }>;
+}
+
+/** 单个分 P 探测结果：可用清晰度档位、编码、预估大小。 */
+export interface PageInspection {
+  page: number;
+  cid: number;
+  part: string;
+  duration: number;
+  /** 可用清晰度档位 token（如 360/480/720/1080/1080+/4k），从实际流推导。 */
+  qualities: string[];
+  /** 可用编码（avc/hevc/av1）。 */
+  codecs: Codec[];
+  /** 最高档视频流 + 音频流的合并预估大小（MB），用于列表展示。 */
+  sizeMB: number;
+  width?: number;
+  height?: number;
+  frameRate?: string;
 }
 
 export interface PlayUrlInfo {
@@ -151,12 +170,74 @@ export class BiliApi {
       title: d.title,
       owner: d.owner?.name || '未知作者',
       ownerMid: d.owner?.mid || 0,
+      pic: d.pic || '',
       pages: (d.pages || []).map((p: any) => ({
         page: p.page,
         cid: p.cid,
         part: p.part || d.title,
         duration: p.duration || 0,
       })),
+    };
+  }
+
+  /**
+   * 探测单个分 P 的可用清晰度、编码与预估大小。
+   * 复用 playurl(fnval=4048) 的原始 dash 流，不下载任何内容。
+   */
+  async inspectPage(bvid: string, page: VideoInfo['pages'][number]): Promise<PageInspection> {
+    const url =
+      `https://api.bilibili.com/x/player/playurl?bvid=${encodeURIComponent(bvid)}` +
+      `&cid=${page.cid}&qn=127&fnval=4048&fnver=0&fourk=1`;
+    const r = await getJson(url, {
+      headers: this.authHeaders(`https://www.bilibili.com/video/${bvid}/`),
+    });
+    if (r.code !== 0 || !r.data) {
+      throw new Error(`分 P 探测失败 ${bvid} p${page.page}: ${r.code} ${r.message}`);
+    }
+    const d = r.data;
+    const vids: any[] = (d.dash?.video || []).filter(
+      (v: any) => (Number(v.id) || 0) > 0 && (v.baseUrl || v.base_url)
+    );
+    const audio: any[] = d.dash?.audio || [];
+
+    // 可用档位 token（去重、按档位顺序）
+    const tokenOrder = ['360', '480', '720', '1080', '1080+', '4k'];
+    const qset = new Set<string>();
+    for (const v of vids) {
+      const t = qnToToken(Number(v.id));
+      if (t) qset.add(t);
+    }
+    const qualities = tokenOrder.filter((t) => qset.has(t));
+
+    // 可用编码：所有流里出现的 codecid/codecs
+    const cset = new Set<Codec>();
+    for (const v of vids) {
+      const c = streamCodec(v);
+      if (c) cset.add(c);
+    }
+    const codecs = (['avc', 'hevc', 'av1'] as Codec[]).filter((c) => cset.has(c));
+
+    // 取最高档、码率最高的视频流估算大小：带宽(bps) × 秒 / 8 / 1024 / 1024
+    const best = [...vids].sort((a, b) => {
+      const QA: Record<string, number> = { '360': 16, '480': 32, '720': 74, '1080': 116, '1080+': 120, '4k': 126 };
+      const qa = qnToToken(Number(a.id)), qb = qnToToken(Number(b.id));
+      return (QA[qb || ''] || 0) - (QA[qa || ''] || 0) || (b.bandwidth || 0) - (a.bandwidth || 0);
+    })[0];
+    const audioBps = audio.length ? Math.max(...audio.map((a: any) => Number(a.bandwidth) || 0)) : 0;
+    const videoBps = Number(best?.bandwidth) || 0;
+    const sizeMB = Math.round(((videoBps + audioBps) * page.duration) / 8 / 1024 / 1024);
+
+    return {
+      page: page.page,
+      cid: page.cid,
+      part: page.part,
+      duration: page.duration,
+      qualities,
+      codecs,
+      sizeMB,
+      width: best?.width,
+      height: best?.height,
+      frameRate: best?.frameRate || best?.frame_rate,
     };
   }
 

@@ -3,6 +3,8 @@ import type { Codec } from './codec';
 /** 统一的日志/交互通道。CLI 打到终端，Tauri 转发到前端。 */
 export interface Reporter {
   log(message: string, level?: 'info' | 'warn' | 'error' | 'success'): void;
+  /** 输出结构化数据（解析结果）。GUI 的 NDJSON 模式直接转发给前端。 */
+  data(payload: Record<string, unknown>): void;
   progress(current: number, total: number, label?: string): void;
   /** 需要用户选择时调用；CLI 读 stdin，GUI 弹窗。返回选择的序号(1-based)或文本。 */
   ask(question: string, options: string[]): Promise<number>;

@@ -1,6 +1,6 @@
 # bilibili-download
 
-可移植的 B 站下载命令行工具：TypeScript 处理业务逻辑，Rust 处理下载与音视频合成，预留 Tauri + Vue 图形界面。
+可移植的 B 站下载工具：TypeScript 处理业务逻辑，Rust 处理下载与音视频合成，提供命令行与 Tauri + Vue 图形界面（Windows 11 Fluent / Mica）。
 
 ## 快速开始
 
@@ -21,6 +21,23 @@ node packages/cli/dist/index.js login
 ```
 
 首次运行未登录时会显示二维码，可选择扫码登录或游客模式。游客模式最高约 480P，充电/大会员视频不可下载。
+
+## 图形界面
+
+```bash
+# 开发模式（Vite + Tauri，需先按上面步骤构建 CLI）
+pnpm --filter @bili/desktop tauri dev
+
+# 仅预览前端
+pnpm --filter @bili/desktop dev
+```
+
+桌面端与 CLI 共用 `data/config.json` 和 `data/state.json`，支持：
+
+- Windows 11 原生 Mica 云母材质、自定义标题栏、浅色/深色主题切换
+- 视频 / UP 主 / 合集三种任务类型，清晰度档位与 AVC→HEVC→AV1 编码优先级
+- 实时下载日志与进度、队列管理、设置面板
+- 通过 Tauri 命令调用同一套 CLI（NDJSON 事件流），可随时取消任务
 
 ## 依赖
 

@@ -5,6 +5,7 @@ node_modules/
 # build artifacts
 dist/
 target/
+apps/desktop/src-tauri/gen/
 *.node
 *.dll
 *.lib
@@ -30,6 +31,15 @@ tests/
 
 # temporary browser automation profile (may contain login state)
 .chrome-profile/
+
+# UI verification artifacts (local only)
+/*.png
+scripts/capture_two.py
+scripts/capture_window.py
+scripts/focus_window.py
+scripts/input_bvid.py
+scripts/verify_split.py
+scripts/verify_ui.py
 
 # workspace memory (local only)
 .workbuddy/
