@@ -13,8 +13,10 @@ apps/desktop/src-tauri/gen/
 *.pdb
 
 # runtime state (portable, local only)
-data/
-download/
+# 注意：只忽略仓库根目录的运行时目录，不能写成 data/ 或 download/，
+# 否则会误伤源码里的同名目录（如 apps/desktop/src/components/download/）。
+/data/
+/download/
 *.mp4
 *.m4s
 *.part
