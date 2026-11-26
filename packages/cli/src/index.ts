@@ -14,6 +14,7 @@ program
   .option('-c, --concurrency <n>', '并发数', parseInt)
   .option('-q, --quality <n>', '清晰度代码（0=自动最高）', parseInt)
   .option('--all-pages', '下载多 P 视频的全部分 P')
+  .option('-p, --pages <spec>', '选择下载项：合集按视频序号、单BV按分P号，如 4,5,6 / 4-6 / 4,5(2)')
   .option('--dry-run', '只解析不下载')
   .option('--guest', '跳过登录提示，以游客模式运行')
   .option('--json', '输出 NDJSON（供 GUI 消费）')
@@ -29,6 +30,7 @@ function makeRun(command: string) {
       concurrency: opts.concurrency,
       quality: opts.quality,
       allPages: opts.allPages,
+      pages: opts.pages,
       dryRun: opts.dryRun,
       guest: opts.guest,
       maxPages: opts.maxPages,

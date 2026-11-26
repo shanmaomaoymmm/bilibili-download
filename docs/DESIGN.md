@@ -132,7 +132,19 @@ bili-dl login
 bili-dl config [key] [value]
 ```
 
-全局选项：`-d/--dir`、`-c/--concurrency`、`-q/--quality`、`--all-pages`、`--dry-run`、`--guest`、`--json`、`--max-pages`。
+全局选项：`-d/--dir`、`-c/--concurrency`、`-q/--quality`、`-p/--pages`、`--all-pages`、`--dry-run`、`--guest`、`--json`、`--max-pages`。
+
+### -p 选择语法
+
+`packages/core/src/scheduler/selection.ts` 解析，统一模型为「选择器列表」，每项 `{ from, to, pages? }`，支持列表、范围与括号混合：`4,5,6` / `4-6` / `4(1,3-5)` / `4,5(2)` / `4-6(2)`。按顶层逗号切分（忽略括号内逗号），括号未闭合、范围倒置、序号为 0 均报错。
+
+应用规则（`runDownload`）：
+- 集合来源（user/season/series 的 `VideoRef` 带 `collection` 与 `index`）：`selectedIndices` 按序号筛选视频；`pagesForIndex` 取该序号括号内的分 P 覆盖，无括号则全部分 P。
+- 单 BV：选择序号即分 P 号，过滤视频实际分 P。
+- 无 `-p`：默认全下（全部分 P / 全部视频）；URL 带 `?p=N` 时仅下该 P。
+- 越界分 P 自动忽略并告警。
+
+实测：合集 `-p 4,5(2)` 精确选中第 4 项（全部 P）与第 5 项（第 2 P）；系列 `-p 4-6` 选中 3 项；多 P BV `-p 5-6` 在干净目录只产出第 5、6 P 两个文件。
 
 ### 构建
 

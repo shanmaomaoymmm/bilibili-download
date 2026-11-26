@@ -19,6 +19,8 @@ export interface RunOptions {
   dryRun?: boolean;
   guest?: boolean;
   maxPages?: number;
+  /** -p 选择语法：合集按视频序号、单 BV 按分 P 号。如 "4,5,6" / "4-6" / "4,5(2)"。 */
+  pages?: string;
 }
 
 export interface RunResult {
@@ -93,6 +95,7 @@ export async function run(
         downdir: downloadDir(cfg, options.dir),
         allPages: options.allPages,
         dryRun: options.dryRun,
+        pages: options.pages,
       });
       return { auth, outcome, refs: refs.length };
     }

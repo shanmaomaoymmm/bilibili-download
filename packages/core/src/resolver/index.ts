@@ -75,7 +75,7 @@ async function resolveUser(api: BiliApi, input: string, maxPages = 100): Promise
     if (vlist.length === 0 || pn * ps >= count) break;
   }
   const collection = { kind: 'user' as const, name: ownerName || String(mid), id: mid };
-  return out.map((r) => ({ ...r, collection }));
+  return out.map((r, i) => ({ ...r, collection, index: i + 1 }));
 }
 
 /** 合集：x/polymer/web-space/seasons_archives_list（实测直连可用）。 */
@@ -117,7 +117,7 @@ async function resolveSeason(api: BiliApi, input: string): Promise<VideoRef[]> {
     name: seasonName || String(seasonId),
     id: seasonId,
   };
-  return out.map((r) => ({ ...r, collection }));
+  return out.map((r, i) => ({ ...r, collection, index: i + 1 }));
 }
 
 /** 系列/播放列表：x/series/archives（实测直连可用）。 */
@@ -163,7 +163,7 @@ async function resolveSeries(api: BiliApi, input: string): Promise<VideoRef[]> {
     pn++;
   }
   const collection = { kind: 'series' as const, name: seriesName, id: seriesId };
-  return out.map((r) => ({ ...r, collection }));
+  return out.map((r, i) => ({ ...r, collection, index: i + 1 }));
 }
 
 /** 统一解析入口。 */

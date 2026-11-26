@@ -69,6 +69,8 @@ export interface VideoRef {
   source?: 'video' | 'user' | 'season' | 'series';
   /** 集合归属：来自 user/season/series 时填充，用于分组目录。 */
   collection?: CollectionMeta;
+  /** 在集合中的序号（1-based）；单 BV 为 1。用于 -p 按序号筛选。 */
+  index?: number;
 }
 
 /** 下载任务状态。 */

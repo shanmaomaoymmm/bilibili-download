@@ -35,11 +35,41 @@ node packages/cli/dist/index.js login
 | `-d, --dir <path>` | 下载目录，默认 `./download` |
 | `-c, --concurrency <n>` | 并发数，默认 2 |
 | `-q, --quality <n>` | 清晰度，0 = 自动取最高 |
-| `--all-pages` | 下载多 P 视频全部分 P |
+| `-p, --pages <spec>` | 选择下载项（见下方语法），不加默认全下 |
+| `--all-pages` | 兼容旧用法；现在不加 `-p` 也默认全下 |
 | `--dry-run` | 只解析不下载 |
 | `--guest` | 跳过登录提示 |
 | `--json` | NDJSON 输出（供 GUI 消费） |
 | `--max-pages <n>` | 用户空间最多翻页数 |
+
+## 选择下载项（-p）
+
+`-p` 语法（序号从 1 开始）：
+
+| 写法 | 含义 |
+|---|---|
+| `4` | 单个 |
+| `4,5,6` | 列表 |
+| `4-6` | 连续范围 |
+| `4(2)` | 第 4 项的第 2 分 P |
+| `4(1,3-5)` | 第 4 项的第 1、3、4、5 分 P |
+| `4,5(2)` | 第 4 项全部分 P + 第 5 项的第 2 分 P |
+| `4-6(2)` | 第 4~6 项各自第 2 分 P |
+
+语义随命令变化：
+
+- `season` / `series` / `user`：序号是**视频在列表中的位置**，括号是该视频的分 P。例：下载合集第 4、5、6 个视频 `-p 4-6`；下载第 4 个视频全部分 P + 第 5 个视频的第 2 P `-p 4,5(2)`。
+- `video`（单 BV）：序号是**分 P 号**。例：下载第 4、5、6 P `-p 4-6`。
+- 不加 `-p`：默认全下（合集下全部视频、多 P 视频下全部分 P）。
+
+```bash
+node packages/cli/dist/index.js season <合集链接> -p 4-6
+node packages/cli/dist/index.js season <合集链接> -p '4,5(2)'
+node packages/cli/dist/index.js video BV1VV4y1U7Kn -p 4-6
+node packages/cli/dist/index.js series <系列链接> -p 4-6 --dry-run   # 先看选中的是哪些
+```
+
+不存在的分 P 会被自动忽略并提示；`-p` 指定的序号超出集合范围时，只下载范围内存在的视频。
 
 ## 下载目录结构
 

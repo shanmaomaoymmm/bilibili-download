@@ -6,6 +6,9 @@ import { cookieHeader, UA } from '../bili/client';
 import { Config, Reporter, TaskState, VideoRef } from '../types';
 import { TMP_DIR, STATE_FILE, ensureLayout } from '../paths';
 import { renderName, renderCollectionDir, renderMultiPageDir } from './naming';
+import {
+  parseSelection, selectedIndices, pagesForIndex, selectionPreview,
+} from './selection';
 import { loadNative } from '../engine';
 import { loadCookies } from '../auth';
 
@@ -195,48 +198,93 @@ export async function runDownload(
   refs: VideoRef[],
   cfg: Config,
   reporter: Reporter,
-  opts: { downdir: string; allPages?: boolean; dryRun?: boolean }
+  opts: { downdir: string; allPages?: boolean; dryRun?: boolean; pages?: string }
 ): Promise<DownloadOutcome> {
   ensureLayout();
   const downdir = opts.downdir;
   fs.mkdirSync(downdir, { recursive: true });
   const states = loadState();
   const api = new BiliApi(loadCookies());
+  const selection = parseSelection(opts.pages);
+  if (selection) reporter.log(`选择 -p ${selectionPreview(selection)}`);
+
+  // 按选择过滤集合来源的视频
+  const selectedIdx = selection ? new Set(selectedIndices(selection)) : null;
+  const activeRefs = selectedIdx
+    ? refs.filter((r) => {
+        // 集合来源按 index 筛选；单 BV（无 collection）只有一项，不按序号过滤，
+        // 其 selection 的序号在下面当作分 P 号使用。
+        if (!r.collection) return true;
+        return selectedIdx.has(r.index || 1);
+      })
+    : refs;
 
   if (opts.dryRun) {
-    reporter.log(`[dry-run] 共 ${refs.length} 个视频，目标根目录 ${downdir}`);
+    reporter.log(`[dry-run] 选中 ${activeRefs.length} 个视频，目标根目录 ${downdir}`);
+    if (selection) reporter.log(`  -p ${selectionPreview(selection)}`);
     const groups = new Map<string, number>();
-    for (const r of refs) {
+    for (const r of activeRefs) {
       const g = r.collection
         ? renderCollectionDir(cfg, r.collection)
         : '(单视频根目录，多 P 时按模板建子目录)';
       groups.set(g, (groups.get(g) || 0) + 1);
+      const idx = r.collection ? `[${r.index}] ` : '';
+      const chosen = selection && r.collection ? pagesForIndex(selection, r.index || 1) : undefined;
+      const pageHint = chosen ? ` 分P:${chosen.join(',')}` : '';
+      reporter.log(`  ${idx}${r.bvid}  ${(r.title || '').slice(0, 24)}${pageHint}`);
     }
+    reporter.log('目录分组：');
     for (const [g, n] of groups) reporter.log(`  [目录] ${g}  (${n} 个)`);
-    return { total: refs.length, ok: 0, skipped: 0, failed: 0, files: [] };
+    return { total: activeRefs.length, ok: 0, skipped: 0, failed: 0, files: [] };
   }
 
   const outcome: DownloadOutcome = { total: 0, ok: 0, skipped: 0, failed: 0, files: [] };
 
   // 先解析每个视频的详情与分 P
   const tasks: Array<{ ref: VideoRef; info: VideoInfo; pages: number[]; targetDir: string }> = [];
-  for (let i = 0; i < refs.length; i++) {
-    const ref = refs[i];
+  for (let i = 0; i < activeRefs.length; i++) {
+    const ref = activeRefs[i];
     try {
       const info = await api.videoInfo(ref.bvid);
-      let pages = info.pages.map((p) => p.page);
-      if (opts.allPages ?? cfg.allPages) {
-        // 全部分 P
+      const allPages = info.pages.map((p) => p.page);
+      let pages: number[];
+
+      if (selection && ref.collection) {
+        // 集合来源：括号里的分 P 覆盖；无括号则全部分 P
+        const chosen = pagesForIndex(selection, ref.index || 1);
+        pages = chosen
+          ? allPages.filter((p) => chosen.includes(p))
+          : allPages;
+      } else if (selection && !ref.collection) {
+        // 单 BV：selection 的序号即分 P 号
+        const chosen = selectedIndices(selection);
+        pages = allPages.filter((p) => chosen.includes(p));
+      } else if (ref.page) {
+        // URL 里 ?p=N 指定单个分 P
+        pages = [ref.page];
       } else {
-        pages = ref.page ? [ref.page] : [1];
+        // 未提供 -p：默认全部分 P
+        pages = allPages;
       }
+
+      // 校验：分 P 号必须在视频实际分 P 范围内
+      const valid = pages.filter((p) => allPages.includes(p));
+      if (valid.length < pages.length) {
+        reporter.log(
+          `${ref.bvid} 忽略不存在的分 P: ${pages.filter((p) => !allPages.includes(p)).join(',')}`,
+          'warn'
+        );
+      }
+      pages = valid;
+      if (pages.length === 0) continue;
+
       const targetDir = resolveTargetDir(cfg, ref, info, downdir);
       tasks.push({ ref, info, pages, targetDir });
     } catch (e: any) {
       reporter.log(`解析失败 ${ref.bvid}: ${e?.message || e}`, 'error');
       outcome.failed++;
     }
-    if ((i + 1) % 20 === 0) reporter.log(`已解析 ${i + 1}/${refs.length}`);
+    if ((i + 1) % 20 === 0) reporter.log(`已解析 ${i + 1}/${activeRefs.length}`);
   }
 
   outcome.total = tasks.reduce((n, t) => n + t.pages.length, 0);
