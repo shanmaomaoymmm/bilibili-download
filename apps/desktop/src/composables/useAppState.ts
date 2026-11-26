@@ -48,7 +48,8 @@ const concurrency = ref(2);
 const cacheMB = ref(256);
 const force = ref(false);
 const allPages = ref(false);
-const downloadDir = ref('E:\\下载\\bilibili');
+// 占位默认值与 core 的 DEFAULT_CONFIG 保持一致；真实值在 onMounted 时由 read_config 覆盖。
+const downloadDir = ref('./download');
 const running = ref(false);
 const logs = ref<Array<{ level: string; text: string }>>([]);
 const toast = ref('');
