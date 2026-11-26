@@ -5,3 +5,5 @@ packages:
 # 否则全新环境首次 `pnpm install` 会以 ERR_PNPM_IGNORED_BUILDS 失败。
 allowBuilds:
   esbuild: true
+minimumReleaseAgeExclude:
+  - '@fluentui/web-components@3.2.5'

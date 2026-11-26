@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useAppState } from '../../composables/useAppState';
 import FluentIcon from '../FluentIcon.vue';
+import FluentInput from '../FluentInput.vue';
 
 const { kind, target, inspecting, doInspect, history, useHistory, formatTime } = useAppState();
 
@@ -29,19 +30,14 @@ function kindIcon(k: string): string {
     <div class="hero-body">
           <label class="input-label">{{ inputLabel }}</label>
           <div class="parse-row">
-            <div class="field input-large">
-              <FluentIcon name="link" :size="18" />
-              <input
-                v-model="target"
-                :placeholder="inputPlaceholder"
-                @keyup.enter="doInspect"
-              />
-          <button class="btn small ghost" @click="target = ''">清空</button>
-        </div>
-        <button class="btn primary parse-btn" :disabled="inspecting" @click="doInspect">
-          <FluentIcon name="search" :size="16" /> {{ inspecting ? '解析中…' : '解析' }}
-        </button>
-      </div>
+            <div class="input-large">
+              <FluentInput v-model="target" :placeholder="inputPlaceholder" @enter="doInspect" />
+            </div>
+            <fluent-button appearance="subtle" size="small" @click="target = ''">清空</fluent-button>
+          </div>
+          <fluent-button class="parse-btn" appearance="primary" :disabled="inspecting" @click="doInspect">
+            <FluentIcon slot="start" name="search" :size="16" /> {{ inspecting ? '解析中…' : '解析' }}
+          </fluent-button>
 
       <!-- 历史记录并入解析面板，无独立卡片 -->
       <div class="history-inline">
@@ -73,9 +69,10 @@ function kindIcon(k: string): string {
   display: flex;
   gap: 12px;
 
-  .input-large { flex: 1; min-width: 0; }
+  .input-large { flex: 1; min-width: 0; display: flex; }
+  fluent-button { flex: none; align-self: center; }
 }
-.parse-btn { height: 48px; padding: 0 24px; font-size: 14px; flex: none; }
+.parse-btn { height: 48px; flex: none; }
 .history-inline {
   margin-top: 24px;
   flex: 1;

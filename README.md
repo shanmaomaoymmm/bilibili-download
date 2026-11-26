@@ -35,6 +35,7 @@ pnpm --filter @bili/desktop dev
 桌面端与 CLI 共用 `data/config.json` 和 `data/state.json`，支持：
 
 - Windows 11 原生 Mica 云母材质、自定义标题栏、浅色/深色主题切换
+- 交互控件使用微软官方 Fluent UI Web Components（按钮、复选框、开关、下拉、选项卡等），主题随明暗切换同步（实现细节与文档避坑见 `docs/GUI-DESIGN.md` 第 8 节）
 - 视频 / UP 主 / 合集三种任务类型，均走「解析 → 选择 → 下载」；清晰度档位与 AVC→HEVC→AV1 编码优先级（可拖拽排序）
 - 解析后按列表勾选视频，多 P 视频支持分 P 多选（对应 CLI 的 `-p "1(1,2),3(2)"` 语法）
 - 左上角显示当前登录用户头像/昵称，点击可跳转 B 站主页；未登录点击弹出扫码登录窗口（与 CLI 共用登录流程）

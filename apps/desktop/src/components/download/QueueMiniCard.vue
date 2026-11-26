@@ -12,7 +12,7 @@ const { tasks, nav, activeCount, doneCount, overall, concurrency, cacheMB } = us
         <h2 class="section-title">下载队列</h2>
         <p class="section-sub tiny">{{ activeCount }} 个进行中 · {{ doneCount }} 个已完成</p>
       </div>
-      <button class="btn small ghost" @click="nav = 'queue'">全部 <FluentIcon name="chevron" :size="12" /></button>
+      <fluent-button size="small" appearance="subtle" @click="nav = 'queue'">全部 <FluentIcon slot="end" name="chevron" :size="12" /></fluent-button>
     </div>
     <div class="mini-stats">
       <div class="stat"><span class="stat-num">{{ overall }}%</span><span class="tiny muted">整体进度</span></div>

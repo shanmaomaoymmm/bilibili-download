@@ -155,19 +155,42 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 
 列表项里的清晰度 / 编码下拉目前为只读展示，单项下载跟随右侧批量栏参数（批量栏作为全局主控，避免单项与批量语义冲突）；分 P 下拉完全可交互。
 
-## 8. 样式体系（SCSS）
+界面效果见 [screenshot-fluent.png](./screenshot-fluent.png)（视频解析后的分 P 选择与批量操作面板，含官方 Fluent 按钮、复选框、下拉与开关）。
 
-全局样式只保留真正共用的部分，组件私有样式下沉到各自的 `<style scoped lang="scss">`：
+## 8. 样式体系（SCSS + Fluent UI Web Components）
+
+交互控件改用微软官方的 **Fluent UI Web Components**（`@fluentui/web-components` + `@fluentui/tokens`），
+卡片 / 布局 / Mica 材质仍由 SCSS 负责。组件私有样式下沉到各自的 `<style scoped lang="scss">`：
 
 | 文件 | 内容 |
 |---|---|
-| `_tokens.scss` | 主题 CSS 变量（含 `--accent-soft` 等）+ Sass 变量 / mixin（`ellipsis`、`card-surface`） |
-| `fluent.scss` | 重置、字体、全局控件（btn / field / chip / switch / badge / input） |
+| `fluent.ts` | 按需注册所用 `fluent-*` 组件；`applyFluentTheme(dark)` 用 `setTheme` 下发主题 |
+| `_tokens.scss` | 主题 CSS 变量 + Sass 变量 / mixin（`ellipsis`、`card-surface`） |
+| `fluent.scss` | 重置、字体、卡片 / 标题 / 徽标 / 工具类（控件样式已移除，交给官方组件） |
 | `layout.scss` | 页面骨架与跨组件布局（page / workspace / col / card-head / 任务条目 / path-card） |
+| `FluentInput.vue` / `FluentSelect.vue` | 把官方控件的事件模型适配成 Vue `v-model` 的薄封装 |
 
-- 组件私有样式（标题栏、导航、设置页、Toast、下载页各卡片等）已迁入对应 `.vue`；1100px 响应式规则按归属拆分到各组件或全局 layout。
-- 入口 `App.vue` 引入 `fluent.scss` 与 `layout.scss`；旧的 `fluent.css` / `layout.css` 已删除。
-- `apps/desktop/package.json` 增加 `sass` 依赖。
+### 8.1 以实际代码为准（微软文档有误，务必按此实现）
+
+按 `@fluentui/web-components@3.2.5` 与 `@fluentui/tokens@1.0.0-alpha.25` 的真实运行时源码为准（**不要信 JSDoc 注释与 `custom-elements.json`，它们已过期**）：
+
+- **注册方式**：v3 没有旧文档的 `provideFluentDesignSystem().register(...)`。改为各自 `import '@fluentui/web-components/button.js'`（内部执行 `Button.define(definition)`）。标签前缀实际为 `fluent-`。
+- **真实标签由各 `*.options.js` 的 `tagName` 常量决定**：
+  - option 是 `fluent-option`（`option.options.js`: `tagName = \`${prefix}-option\``，自 3.0.0-rc.16 / PR #36095 起）。`custom-elements.json` 与 `option.js` 的 JSDoc 里写的 `fluent-dropdown-option` 是过期残留 —— 包里根本没有 `dropdown-option/` 目录，运行时不存在这个自定义元素；误用会得到无样式、无 `value` 属性的未升级元素，直接让下拉框失效。
+  - textarea 是 `fluent-textarea`（`textarea.options.js`），不是 JSDoc 里的 `fluent-text-area`。
+  - 本项目模板实际用到：`fluent-button`、`fluent-toggle-button`、`fluent-checkbox`、`fluent-switch`、`fluent-text-input`、`fluent-dropdown` + `fluent-listbox` + `fluent-option`、`fluent-tablist` + `fluent-tab`。
+- **按钮 appearance** 实际取值为 `primary` / `outline` / `subtle` / `transparent`，**没有** `accent`。
+- **主题**：`setTheme(theme, node?)` 接受扁平对象，把每个 key 写成 `--<key>` CSS 变量（经 adoptedStyleSheets，能穿透 shadow DOM）。明暗主题对象用 `@fluentui/tokens` 的 `webLightTheme` / `webDarkTheme`；本项目在 `applyFluentTheme` 里覆盖几个品牌色。
+- **text-input** 用 `current-value` 属性驱动，内部把 input 转成在 host 上派发的 `change`；没有 `input` 事件，故用 `FluentInput.vue` 适配。
+- **dropdown** 的 `value` 取选中 option 的 `value`，选中变化派发 `change`；用 `FluentSelect.vue` 适配 `v-model`。两个必须注意的点（源码 `dropdown.base.js` / `listbox.js`）：
+  1. 下拉的默认 slot 只接受一个 `<fluent-listbox>`（`slotchangeHandler` 用 `assignedElements().find(isListbox)`），因此 options 必须包在 `fluent-listbox` 里，且 `listbox.js` 要单独注册；直接把 option 放到 dropdown 下不会建立 listbox，`selectedOptions` 恒为空。
+  2. 控件显示文本来自 `selectedOptions`（被选中 option 的 `text`），而 `:value` 写到 host 上只映射到 `initialValue`（button 型下拉不读取它）；必须在匹配的 `<fluent-option>` 上绑定 `:selected.prop="..."`，控件才会显示当前值，否则一片空白。
+- **tablist** 用 `activeid` 同步选中项，`change` 事件载荷为 `activetab`。
+- **布尔属性**（checkbox/switch 的 `checked`、toggle-button 的 `pressed`）在 Vue 里用 `.prop` 绑定（`:checked.prop="..."`），保证用户交互后状态能正确回写。
+- **Vite** 需配置 `template.compilerOptions.isCustomElement = (tag) => tag.startsWith('fluent-')`，否则 Vue 会把 `fluent-*` 当未注册组件处理。
+
+明暗切换在 `toggleTheme()` 里同时更新 `data-theme`（Mica 卡片）、`applyFluentTheme`（官方控件）与窗口 `win.setTheme`。
+旧的 `.btn` / `.field` / `.chip` / `.switch` / `.segmented` 全局样式已删除。
 
 ## 9. 构建与验证
 

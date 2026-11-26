@@ -11,9 +11,9 @@ const { loginDialogOpen, qr, closeLoginDialog, refreshQr } = useAppState();
       <div class="card login-dialog">
         <div class="dialog-head">
           <h2 class="section-title">扫码登录 B 站</h2>
-          <button class="btn icon small" title="关闭" @click="closeLoginDialog">
+          <fluent-button class="dialog-close" size="small" appearance="subtle" icon-only title="关闭" @click="closeLoginDialog">
             <FluentIcon name="close" :size="14" />
-          </button>
+          </fluent-button>
         </div>
 
         <div class="qr-wrap">
@@ -27,8 +27,8 @@ const { loginDialogOpen, qr, closeLoginDialog, refreshQr } = useAppState();
         <p class="section-sub">使用手机 B 站 App 扫描二维码，并在手机上确认登录。</p>
 
         <div class="dialog-actions">
-          <button class="btn small" @click="refreshQr">刷新二维码</button>
-          <button class="btn small primary" @click="closeLoginDialog">完成</button>
+          <fluent-button size="small" @click="refreshQr">刷新二维码</fluent-button>
+          <fluent-button size="small" appearance="primary" @click="closeLoginDialog">完成</fluent-button>
         </div>
       </div>
     </div>

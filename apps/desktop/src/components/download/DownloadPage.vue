@@ -19,21 +19,15 @@ const { kind, inspectResult, switchKind, resetInspect } = useAppState();
 
     <!-- 解析后统一改为后退按钮；解析前显示三类选项卡 -->
     <div v-if="inspectResult" class="back-bar">
-      <button class="btn small" @click="resetInspect">
-        <FluentIcon name="back" :size="15" /> 返回
-      </button>
+      <fluent-button size="small" @click="resetInspect">
+        <FluentIcon slot="start" name="back" :size="15" /> 返回
+      </fluent-button>
     </div>
-    <div v-else class="mode-tabs">
-      <button :class="{ active: kind === 'video' }" @click="switchKind('video')">
-        <FluentIcon name="film" :size="16" /> 视频（BV 号）
-      </button>
-      <button :class="{ active: kind === 'user' }" @click="switchKind('user')">
-        <FluentIcon name="people" :size="16" /> UP 主
-      </button>
-      <button :class="{ active: kind === 'season' }" @click="switchKind('season')">
-        <FluentIcon name="collection" :size="16" /> 合集
-      </button>
-    </div>
+    <fluent-tablist v-else class="mode-tabs" :activeid="kind" @change="switchKind(($event.target as any).activetab?.id ?? kind)">
+      <fluent-tab id="video"><FluentIcon slot="start" name="film" :size="16" /> 视频（BV 号）</fluent-tab>
+      <fluent-tab id="user"><FluentIcon slot="start" name="people" :size="16" /> UP 主</fluent-tab>
+      <fluent-tab id="season"><FluentIcon slot="start" name="collection" :size="16" /> 合集</fluent-tab>
+    </fluent-tablist>
 
     <!-- 形态一：解析前（三类共用输入框 + 统一历史记录） -->
     <div v-if="!inspectResult" class="workspace single">
@@ -47,37 +41,14 @@ const { kind, inspectResult, switchKind, resetInspect } = useAppState();
 
 <style scoped lang="scss">
 .mode-tabs {
-  display: flex;
-  gap: 4px;
-  padding: 4px;
-  margin-bottom: 16px;
-  width: fit-content;
-  background: var(--field);
-  border: 1px solid var(--stroke);
-  border-radius: 9px;
+  display: block;
+  margin-bottom: 12px;
 
-  button {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 32px;
-    padding: 0 14px;
-    border-radius: 7px;
-    font-size: 12.5px;
-    color: var(--text-2);
-
-    &:hover { background: var(--hover); }
-    &.active {
-      background: var(--card-strong);
-      color: var(--accent);
-      font-weight: 600;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-    }
+  fluent-tab {
+    min-width: 96px;
   }
 }
 .back-bar {
   margin-bottom: 16px;
-
-  .btn { background: var(--field); border: 1px solid var(--stroke-strong); }
 }
 </style>

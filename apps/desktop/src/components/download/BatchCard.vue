@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { QUALITY_OPTIONS, useAppState } from '../../composables/useAppState';
 import FluentIcon from '../FluentIcon.vue';
+import FluentSelect from '../FluentSelect.vue';
 
 const {
   batchQuality, codecOrder, dragCodec, force, running, downloadDir,
@@ -26,12 +27,7 @@ const handleStart = () => (isList() ? startListBatchDownload() : startBatchDownl
     </div>
     <div class="batch-body">
       <label class="input-label">清晰度</label>
-      <div class="field">
-        <select v-model="batchQuality">
-          <option v-for="q in QUALITY_OPTIONS" :key="q.value" :value="q.value">{{ q.label }}</option>
-        </select>
-        <FluentIcon name="chevron" :size="13" />
-      </div>
+      <FluentSelect v-model="batchQuality" :options="QUALITY_OPTIONS" />
 
       <label class="input-label">编码优先级 <span class="tiny muted">左右拖动，越靠前越优先</span></label>
       <div class="codec-sort">
@@ -53,15 +49,15 @@ const handleStart = () => (isList() ? startListBatchDownload() : startBatchDownl
       </div>
 
       <label class="toggle-line batch-force">
-        <button class="switch" :class="{ on: force }" @click="force = !force"></button>
+        <fluent-switch :checked.prop="force" @change="force = ($event.target as HTMLInputElement).checked"></fluent-switch>
         <span>强制重新下载</span>
       </label>
 
       <div class="batch-actions">
-        <button v-if="running" class="btn" @click="stopDownload"><FluentIcon name="stop" :size="14" /> 停止</button>
-        <button class="btn primary" :disabled="running || selectedCount() === 0" @click="handleStart">
-          <FluentIcon name="download" :size="16" /> 开始下载（{{ selectedCount() }} {{ unitLabel() }}）
-        </button>
+        <fluent-button v-if="running" @click="stopDownload"><FluentIcon slot="start" name="stop" :size="14" /> 停止</fluent-button>
+        <fluent-button appearance="primary" :disabled="running || selectedCount() === 0" @click="handleStart">
+          <FluentIcon slot="start" name="download" :size="16" /> 开始下载（{{ selectedCount() }} {{ unitLabel() }}）
+        </fluent-button>
       </div>
     </div>
   </div>
@@ -131,7 +127,7 @@ const handleStart = () => (isList() ? startListBatchDownload() : startBatchDownl
   margin-top: auto;
   padding-top: 16px;
 
-  .btn { width: 100%; justify-content: center; }
+  fluent-button { width: 100%; }
 }
 
 @media (max-width: 1100px) {

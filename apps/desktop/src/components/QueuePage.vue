@@ -19,7 +19,7 @@ function statusLabel(status: string): string {
         <h1>任务队列</h1>
         <p class="section-sub">实时查看每个分 P 的下载与合成状态。</p>
       </div>
-      <button class="btn" @click="clearQueue"><FluentIcon name="refresh" :size="15" /> 清空队列</button>
+      <fluent-button @click="clearQueue"><FluentIcon slot="start" name="refresh" :size="15" /> 清空队列</fluent-button>
     </div>
     <div class="card queue-page-card">
       <div v-for="task in tasks" :key="task.id" class="task-row large">

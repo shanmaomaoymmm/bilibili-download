@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { CODEC_OPTIONS, useAppState } from '../../composables/useAppState';
 import type { InspectItem } from '../../types';
 import FluentIcon from '../FluentIcon.vue';
+import FluentSelect from '../FluentSelect.vue';
 
 const props = defineProps<{ item: InspectItem }>();
 
@@ -27,10 +28,9 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
 <template>
   <div class="list-item" :class="{ picked }">
     <div class="item-top">
-      <input
-        type="checkbox"
+      <fluent-checkbox
         class="item-check"
-        :checked="picked"
+        :checked.prop="picked"
         @change="toggleListItem(item.index)"
       />
       <div class="cover">
@@ -49,30 +49,23 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
     </div>
 
     <div class="item-controls">
-      <div class="field select-sm">
-        <select :value="batchQuality" disabled>
-          <option value="auto">自动最高</option>
-        </select>
-        <FluentIcon name="chevron" :size="11" />
+      <div class="select-sm">
+        <FluentSelect :model-value="batchQuality" :options="[{ value: 'auto', label: '自动最高' }]" disabled />
       </div>
-      <div class="field select-sm">
-        <select :value="itemCodec" disabled>
-          <option v-for="c in CODEC_OPTIONS" :key="c.value" :value="c.value">{{ c.label }}</option>
-        </select>
-        <FluentIcon name="chevron" :size="11" />
+      <div class="select-sm">
+        <FluentSelect :model-value="itemCodec" :options="CODEC_OPTIONS.map((c) => ({ value: c.value, label: c.label }))" disabled />
       </div>
 
       <!-- 多 P 视频：编码下拉右侧的分 P 多选下拉 -->
       <details v-if="hasMultiPage" class="page-menu">
-        <summary class="field select-sm page-summary">
+        <summary class="select-sm page-summary">
           <span>{{ pageLabel }}</span>
           <FluentIcon name="chevron" :size="11" />
         </summary>
         <div class="page-popover">
           <label class="page-option all-option">
-            <input
-              type="checkbox"
-              :checked="allPicked"
+            <fluent-checkbox
+              :checked.prop="allPicked"
               @change="toggleItemAllPages(item.index)"
             />
             <span>选择全部</span>
@@ -83,9 +76,8 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
             :key="p.page"
             class="page-option"
           >
-            <input
-              type="checkbox"
-              :checked="selectedPagesForItem.has(p.page)"
+            <fluent-checkbox
+              :checked.prop="selectedPagesForItem.has(p.page)"
               @change="toggleItemPage(item.index, p.page)"
             />
             <span class="page-opt-label">P{{ p.page }} · {{ p.part }}</span>
@@ -94,13 +86,15 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
         </div>
       </details>
 
-      <button
-        class="btn small primary item-download"
+      <fluent-button
+        class="item-download"
+        size="small"
+        appearance="primary"
         :disabled="running || !picked || selectedPagesForItem.size === 0"
         @click="startItemDownload(item.index)"
       >
-        <FluentIcon name="download" :size="14" /> 下载
-      </button>
+        <FluentIcon slot="start" name="download" :size="14" /> 下载
+      </fluent-button>
     </div>
   </div>
 </template>
@@ -131,11 +125,7 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
   gap: 10px;
 }
 .item-check {
-  width: 16px;
-  height: 16px;
   flex: none;
-  accent-color: var(--accent);
-  cursor: pointer;
 }
 .cover {
   width: 64px;
@@ -175,15 +165,11 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
   margin: 10px 0 0 26px;
   flex-wrap: wrap;
 }
-.field.select-sm {
-  height: 30px;
+.select-sm {
   flex: 0 1 104px;
   min-width: 88px;
-  padding: 0 9px;
-
-  select { font-size: 12px; padding-right: 12px; }
 }
-.item-download { margin-left: auto; flex: none; height: 30px; }
+.item-download { margin-left: auto; flex: none; }
 
 // 分 P 多选下拉
 .page-menu {
@@ -227,7 +213,7 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
   font-size: 12px;
 
   &:hover { background: var(--hover); }
-  input { accent-color: var(--accent); cursor: pointer; flex: none; }
+  fluent-checkbox { flex: none; }
   .page-opt-label { @include ellipsis; flex: 1; }
   .page-opt-dur { flex: none; }
   &.all-option { font-weight: 600; }
@@ -235,6 +221,6 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
 .page-divider { height: 1px; background: var(--stroke); margin: 4px 6px; }
 
 @media (max-width: 1100px) {
-  .field.select-sm { flex-basis: 120px; }
+  .select-sm { flex-basis: 120px; }
 }
 </style>

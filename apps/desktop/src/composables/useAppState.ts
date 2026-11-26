@@ -8,6 +8,7 @@ import { computed, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { applyFluentTheme } from '../fluent';
 import {
   CODEC_OPTIONS,
   MAX_HISTORY,
@@ -770,6 +771,7 @@ async function saveSettings() {
 async function toggleTheme() {
   dark.value = !dark.value;
   document.documentElement.dataset.theme = dark.value ? 'dark' : 'light';
+  applyFluentTheme(dark.value);
   try {
     await win.setTheme(dark.value ? 'dark' : 'light');
   } catch {
@@ -814,6 +816,7 @@ async function clearQueue() {
 // 生命周期：由 App.vue 调用
 // ---------------------------------------------------------------------------
 async function init() {
+  applyFluentTheme(dark.value);
   await Promise.all([loadHistory(), loadQueue(), refreshLoginState()]);
   await loadConfig();
   const lineUnlisten = await listen<{ run_id: string; line: string }>('cli-line', (e) => {

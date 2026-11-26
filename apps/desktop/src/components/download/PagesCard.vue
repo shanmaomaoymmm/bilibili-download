@@ -1,12 +1,21 @@
 <script setup lang="ts">
 import { CODEC_OPTIONS, useAppState } from '../../composables/useAppState';
 import FluentIcon from '../FluentIcon.vue';
+import FluentSelect from '../FluentSelect.vue';
 
 const {
   videoInfo, selectedPages, togglePage, effectiveSelected,
   pageQuality, pageCodec, qualityOptionsFor, qualityLabelFor,
   fmtDuration, startPageDownload,
 } = useAppState();
+
+function qualityOpts(p: (typeof videoInfo.value)['pages'][number]) {
+  return qualityOptionsFor(p).map((q) => ({ value: q, label: qualityLabelFor(q) }));
+}
+const codecOpts = [
+  { value: '', label: '跟随批量' },
+  ...CODEC_OPTIONS.map((c) => ({ value: c.value, label: c.label })),
+];
 </script>
 
 <template>
@@ -25,10 +34,9 @@ const {
         class="page-item"
         :class="{ picked: selectedPages.has(p.page) }"
       >
-        <input
-          type="checkbox"
+        <fluent-checkbox
           class="page-check"
-          :checked="selectedPages.has(p.page)"
+          :checked.prop="selectedPages.has(p.page)"
           @change="togglePage(p.page)"
         />
         <div class="page-no">{{ p.page }}</div>
@@ -36,22 +44,15 @@ const {
           <div class="page-title">{{ p.part }}</div>
           <div class="page-sub tiny muted">{{ fmtDuration(p.duration) }} · {{ p.sizeMB }} MB</div>
           <div class="page-controls">
-            <div class="field select-sm">
-              <select v-model="pageQuality[p.page]">
-                <option v-for="q in qualityOptionsFor(p)" :key="q" :value="q">{{ qualityLabelFor(q) }}</option>
-              </select>
-              <FluentIcon name="chevron" :size="11" />
+            <div class="select-sm">
+              <FluentSelect v-model="pageQuality[p.page]" :options="qualityOpts(p)" />
             </div>
-            <div class="field select-sm">
-              <select v-model="pageCodec[p.page]">
-                <option value="">跟随批量</option>
-                <option v-for="c in CODEC_OPTIONS" :key="c.value" :value="c.value">{{ c.label }}</option>
-              </select>
-              <FluentIcon name="chevron" :size="11" />
+            <div class="select-sm">
+              <FluentSelect v-model="pageCodec[p.page]" :options="codecOpts" />
             </div>
-            <button class="btn small primary page-download" @click="startPageDownload(p)">
-              <FluentIcon name="download" :size="14" /> 下载
-            </button>
+            <fluent-button class="page-download" size="small" appearance="primary" @click="startPageDownload(p)">
+              <FluentIcon slot="start" name="download" :size="14" /> 下载
+            </fluent-button>
           </div>
         </div>
       </div>
@@ -84,7 +85,7 @@ const {
     background: var(--accent);
   }
 }
-.page-check { width: 16px; height: 16px; margin: 2px 0 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+.page-check { margin: 2px 0 0; flex: none; }
 .page-no {
   font-size: 22px;
   font-weight: 700;
@@ -104,18 +105,14 @@ const {
 }
 .page-sub { margin-top: 2px; font-size: 12px; }
 .page-controls { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-.field.select-sm {
-  height: 30px;
+.select-sm {
   flex: 1 1 96px;
   min-width: 96px;
   max-width: 180px;
-  padding: 0 10px;
-
-  select { font-size: 12px; padding-right: 12px; }
 }
 .page-download { margin-left: auto; flex: none; height: 30px; }
 
 @media (max-width: 1100px) {
-  .field.select-sm { max-width: none; }
+  .select-sm { max-width: none; }
 }
 </style>

@@ -19,9 +19,9 @@ const pageCount = computed(() => videoInfo.value?.pages.length ?? 0);
         {{ videoInfo.owner }} · <span class="mono">{{ videoInfo.bvid }}</span> · {{ pageCount }} 个分 P
       </div>
     </div>
-    <button class="btn small" :disabled="inspecting" @click="reparseCurrent">
-      <FluentIcon name="refresh" :size="14" /> {{ inspecting ? '解析中…' : '重新解析' }}
-    </button>
+    <fluent-button size="small" :disabled="inspecting" @click="reparseCurrent">
+      <FluentIcon slot="start" name="refresh" :size="14" /> {{ inspecting ? '解析中…' : '重新解析' }}
+    </fluent-button>
   </div>
 </template>
 
