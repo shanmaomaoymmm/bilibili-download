@@ -42,8 +42,12 @@ pnpm --filter @bili/desktop dev
 ## 依赖
 
 - Node.js ≥ 20
+- pnpm ≥ 10（仓库锁定 `packageManager: pnpm@12.23.0`，用 `corepack enable` 可自动匹配）
 - Rust 工具链（编译原生引擎）
 - FFmpeg（合成音视频；默认自动探测 PATH 与 WinGet 安装位置，也可用 `config ffmpegPath <路径>` 指定）
+- 图形界面额外需要 **Webview2 Runtime**：Windows 11 通常已内置；若缺失会从应用内报错，需先安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
+
+> `pnpm-workspace.yaml` 已通过 `allowBuilds` 放行 esbuild 的构建脚本。全新环境直接 `pnpm install` 即可，无需手动执行 `pnpm approve-builds`；若报 `ERR_PNPM_IGNORED_BUILDS`，说明本地 pnpm 版本过旧，请升级到与 `packageManager` 一致的版本。
 
 ## 选项
 

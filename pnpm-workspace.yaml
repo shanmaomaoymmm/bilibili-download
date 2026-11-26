@@ -1,5 +1,7 @@
 packages:
   - 'packages/*'
   - 'apps/desktop'
+# pnpm 10+ 默认不运行依赖的构建脚本；esbuild 的 postinstall 必须放行，
+# 否则全新环境首次 `pnpm install` 会以 ERR_PNPM_IGNORED_BUILDS 失败。
 allowBuilds:
   esbuild: true
