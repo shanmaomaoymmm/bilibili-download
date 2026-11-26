@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import { run } from '@bili/core';
 import type { RunOptions } from '@bili/core';
 import { TerminalReporter } from './reporter';
@@ -11,11 +11,14 @@ program
   .description('Portable Bilibili downloader (BV / user / season / series)')
   .version('0.1.0')
   .option('-d, --dir <path>', '下载目录（默认 ./download）')
-  .option('-c, --concurrency <n>', '并发数', parseInt)
-  .option('-q, --quality <n>', '清晰度代码（0=自动最高）', parseInt)
+  .option('--concurrency <n>', '并发数，默认取配置文件（初始 2）')
+  .option('-dc, --codec <codec>', '视频编码：avc（默认）/ hevc / av1')
+  .addOption(new Option('-c <value>', '已废弃：编码请用 -dc，并发请用 --concurrency').hideHelp())
+  .option('-q, --quality <level>', '清晰度：360/480/720/1080/1080+/4k（不填=实际最高；缺档自动升一级）')
   .option('--all-pages', '下载多 P 视频的全部分 P')
   .option('-p, --pages <spec>', '选择下载项：合集按视频序号、单BV按分P号，如 4,5,6 / 4-6 / 4,5(2)')
   .option('--dry-run', '只解析不下载')
+  .option('-f, --force', '强制重新下载并覆盖已存在的文件（旧低画质文件可用此重新下载）')
   .option('--guest', '跳过登录提示，以游客模式运行')
   .option('--json', '输出 NDJSON（供 GUI 消费）')
   .option('--max-pages <n>', '用户空间最多翻页数', parseInt);
@@ -25,17 +28,29 @@ function makeRun(command: string) {
     // commander 子命令的 action opts 不含全局选项，需手动合并 program.opts()
     opts = { ...program.opts(), ...opts };
     const reporter = new TerminalReporter(!!opts.json);
-    const options: RunOptions = {
-      dir: opts.dir,
-      concurrency: opts.concurrency,
-      quality: opts.quality,
-      allPages: opts.allPages,
-      pages: opts.pages,
-      dryRun: opts.dryRun,
-      guest: opts.guest,
-      maxPages: opts.maxPages,
-    };
     try {
+      if (opts.c !== undefined) {
+        throw new Error('-c 已不再支持：编码请用 -dc <avc|hevc|av1>，并发请用 --concurrency <n>');
+      }
+      let concurrency: number | undefined;
+      if (opts.concurrency !== undefined) {
+        concurrency = Number(String(opts.concurrency).trim());
+        if (!Number.isInteger(concurrency) || concurrency < 1) {
+          throw new Error(`并发数必须是正整数，收到 "${opts.concurrency}"`);
+        }
+      }
+      const options: RunOptions = {
+        dir: opts.dir,
+        concurrency,
+        quality: opts.quality,
+        codec: opts.codec,
+        allPages: opts.allPages,
+        pages: opts.pages,
+        dryRun: opts.dryRun,
+        force: opts.force,
+        guest: opts.guest,
+        maxPages: opts.maxPages,
+      };
       await run(command, inputs, options, reporter);
       if (opts.json) {
         process.stdout.write(JSON.stringify({ type: 'done', command }) + '\n');

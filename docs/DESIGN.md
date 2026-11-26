@@ -69,11 +69,12 @@ GUI ─┘         ├─ resolver  四类输入解析
 ## 7. 下载链路
 
 1. `videoInfo` 取 aid/cid/分 P/作者；`playUrl` 取 `support_formats` 与 DASH 流
-2. 清晰度：优先配置值，否则自动取视频支持的最高档（120→112→100→64 降级）
-3. 视频/音频流分别下载到 `data/tmp/{bvid}_p{N}/`，分片并发 + `maxRetries`
+2. 清晰度：`-q` 接受语义档位 360/480/720/1080/1080+/4k，不填取实际最高规格；解析与「缺档升一级」在 `quality.ts`，候选 qn 按优先级传入 `playUrl`。DASH 视频流按 id 降序返回，必须显式按候选 qn 匹配，不能取数组末尾；同档内先按 `-dc` 指定编码过滤（缺失则回退 AVC），再取最高 `frameRate` 与高码率
+3. 视频/音频流分别下载到 `data/tmp/{bvid}_p{N}/`，分片并发 + `maxRetries`；每片用双缓冲（1MB×2）边收边写，一块落盘时另一块继续接收，不再整片驻留内存
 4. **CDN 轮换**：主 URL 403 时依次尝试 `backupUrl`（实测某视频主 CDN 稳定 403，备用 CDN 成功）
-5. FFmpeg stream copy 合成 MP4，输出目录原子写入
-6. 完成后清理临时目录，状态写入 `data/state.json`
+5. FFmpeg stream copy 合成到 `目标.part.mp4`，成功后原子重命名为正式文件，避免半截成品
+6. Ctrl+C 同步清理工作目录与 `.part` 文件；下次启动清空 `data/tmp` 中上次残留的分片
+7. 完成后清理临时目录，状态写入 `data/state.json`
 
 ## 8. 关键实现发现（踩坑记录）
 
@@ -85,6 +86,11 @@ GUI ─┘         ├─ resolver  四类输入解析
 | 高频请求 IP 临时封禁 | B 站按出口 IP 限流 | 退避重试；实测等待后恢复 |
 | 游客部分视频 CDN 403 | 主 CDN 节点拒绝 | 使用 `backupUrl` 轮换 |
 | `ffmpeg-next` 无法链接 | 本机 gyan FFmpeg 无开发库 | Rust 层封装 FFmpeg 可执行文件调用 |
+| 成品只有 360P（state 却记录 120） | `dash.video` 按清晰度降序排列，代码取 `vids[len-1]` 命中最低档；`d.quality` 只是请求值 | 按流 `id` 选不超过目标档位的最高档，同档优先 AVC；`state.quality` 记录真实流 id |
+| 音频偶尔只有 64kbps | `dash.audio` 顺序不保证，取末尾可能命中 30216 | 显式选 AAC（mp4a）中带宽最高者（通常 30280） |
+| 旧低画质文件不会重下 | 目标文件存在即跳过 | 新增 `-f/--force`，覆盖重新下载 |
+| `-c av1` 后并发 NaN、0 下载 | `-c` 同时是并发短选项，`parseInt('av1')` 得 NaN，`Array.from({length:NaN})` 为空 | 废弃 `-c` 并给出明确提示；并发只用 `--concurrency`，启动前校验正整数 |
+| 下载缓存被误当作写盘缓冲 | 原实现整片下载完再读入内存 | Rust 分片下载改为双缓冲流式落盘；内存缓存只做同进程复用 |
 
 ## 9. 关于 aria2（调研结论：不引入）
 
@@ -102,6 +108,8 @@ aria2 只覆盖"URL→文件"下载这一段，而本项目 90% 逻辑（解析�
   "collectionDirTemplate": "{name}_{id}",
   "concurrency": 2,
   "quality": 0,
+  "codec": "avc",
+  "downloadCacheMB": 256,
   "allPages": false,
   "autoQualityFallback": true,
   "ffmpegPath": ""
@@ -113,6 +121,10 @@ aria2 只覆盖"URL→文件"下载这一段，而本项目 90% 逻辑（解析�
 - `namingTemplate`（文件名）：变量 `title` / `bvid` / `aid` / `owner` / `ownerMid` / `page` / `part` / `quality` / `cid`。
 - `multiPageDirTemplate`（单个 BV 含多 P 时的子目录）：变量 `title` / `bvid` / `aid` / `owner` / `ownerMid`。
 - `collectionDirTemplate`（合集/系列/用户的子目录）：变量 `name` / `id` / `kind`。
+
+命名清洗在 `scheduler/naming.ts`：先剥 HTML 标签，再替换非法字符与控制字符，清掉首尾点/空白，并给 `CON`/`PRN`/`AUX`/`NUL`/`COM1-9`/`LPT1-9` 等保留设备名加前缀；单段长度受限以避开超长路径。单 P 视频渲染时 `{page}` 为空并去掉紧贴它的 `_`，因此默认模板不再产生 `_1`；多 P 视频（包括只选其中一 P）保留 `_1`/`_2`。
+
+`downloadCacheMB` 默认 256，控制进程内下载内容 LRU 缓存；运行时上限被钳制为 `min(配置值, os.totalmem() × 20%)`，配置过大时日志告警但不写回配置文件。命中缓存时跳过网络下载、直接把内存中的流写盘。
 
 目录生成规则（`resolveTargetDir`）：
 - 来自 user/season/series 的 `VideoRef` 携带 `collection`（名称 + id），落入 `下载根/{collectionDirTemplate}`；
@@ -132,7 +144,32 @@ bili-dl login
 bili-dl config [key] [value]
 ```
 
-全局选项：`-d/--dir`、`-c/--concurrency`、`-q/--quality`、`-p/--pages`、`--all-pages`、`--dry-run`、`--guest`、`--json`、`--max-pages`。
+全局选项：`-d/--dir`、`--concurrency`、`-dc/--codec`、`-q/--quality`、`-p/--pages`、`--all-pages`、`--dry-run`、`-f/--force`、`--guest`、`--json`、`--max-pages`。并发数默认值来自配置文件而不是命令行硬编码，命令行值必须是正整数；`-c` 已废弃，传入时直接报错提示改用 `-dc` / `--concurrency`。
+
+### -q 清晰度档位
+
+`360 / 480 / 720 / 1080 / 1080+ / 4k`，不填（或 `0`/`auto`）取实际最高规格。解析在 `packages/core/src/quality.ts`：
+
+| 档位 | 主 qn | 同档候选（高帧率优先） |
+|---|---|---|
+| 360 | 16 | 16 |
+| 480 | 32 | 32 |
+| 720 | 64 | 74(720P60) → 64 |
+| 1080 | 80 | 116(1080P60) → 80 |
+| 1080+ | 112 | 116 → 112 |
+| 4k | 120 | 120 → 125(HDR) → 126(杜比) |
+
+候选列表 = 本档变体 + 所有更高档位变体，首个命中的 qn 胜出，因此「480 无片源 → 720」自动成立。旧数字 qn 映射回最近档位；非法输入列出可选值。实测：高帧率片源 `-q 1080` 得到 qn=116 @60fps，无 116 时落到 qn=80。
+
+### -dc 视频编码
+
+`packages/core/src/codec.ts` 解析 `avc`（默认）/ `hevc` / `av1`，非法值列出可选项。`playUrl` 统一请求 `fnval=4048`（`fnval=16` 不下发 AV1；4048 对无 AV1 视频是超集），并按 `codecid` 7/12/13 过滤同档流：
+
+- 目标编码在该档存在 → 直接选中，同档再按最高 `frameRate`、高码率排序。
+- 目标编码在该档不存在 → 同档回退 AVC（再回退任意编码），不跨档降级，日志与 `state.codec` 记录实际编码。
+- 默认 `avc` 的行为与修复前一致：`fnval=4048` 只是多返回 AV1 候选，过滤后仍选 AVC。
+
+并发只能用 `--concurrency`，`-c` 已废弃并给出明确提示，避免 `-c av1` 被 `parseInt` 成 `NaN` 导致 worker 数为 0。编码不写入文件名，换编码重下需 `-f` 或 `-d` 分目录。实测 `-dc av1 -q 480` 得到 `av1,852,480`；无 AV1 片源加 `-dc av1` 会回退 AVC。
 
 ### -p 选择语法
 

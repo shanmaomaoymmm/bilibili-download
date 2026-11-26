@@ -4,6 +4,7 @@ import {
   signUrl, WbiParams,
 } from './wbi';
 import type { LoginState, VideoRef } from '../types';
+import type { Codec } from '../codec';
 
 /** 风控错误码。 */
 const RISK_CODES = new Set([-352, -403, -412, -799]);
@@ -28,7 +29,35 @@ export interface PlayUrlInfo {
   audioBackups?: string[];
   videoSize?: number;
   audioSize?: number;
+  /** 实际选中视频流的分辨率、帧率与编码（用于日志核对）。 */
+  width?: number;
+  height?: number;
+  frameRate?: string;
+  codec?: Codec;
+  /** 请求的编码在该档位不存在，已回退到其它编码。 */
+  codecFallback?: boolean;
   dash: boolean;
+}
+
+/** 编码兼容性排序：H.264 优先，其次 HEVC，最后其它。 */
+function codecRank(codecs?: string): number {
+  const c = (codecs || '').toLowerCase();
+  if (c.startsWith('avc1')) return 2;
+  if (c.startsWith('hvc1') || c.startsWith('hev1')) return 1;
+  return 0;
+}
+
+/** 从流的 codecid / codecs 识别编码。 */
+function streamCodec(v: any): Codec | undefined {
+  const id = Number(v?.codecid);
+  if (id === 7) return 'avc';
+  if (id === 12) return 'hevc';
+  if (id === 13) return 'av1';
+  const c = String(v?.codecs || '').toLowerCase();
+  if (c.startsWith('avc1')) return 'avc';
+  if (c.startsWith('hvc1') || c.startsWith('hev1')) return 'hevc';
+  if (c.startsWith('av01')) return 'av1';
+  return undefined;
 }
 
 export class BiliApi {
@@ -130,11 +159,25 @@ export class BiliApi {
     };
   }
 
-  /** 播放地址：拿 support_formats 用于清晰度降级，拿 DASH 流用于下载。 */
-  async playUrl(bvid: string, cid: number, qn = 120): Promise<PlayUrlInfo> {
+  /**
+   * 播放地址：拿 support_formats 用于清晰度降级，拿 DASH 流用于下载。
+   *
+   * 注意：B 站返回的 dash.video 通常按清晰度**降序**排列（120…16），
+   * 不能简单取数组末尾 —— 那会拿到最低的 360P 流。
+   */
+  async playUrl(
+    bvid: string,
+    cid: number,
+    qn: number | number[] = 120,
+    codec: Codec = 'avc'
+  ): Promise<PlayUrlInfo> {
+    // 候选 qn 按优先级排列；空数组 = 自动取实际最高档。
+    // 请求时用最高候选值，确保接口把全部档位流都返回（本地再筛选）。
+    const wanted = Array.isArray(qn) ? qn : [qn];
+    const reqQn = wanted.length ? Math.max(120, ...wanted) : 127;
     const url =
       `https://api.bilibili.com/x/player/playurl?bvid=${encodeURIComponent(bvid)}` +
-      `&cid=${cid}&qn=${qn}&fnval=16&fnver=0&fourk=1`;
+      `&cid=${cid}&qn=${reqQn}&fnval=4048&fnver=0&fourk=1`;
     const r = await getJson(url, {
       headers: this.authHeaders(`https://www.bilibili.com/video/${bvid}/`),
     });
@@ -152,7 +195,7 @@ export class BiliApi {
       // durl 模式（少数老旧视频）：无 DASH，返回直链
       const durl = (d.durl || [])[0];
       return {
-        quality: d.quality || qn,
+        quality: d.quality || wanted[0] || 120,
         format: d.format || 'flv',
         supportFormats,
         videoUrl: durl?.url,
@@ -160,29 +203,84 @@ export class BiliApi {
         dash: false,
       };
     }
-    // 选最高码率的视频/音频流（dash.video/audio 按带宽升序）
-    const vids = dash.video || [];
-    const auds = dash.audio || [];
-    const bestVid = vids[vids.length - 1];
-    const bestAud = auds[auds.length - 1];
+
+    // 视频流：按候选 qn 优先级命中（缺档自动升到下一档）；auto 取实际最高档。
+    // 每个档位内先按目标编码过滤；该档没有目标编码时回退 AVC（再回退任意编码），
+    // 不跨档降级。同档按「帧率最高 → H.264 → 码率最高」选择，帧率无需用户指明。
+    const vids: any[] = (dash.video || []).filter(
+      (v: any) => (Number(v.id) || 0) > 0 && (v.baseUrl || v.base_url)
+    );
+    const pickBest = (group: any[]): any =>
+      [...group].sort((a, b) => {
+        const fa = parseFloat(a.frameRate || a.frame_rate || '0') || 0;
+        const fb = parseFloat(b.frameRate || b.frame_rate || '0') || 0;
+        return (
+          fb - fa ||
+          codecRank(b.codecs) - codecRank(a.codecs) ||
+          (b.bandwidth || 0) - (a.bandwidth || 0)
+        );
+      })[0];
+    const poolForQn = (q: number): any[] | undefined => {
+      const group = vids.filter((v) => Number(v.id) === q);
+      if (!group.length) return undefined;
+      const exact = group.filter((v) => streamCodec(v) === codec);
+      if (exact.length) return exact;
+      const avc = group.filter((v) => streamCodec(v) === 'avc');
+      return avc.length ? avc : group;
+    };
+
+    let bestVid: any;
+    for (const q of wanted) {
+      const pool = poolForQn(q);
+      if (pool) {
+        bestVid = pickBest(pool);
+        break;
+      }
+    }
+    if (!bestVid && vids.length) {
+      const maxQ = Math.max(...vids.map((v) => Number(v.id) || 0));
+      const pool = poolForQn(maxQ);
+      if (pool) bestVid = pickBest(pool);
+    }
+    const bestQ = bestVid ? Number(bestVid.id) : 0;
+    const actualCodec = streamCodec(bestVid);
+
+    // 音频流：数组顺序不保证按码率排列（末尾可能是 64kbps 档），显式选最好的 AAC
+    const auds: any[] = [...(dash.audio || [])];
+    auds.sort((a, b) => {
+      const aAac = /^mp4a/i.test(a.codecs || '') ? 1 : 0;
+      const bAac = /^mp4a/i.test(b.codecs || '') ? 1 : 0;
+      return bAac - aAac || (b.bandwidth || 0) - (a.bandwidth || 0);
+    });
+    const bestAud = auds[0];
+    if (!bestVid) throw new Error(`未获取到 DASH 视频流 ${bvid} p${cid}`);
+
     return {
-      quality: d.quality || qn,
-      format: bestVid?.codecs || '',
+      // 真实清晰度取自流 id，不能用 d.quality（它是请求值，与实际流可能不一致）
+      quality: bestQ || d.quality || wanted[0] || 120,
+      format: bestVid.codecs || '',
       supportFormats,
-      videoUrl: bestVid?.baseUrl || bestVid?.base_url,
+      width: bestVid.width,
+      height: bestVid.height,
+      frameRate: bestVid.frameRate || bestVid.frame_rate,
+      codec: actualCodec,
+      codecFallback: !!bestVid && actualCodec !== codec,
+      videoUrl: bestVid.baseUrl || bestVid.base_url,
       audioUrl: bestAud?.baseUrl || bestAud?.base_url,
-      videoBackups: bestVid?.backupUrl || bestVid?.backup_url || [],
+      videoBackups: bestVid.backupUrl || bestVid.backup_url || [],
       audioBackups: bestAud?.backupUrl || bestAud?.backup_url || [],
-      videoSize: bestVid?.bandwidth,
+      videoSize: bestVid.bandwidth,
       audioSize: bestAud?.bandwidth,
       dash: true,
     };
   }
 
-  /** 从 support_formats 选不超过 maxQ 的最高清晰度。 */
+  /** 从 support_formats 选不超过 maxQ 的最高清晰度；请求过低时取最低可用档。 */
   static pickQuality(support: Array<{ quality: number }>, maxQ = 120): number {
-    const candidates = support.map((x) => x.quality).filter((q) => q > 0 && q <= maxQ);
-    if (candidates.length === 0) return 64;
-    return Math.max(...candidates);
+    const qs = [...new Set(support.map((x) => x.quality).filter((q) => q > 0))]
+      .sort((a, b) => a - b);
+    if (qs.length === 0) return maxQ > 0 ? maxQ : 120;
+    const within = qs.filter((q) => q <= maxQ);
+    return within.length ? within[within.length - 1] : qs[0];
   }
 }

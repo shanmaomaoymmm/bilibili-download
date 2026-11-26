@@ -11,6 +11,11 @@ import {
 } from './selection';
 import { loadNative } from '../engine';
 import { loadCookies } from '../auth';
+import {
+  parseQuality, qualityCandidates, qualityLabel, QUALITY_MAIN_QN,
+} from '../quality';
+import { codecLabel } from '../codec';
+import { MemoryDownloadCache, formatCacheMB } from '../cache';
 
 function loadState(): Record<string, TaskState> {
   ensureLayout();
@@ -68,6 +73,45 @@ export interface DownloadOutcome {
   files: string[];
 }
 
+/** 正在进行的任务，供 Ctrl+C 同步清理，避免留下半截文件。 */
+const activeJobs = new Set<{ work: string; tempTarget: string }>();
+let cancelled = false;
+let signalRegistered = false;
+
+/** 同步删除未完成任务的工作目录与临时成品；信号处理器和异常路径共用。 */
+export function cleanupInterrupted(): void {
+  for (const job of activeJobs) {
+    try { fs.rmSync(job.work, { recursive: true, force: true }); } catch { /* ignore */ }
+    try { fs.rmSync(job.tempTarget, { force: true }); } catch { /* ignore */ }
+  }
+  activeJobs.clear();
+}
+
+function ensureSignalHandler(reporter: Reporter): void {
+  if (signalRegistered) return;
+  signalRegistered = true;
+  process.once('SIGINT', () => {
+    cancelled = true;
+    reporter.log('收到 Ctrl+C，清理未完成的下载…', 'warn');
+    cleanupInterrupted();
+    process.exit(130);
+  });
+}
+
+/** 清理上次异常退出遗留在项目临时目录中的分片和中间文件。 */
+export function cleanStaleTemp(): void {
+  if (!fs.existsSync(TMP_DIR)) return;
+  for (const name of fs.readdirSync(TMP_DIR)) {
+    try { fs.rmSync(path.join(TMP_DIR, name), { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+/** 同目录内原子落盘：先写 .part.mp4，完成后再替换目标，杜绝半截成品。 */
+function finalizeOutput(temp: string, target: string): void {
+  if (fs.existsSync(target)) fs.rmSync(target, { force: true });
+  fs.renameSync(temp, target);
+}
+
 /** 下载单个分 P。 */
 async function downloadPage(
   api: BiliApi,
@@ -78,7 +122,10 @@ async function downloadPage(
   page: number,
   targetDir: string,
   states: Record<string, TaskState>,
-  downdir: string
+  downdir: string,
+  force: boolean,
+  cache: MemoryDownloadCache,
+  onDone: (label: string) => void
 ): Promise<'ok' | 'skipped' | 'failed'> {
   // key 带上目标目录，避免不同集合/多 P 分组中相同 bvid 互相覆盖
   const group = path.relative(downdir, targetDir) || '_root';
@@ -93,10 +140,11 @@ async function downloadPage(
   states[key] = state;
   saveState(states);
 
-  if (fs.existsSync(target) && fs.statSync(target).size > 1024 * 100) {
+  if (!force && fs.existsSync(target) && fs.statSync(target).size > 1024 * 100) {
     state.status = 'done';
     saveState(states);
     reporter.log(`跳过已存在: ${path.basename(target)}`, 'success');
+    onDone(path.basename(target));
     return 'skipped';
   }
 
@@ -108,40 +156,87 @@ async function downloadPage(
     return 'failed';
   }
 
+  const work = path.join(TMP_DIR, workKey);
+  const tempTarget = `${target}.part.mp4`;
+  const job = { work, tempTarget };
+
   try {
-    // 选清晰度：用户指定 > 视频支持的最高档（自动降级）
-    let qn = cfg.quality || 120;
-    let play: PlayUrlInfo = await api.playUrl(ref.bvid, cid, qn);
-    if (cfg.autoQualityFallback && play.supportFormats.length) {
-      const want = cfg.quality || 120;
-      const best = BiliApi.pickQuality(play.supportFormats, want);
-      if (best !== qn || play.quality !== want) {
-        qn = best;
-        play = await api.playUrl(ref.bvid, cid, qn);
-      }
+    // 语义档位：缺档自动升一级；同档最高帧率（在 playUrl 内完成）。
+    const choice = parseQuality(cfg.quality);
+    const candidates = qualityCandidates(choice);
+    const play: PlayUrlInfo = await api.playUrl(ref.bvid, cid, candidates, cfg.codec);
+    const actualQn = play.quality;
+    if (choice.mode === 'fixed' && actualQn < QUALITY_MAIN_QN[choice.token]) {
+      reporter.log(
+        `${ref.bvid} p${page}: ${qualityLabel(choice)} 无片源且无更高档可用，实际 ${actualQn}`,
+        'warn'
+      );
+    }
+    if (play.codecFallback) {
+      reporter.log(
+        `${ref.bvid} p${page}: ${codecLabel(cfg.codec)} 在该档无片源，已回退 ${codecLabel(play.codec)}`,
+        'warn'
+      );
+    }
+    const fps = play.frameRate ? ` @${parseFloat(play.frameRate).toFixed(0)}fps` : '';
+    const codec = play.codec ? ` · ${codecLabel(play.codec)}` : '';
+    if (play.width && play.height) {
+      reporter.log(
+        `清晰度 ${qualityLabel(choice)} → ${actualQn} · ${play.width}x${play.height}${fps}${codec}: ${path.basename(target)}`,
+        'info'
+      );
     }
     if (!play.videoUrl) throw new Error('未获取到视频流地址');
 
     const native = loadNative();
-    const work = path.join(TMP_DIR, workKey);
     fs.mkdirSync(work, { recursive: true });
+    activeJobs.add(job);
     const cookies = cookieHeader(loadCookies());
     const referer = `https://www.bilibili.com/video/${ref.bvid}/`;
+
+    /** 缓存 key 用 CDN 路径，避开每次请求都会变化的鉴权查询参数。 */
+    const cacheKey = (u: string): string => {
+      try {
+        return new URL(u).pathname;
+      } catch {
+        return u;
+      }
+    };
 
     /** 依次尝试主 CDN 与备用 CDN。 */
     const downloadWithBackup = async (urls: string[], dest: string, label: string) => {
       let lastErr = '';
       for (const u of urls) {
+        const key = cacheKey(u);
+        const cached = cache.get(key);
+        if (cached) {
+          fs.writeFileSync(dest, cached);
+          return { ok: true, path: dest, bytes: cached.byteLength };
+        }
         const r = await native.downloadFile({
           url: u,
           dest,
           referer,
           userAgent: UA,
           cookie: cookies.Cookie || '',
-          parts: Math.max(2, cfg.concurrency),
+          parts: Math.max(2, Number.isInteger(cfg.concurrency) && cfg.concurrency > 0 ? cfg.concurrency : 1),
           maxRetries: 3,
         });
-        if (r.ok) return r;
+        if (r.ok) {
+          // 缓存整个流：先按已知大小腾空间，再读入内存，避免临时超限
+          if (cache.enabled) {
+            try {
+              const size = fs.statSync(dest).size;
+              if (cache.canStore(size)) {
+                cache.evictFor(size);
+                cache.set(key, fs.readFileSync(dest));
+              }
+            } catch {
+              // 缓存失败不影响下载结果
+            }
+          }
+          return r;
+        }
         lastErr = r.error || '未知错误';
       }
       throw new Error(`${label}下载失败（已尝试 ${urls.length} 个 CDN）: ${lastErr.slice(0, 200)}`);
@@ -156,19 +251,23 @@ async function downloadPage(
       await downloadWithBackup([play.audioUrl, ...(play.audioBackups || [])], audioDest, '音频流');
 
       state.status = 'merging';
-      state.quality = qn;
+      state.quality = actualQn;
+      state.codec = play.codec;
       saveState(states);
       reporter.log(`合成: ${path.basename(target)}`, 'info');
       const merged = await native.muxAv({
         video: videoDest,
         audio: audioDest,
-        output: target,
+        output: tempTarget,
         ffmpegPath: cfg.ffmpegPath,
       });
       if (!merged.ok) throw new Error(`音视频合成失败: ${merged.error}`);
-      finalSource = merged.path;
+      finalizeOutput(tempTarget, target);
+      finalSource = target;
     } else {
-      fs.copyFileSync(videoDest, target);
+      fs.copyFileSync(videoDest, tempTarget);
+      finalizeOutput(tempTarget, target);
+      finalSource = target;
     }
 
     // 完成后清理临时目录
@@ -178,10 +277,11 @@ async function downloadPage(
       // ignore
     }
     state.status = 'done';
-    state.quality = qn;
+    state.quality = actualQn;
+    state.codec = play.codec;
     state.updatedAt = Date.now();
     saveState(states);
-    reporter.progress(1, 1, path.basename(target));
+    onDone(path.basename(target));
     return 'ok';
   } catch (e: any) {
     state.status = 'failed';
@@ -189,7 +289,12 @@ async function downloadPage(
     state.updatedAt = Date.now();
     saveState(states);
     reporter.log(`失败 ${path.basename(target)}: ${state.error}`, 'error');
+    onDone(path.basename(target));
     return 'failed';
+  } finally {
+    activeJobs.delete(job);
+    try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* ignore */ }
+    try { fs.rmSync(tempTarget, { force: true }); } catch { /* ignore */ }
   }
 }
 
@@ -198,9 +303,12 @@ export async function runDownload(
   refs: VideoRef[],
   cfg: Config,
   reporter: Reporter,
-  opts: { downdir: string; allPages?: boolean; dryRun?: boolean; pages?: string }
+  opts: { downdir: string; allPages?: boolean; dryRun?: boolean; pages?: string; force?: boolean }
 ): Promise<DownloadOutcome> {
   ensureLayout();
+  cancelled = false;
+  ensureSignalHandler(reporter);
+  cleanStaleTemp();
   const downdir = opts.downdir;
   fs.mkdirSync(downdir, { recursive: true });
   const states = loadState();
@@ -236,6 +344,22 @@ export async function runDownload(
     reporter.log('目录分组：');
     for (const [g, n] of groups) reporter.log(`  [目录] ${g}  (${n} 个)`);
     return { total: activeRefs.length, ok: 0, skipped: 0, failed: 0, files: [] };
+  }
+
+  const cache = new MemoryDownloadCache(cfg.downloadCacheMB);
+  if (cache.enabled) {
+    reporter.log(
+      `内存下载缓存 ${formatCacheMB(cache.maxBytes)}（系统 20% 上限 ${formatCacheMB(cache.systemCapBytes)}）`,
+      'info'
+    );
+    if (cache.clamped) {
+      reporter.log(
+        `配置的下载缓存超过系统内存 20%，已自动锁定为 ${formatCacheMB(cache.maxBytes)}`,
+        'warn'
+      );
+    }
+  } else {
+    reporter.log('内存下载缓存已关闭', 'info');
   }
 
   const outcome: DownloadOutcome = { total: 0, ok: 0, skipped: 0, failed: 0, files: [] };
@@ -288,7 +412,13 @@ export async function runDownload(
   }
 
   outcome.total = tasks.reduce((n, t) => n + t.pages.length, 0);
-  reporter.log(`开始下载 ${outcome.total} 个分 P，并发 ${cfg.concurrency}`);
+  // 防御：即使调用方绕过 core.run 传入了非法并发，也不能让 worker 数为 NaN
+  const concurrency =
+    Number.isInteger(cfg.concurrency) && cfg.concurrency > 0 ? cfg.concurrency : 1;
+  if (concurrency !== cfg.concurrency) {
+    reporter.log(`并发数 ${cfg.concurrency} 无效，已按 1 处理`, 'warn');
+  }
+  reporter.log(`开始下载 ${outcome.total} 个分 P，并发 ${concurrency}`);
 
   // 并发 worker（按任务分片）
   const queue: Array<{ ref: VideoRef; info: VideoInfo; page: number; targetDir: string }> = [];
@@ -297,11 +427,15 @@ export async function runDownload(
   }
 
   let cursor = 0;
+  let completed = 0;
   const worker = async () => {
-    while (cursor < queue.length) {
+    while (cursor < queue.length && !cancelled) {
       const job = queue[cursor++];
       const r = await downloadPage(
-        api, cfg, reporter, job.ref, job.info, job.page, job.targetDir, states, downdir
+        api, cfg, reporter, job.ref, job.info, job.page, job.targetDir, states, downdir,
+        opts.force || false,
+        cache,
+        (label) => reporter.progress(++completed, queue.length, label)
       );
       if (r === 'ok') outcome.ok++;
       else if (r === 'skipped') outcome.skipped++;
@@ -309,10 +443,16 @@ export async function runDownload(
     }
   };
 
-  const workers = Array.from({ length: Math.max(1, cfg.concurrency) }, () => worker());
+  const workers = Array.from({ length: concurrency }, () => worker());
   await Promise.all(workers);
 
   outcome.files = collectMp4(downdir, downdir);
+  if (cache.enabled) {
+    reporter.log(
+      `缓存命中 ${cache.hits} / 未命中 ${cache.misses}，占用 ${formatCacheMB(cache.usedBytes)}/${formatCacheMB(cache.maxBytes)}`,
+      'info'
+    );
+  }
   reporter.log(
     `完成：成功 ${outcome.ok}，跳过 ${outcome.skipped}，失败 ${outcome.failed}，目录 ${downdir}`,
     'success'

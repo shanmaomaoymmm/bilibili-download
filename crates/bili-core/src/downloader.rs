@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Context, Result};
 use futures::future::try_join_all;
+use futures::StreamExt;
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_LENGTH, RANGE, USER_AGENT};
 use reqwest::Client;
 use serde::Serialize;
@@ -71,6 +72,9 @@ async fn probe_size(client: &Client, opts: &DownloadOptions) -> Result<u64> {
     Ok(total)
 }
 
+/// 双缓冲单块大小：一块写入磁盘时另一块继续接收网络数据，避免整分片驻留内存。
+const BUF_SIZE: usize = 1024 * 1024;
+
 /// 下载单个分片到 .partN 文件。
 async fn download_part(
     client: Client,
@@ -93,21 +97,43 @@ async fn download_part(
     for attempt in 0..=opts.max_retries {
         match client.get(&opts.url).headers(headers.clone()).send().await {
             Ok(resp) if resp.status().is_success() || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT => {
-                match resp.bytes().await {
-                    Ok(bytes) => {
-                        let mut file = OpenOptions::new()
-                            .create(true)
-                            .write(true)
-                            .truncate(true)
-                            .open(&part_file)?;
-                        file.seek(SeekFrom::Start(0))?;
-                        file.write_all(&bytes)?;
-                        file.flush()?;
-                        counter.fetch_add(bytes.len() as u64, Ordering::Relaxed);
-                        return Ok(());
+                // 流式下载：front 收数据，填满后与 back 交换；写 back 时 front 继续收，
+                // 两块缓冲区轮流落盘，内存占用恒定为约 2 × BUF_SIZE。
+                let mut file = OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .open(&part_file)?;
+                file.seek(SeekFrom::Start(0))?;
+                let mut stream = resp.bytes_stream();
+                let mut front = Vec::with_capacity(BUF_SIZE);
+                let mut back = Vec::with_capacity(BUF_SIZE);
+                let mut total = 0u64;
+                let mut stream_err = None;
+                while let Some(chunk) = stream.next().await {
+                    match chunk {
+                        Ok(chunk) => {
+                            if front.len() + chunk.len() > BUF_SIZE {
+                                std::mem::swap(&mut front, &mut back);
+                                back.extend_from_slice(&chunk);
+                                file.write_all(&back)?;
+                                total += back.len() as u64;
+                                back.clear();
+                            } else {
+                                front.extend_from_slice(&chunk);
+                            }
+                        }
+                        Err(e) => { stream_err = Some(anyhow!("读取流失败: {}", e)); break; }
                     }
-                    Err(e) => last_err = Some(anyhow!("读取分片失败: {}", e)),
                 }
+                if let Some(e) = stream_err { last_err = Some(e); continue; }
+                if !front.is_empty() {
+                    file.write_all(&front)?;
+                    total += front.len() as u64;
+                }
+                file.flush()?;
+                counter.fetch_add(total, Ordering::Relaxed);
+                return Ok(());
             }
             Ok(resp) => last_err = Some(anyhow!("HTTP {}: {}", resp.status(), opts.url)),
             Err(e) => last_err = Some(anyhow!("请求失败: {}", e)),

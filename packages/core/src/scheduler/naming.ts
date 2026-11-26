@@ -5,14 +5,30 @@ import type { VideoInfo } from '../bili/api';
 const MAX_NAME = 90;
 const MAX_DIR = 60;
 
+/** Windows 保留设备名，单独出现（可带扩展名）时非法。 */
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+/** 保留名加前缀，并清掉主体首尾的点与空白（Windows 会忽略这些字符）。 */
+function escapeReserved(name: string): string {
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? '.' + name.slice(dot + 1).replace(/^\.+/, '') : '';
+  let clean = base.trim().replace(/^\.+|\.+$/g, '');
+  if (WINDOWS_RESERVED.test(clean)) clean = `_${clean}`;
+  return ((clean || 'untitled') + ext).replace(/[. ]+$/g, '');
+}
+
 /** 清理 Windows 文件名非法字符。maxLen 控制单段长度，避免超长路径。 */
 export function sanitize(name: string, maxLen = 100): string {
-  return String(name || '')
-    .replace(/[\\/:*?"<>|\r\n\t]/g, '_')
-    .replace(/<[^>]+>/g, '')
+  const cleaned = String(name || '')
+    // 先剥掉标题里常见的 <b> 之类标记，避免留下成串下划线
+    .replace(/<[^>]*>/g, '')
+    // 非法字符 + 全部控制字符（Windows 不接受 0x00-0x1F 与 0x7F）
+    .replace(/[\\/:*?"<>|\u0000-\u001F\u007F]/g, '_')
     .trim()
     .replace(/^\.+|\.+$/g, '')
-    .slice(0, maxLen) || 'untitled';
+    .slice(0, maxLen);
+  return escapeReserved(cleaned) || 'untitled';
 }
 
 /**
@@ -55,13 +71,20 @@ export function renderName(
     aid: String(info.aid),
     owner: sanitize(info.owner, 30),
     ownerMid: String(info.ownerMid),
-    page: String(page),
+    page: info.pages.length === 1 ? '' : String(page),
     part: sanitize(part, 40),
     quality: quality ? String(quality) : '',
     cid: String(info.pages.find((p) => p.page === page)?.cid || ''),
   };
 
-  return renderTemplate(cfg.namingTemplate, vars, MAX_NAME, '.mp4');
+  // 单 P 视频不带分 P 序号：去掉模板里紧贴 {page} 的分隔符，再让 {page} 渲染为空。
+  // 多 P（包括只选了其中一 P）保留 _1/_2，避免同名冲突。
+  let template = cfg.namingTemplate;
+  if (info.pages.length === 1) {
+    template = template.replace(/_\{page\}/g, '{page}').replace(/\{page\}_/g, '{page}');
+  }
+  const rendered = renderTemplate(template, vars, MAX_NAME, '.mp4');
+  return info.pages.length === 1 ? rendered.replace(/_\.mp4$/i, '.mp4') : rendered;
 }
 
 /**

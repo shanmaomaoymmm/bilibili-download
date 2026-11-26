@@ -23,8 +23,7 @@ export class TerminalReporter implements Reporter {
       process.stdout.write(JSON.stringify({ type: 'progress', current, total, label }) + '\n');
       return;
     }
-    const pct = total > 0 ? Math.round((current / total) * 100) : 0;
-    process.stdout.write(`\r  [${pct}%] ${label || ''}   `);
+    process.stdout.write(`\r  [${current}/${total}] ${label || ''}   `);
     if (current >= total) process.stdout.write('\n');
   }
 

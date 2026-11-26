@@ -31,6 +31,9 @@ tests/
 # temporary browser automation profile (may contain login state)
 .chrome-profile/
 
+# workspace memory (local only)
+.workbuddy/
+
 # logs & editor
 *.log
 .vscode/

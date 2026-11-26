@@ -6,17 +6,28 @@ import { authenticate, loadCookies } from './auth';
 import { resolve, InputKind, detectKind } from './resolver';
 import { runDownload, DownloadOutcome } from './scheduler';
 import { downloadDir } from './config';
+import { parseQuality } from './quality';
+import { parseCodec } from './codec';
+import type { Codec } from './codec';
 
 export * from './types';
+export { parseQuality, qualityCandidates, qualityLabel, QUALITY_TOKENS } from './quality';
+export { parseCodec, codecLabel, CODEC_VALUES } from './codec';
+export type { Codec } from './codec';
 export { detectKind } from './resolver';
 export type { InputKind } from './resolver';
 
 export interface RunOptions {
   dir?: string;
   concurrency?: number;
-  quality?: number;
+  /** 清晰度档位字符串（360/480/720/1080/1080+/4k）或旧数字 qn；不填=自动最高。 */
+  quality?: string | number;
+  /** 视频编码：avc（默认）/ hevc / av1。 */
+  codec?: Codec | string;
   allPages?: boolean;
   dryRun?: boolean;
+  /** 强制重新下载，覆盖已存在的文件（用于旧版本低画质文件的重新下载）。 */
+  force?: boolean;
   guest?: boolean;
   maxPages?: number;
   /** -p 选择语法：合集按视频序号、单 BV 按分 P 号。如 "4,5,6" / "4-6" / "4,5(2)"。 */
@@ -27,6 +38,15 @@ export interface RunResult {
   auth: AuthResult;
   outcome?: DownloadOutcome;
   refs?: number;
+}
+
+/** 并发数必须是正整数，否则 worker 数为 NaN 会导致一个任务都不执行。 */
+function requireConcurrency(value: unknown, source: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new Error(`${source}并发数必须是正整数，当前为 ${JSON.stringify(value)}`);
+  }
+  return n;
 }
 
 /** 统一运行入口：CLI 与 Tauri 都通过它调用，reporter 决定输出形式。 */
@@ -41,7 +61,15 @@ export async function run(
   if (options.dir) cfg = { ...cfg, downloadDir: options.dir };
   if (options.concurrency !== undefined) cfg = { ...cfg, concurrency: options.concurrency };
   if (options.quality !== undefined) cfg = { ...cfg, quality: options.quality };
+  if (options.codec !== undefined) cfg = { ...cfg, codec: parseCodec(options.codec) };
   if (options.allPages !== undefined) cfg = { ...cfg, allPages: options.allPages };
+  // 非法清晰度/编码在下载开始前就报错，避免每个任务都失败一次
+  parseQuality(cfg.quality);
+  parseCodec(cfg.codec);
+  // config 查看命令不要求配置里已有合法并发数；其余命令一律校验
+  if (!(command === 'config' && inputs.length === 0)) {
+    cfg.concurrency = requireConcurrency(cfg.concurrency, options.concurrency !== undefined ? '命令行' : '配置');
+  }
 
   switch (command) {
     case 'config': {
@@ -50,8 +78,10 @@ export async function run(
       } else {
         const [key, value] = inputs;
         const patch: Partial<Config> = {};
-        if (key === 'concurrency') patch.concurrency = parseInt(value, 10);
-        else if (key === 'quality') patch.quality = parseInt(value, 10);
+        if (key === 'concurrency') patch.concurrency = requireConcurrency(value, '配置');
+        else if (key === 'quality') patch.quality = value;
+        else if (key === 'codec') patch.codec = parseCodec(value);
+        else if (key === 'downloadCacheMB') patch.downloadCacheMB = Math.max(0, parseInt(value, 10) || 0);
         else if (key === 'downloadDir') patch.downloadDir = value;
         else if (key === 'namingTemplate') patch.namingTemplate = value;
         else if (key === 'multiPageDirTemplate') patch.multiPageDirTemplate = value;
@@ -95,6 +125,7 @@ export async function run(
         downdir: downloadDir(cfg, options.dir),
         allPages: options.allPages,
         dryRun: options.dryRun,
+        force: options.force,
         pages: options.pages,
       });
       return { auth, outcome, refs: refs.length };
