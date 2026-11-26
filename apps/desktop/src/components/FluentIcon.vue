@@ -172,6 +172,6 @@ const width = computed(() => `${props.size}px`);
   </svg>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .fluent-icon { display: block; flex: none; }
 </style>

@@ -18,3 +18,25 @@ const { videoInfo } = useAppState();
     </div>
   </div>
 </template>
+
+<style scoped lang="scss">
+.result-view { display: flex; flex-direction: column; gap: 16px; flex: 1; min-height: 0; }
+.result-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(290px, 0.9fr);
+  gap: 16px;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
+}
+.result-side {
+  min-height: 0;
+
+  .batch-card { flex: 1; display: flex; flex-direction: column; }
+}
+
+@media (max-width: 1100px) {
+  .result-grid { grid-template-columns: 1fr; }
+  .result-side .batch-card { flex: none; }
+}
+</style>

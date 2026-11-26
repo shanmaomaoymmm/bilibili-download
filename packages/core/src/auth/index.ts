@@ -3,7 +3,7 @@ import * as QRCode from 'qrcode';
 import { getJson, request, parseSetCookie, sleep } from '../bili/client';
 import { BiliApi } from '../bili/api';
 import { COOKIE_FILE, ensureLayout } from '../paths';
-import type { AuthResult, LoginState, Reporter } from '../types';
+import type { AuthResult, LoginState, QrLoginTicket, QrPollResult, Reporter } from '../types';
 
 const PASSPORT = 'https://passport.bilibili.com';
 const PASSPORT_HEADERS = {
@@ -32,9 +32,13 @@ export function clearCookies(): void {
   if (fs.existsSync(COOKIE_FILE)) fs.unlinkSync(COOKIE_FILE);
 }
 
-/** 二维码登录。返回是否成功。 */
-export async function qrLogin(reporter: Reporter, timeoutSec = 180): Promise<boolean> {
-  reporter.log('正在生成登录二维码…');
+/** 读取当前登录态（含头像），供 CLI 与 GUI 共用。 */
+export async function getLoginState(): Promise<LoginState> {
+  return new BiliApi(loadCookies()).loginState();
+}
+
+/** 生成二维码票据；GUI 可直接用 qrDataUrl 渲染图片。 */
+export async function createQrLogin(): Promise<QrLoginTicket> {
   const gen = await getJson(`${PASSPORT}/x/passport-login/web/qrcode/generate`, {
     headers: PASSPORT_HEADERS,
     retries: 2,
@@ -42,46 +46,68 @@ export async function qrLogin(reporter: Reporter, timeoutSec = 180): Promise<boo
   if (gen.code !== 0 || !gen.data?.qrcode_key || !gen.data?.url) {
     throw new Error(`二维码生成失败: ${gen.code} ${gen.message}`);
   }
-  const { qrcode_key: qrKey, url } = gen.data;
+  const { qrcode_key: key, url } = gen.data;
+  const qrDataUrl = await QRCode.toDataURL(url, {
+    errorCorrectionLevel: 'M',
+    margin: 1,
+    width: 240,
+    color: { dark: '#1b1b1fff', light: '#ffffffff' },
+  });
+  return { key, url, qrDataUrl };
+}
 
-  // 终端渲染 ASCII 二维码（GUI 模式下 reporter.qrcode 可换成图片）
+/** 轮询一次扫码结果；成功时落盘 Cookie 并返回最新登录态。 */
+export async function pollQrLogin(key: string): Promise<QrPollResult> {
+  const pollRes = await request(
+    `${PASSPORT}/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(key)}`,
+    { headers: PASSPORT_HEADERS, retries: 2 }
+  );
+  const poll = JSON.parse(pollRes.body.toString('utf8'));
+  const d = poll.data || {};
+  if (d.code === 0) {
+    // 登录凭据在 poll 响应的 Set-Cookie 头里
+    const fromHeader = parseSetCookie(pollRes.headers);
+    const cookies = { ...fromHeader, ...extractCookiesFromUrl(d.url || '') };
+    if (Object.keys(cookies).length === 0) return { status: 'failed' };
+    saveCookies(cookies);
+    return { status: 'success', state: await new BiliApi(cookies).loginState() };
+  }
+  if (d.code === 86038) return { status: 'expired' };
+  if (d.code === 86090) return { status: 'scanned' };
+  return { status: 'pending' }; // 86039：未扫描
+}
+
+/** 二维码登录。CLI 与 GUI 都走 createQrLogin / pollQrLogin 同一套流程。 */
+export async function qrLogin(reporter: Reporter, timeoutSec = 180): Promise<boolean> {
+  reporter.log('正在生成登录二维码…');
+  const ticket = await createQrLogin();
+
+  // 终端渲染 ASCII 二维码（GUI 走 qrDataUrl）
   try {
-    const ascii = await QRCode.toString(url, { type: 'terminal', small: true });
+    const ascii = await QRCode.toString(ticket.url, { type: 'terminal', small: true });
     reporter.qrcode(ascii);
   } catch {
-    reporter.qrcode(`请用 B 站 App 扫码: ${url}`);
+    reporter.qrcode(`请用 B 站 App 扫码: ${ticket.url}`);
   }
   reporter.log('请用 B 站 App 扫码登录（在手机端确认）…', 'info');
 
   const deadline = Date.now() + timeoutSec * 1000;
   while (Date.now() < deadline) {
     await sleep(2000);
-    const pollRes = await request(
-      `${PASSPORT}/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(qrKey)}`,
-      { headers: PASSPORT_HEADERS, retries: 2 }
-    );
-    const poll = JSON.parse(pollRes.body.toString('utf8'));
-    const d = poll.data || {};
-    if (d.code === 0) {
-      // 登录凭据在 poll 响应的 Set-Cookie 头里
-      const fromHeader = parseSetCookie(pollRes.headers);
-      const cookies = { ...fromHeader, ...extractCookiesFromUrl(d.url || '') };
-      if (Object.keys(cookies).length === 0) {
-        reporter.log('扫码成功但未获取到 Cookie，请重试', 'warn');
-        return false;
-      }
-      saveCookies(cookies);
+    const result = await pollQrLogin(ticket.key);
+    if (result.status === 'success') {
       reporter.log('登录成功，Cookie 已保存到本地 data/cookies.json', 'success');
       return true;
     }
-    if (d.code === 86038) {
+    if (result.status === 'failed') {
+      reporter.log('扫码成功但未获取到 Cookie，请重试', 'warn');
+      return false;
+    }
+    if (result.status === 'expired') {
       reporter.log('二维码已失效，请重新执行 login', 'warn');
       return false;
     }
-    if (d.code === 86090) {
-      reporter.log('已扫描，请在手机上确认…', 'info');
-    }
-    // 86039 未扫描：继续轮询
+    if (result.status === 'scanned') reporter.log('已扫描，请在手机上确认…', 'info');
   }
   reporter.log('登录超时', 'warn');
   return false;

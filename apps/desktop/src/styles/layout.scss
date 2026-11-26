@@ -1,0 +1,123 @@
+// 全局：真正跨组件共享的页面骨架与布局片段
+// 仅用于单个组件的样式见各 Vue 文件的 scoped 样式。
+@use 'tokens' as *;
+
+.page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  animation: fade-in 0.22s ease both;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 4px 20px;
+
+  h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.2px; }
+}
+
+// 间距刻度：卡片间距 16px，卡片内左右内边距 20px，区块之间 24px
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 0.85fr);
+  gap: 16px;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
+
+  // 仅解析功能：单列弹性撑满可用高度（不硬编码视口）
+  &.single {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+
+    > .col { min-height: 0; }
+    .hero-card { height: 100%; }
+    .hero-body {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      min-height: 420px;
+    }
+  }
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.hero-card { position: relative; overflow: hidden; }
+.hero-body { position: relative; padding: 24px 20px 20px; }
+.hero-body > .input-label:first-child { margin-top: 0; }
+.input-label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; margin: 18px 0 8px; }
+.input-large {
+  height: 48px;
+
+  input { font-size: 13.5px; }
+}
+.chip-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.toggle-line { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); cursor: pointer; }
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 20px 12px; }
+.path-card { padding: 14px 20px; display: flex; gap: 12px; align-items: center; }
+
+// 任务条目：队列小卡片与队列页共用
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 8px;
+  border-radius: 9px;
+
+  &:hover { background: var(--hover); }
+}
+
+.thumb {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(150deg, #d9ecff, #8fc4f5);
+  color: #1760a6;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 2px 7px rgba(20, 80, 140, 0.18);
+
+  &.done { background: linear-gradient(150deg, #d9f7e2, #93d8a8); color: #176c35; }
+  &.failed { background: linear-gradient(150deg, #ffe0e4, #f4a3ad); color: #a02032; }
+  &.large { width: 58px; height: 58px; }
+}
+
+.task-main { flex: 1; min-width: 0; }
+.task-title { @include ellipsis; font-size: 12.5px; font-weight: 600; }
+.task-meta { margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.progress {
+  height: 4px;
+  border-radius: 3px;
+  background: rgba(120, 130, 145, 0.24);
+  margin-top: 7px;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #2b88e8, #0f6cbd);
+  transition: width 0.25s ease;
+}
+
+.empty-state { padding: 60px 20px; text-align: center; }
+
+// 响应式：窄窗口单列堆叠，侧栏回到自然高度（取消 flex 拉伸）
+@media (max-width: 1100px) {
+  .workspace { grid-template-columns: 1fr; }
+  .col.side { display: flex; flex-direction: column; }
+}

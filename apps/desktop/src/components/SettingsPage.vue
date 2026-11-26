@@ -72,3 +72,34 @@ const {
     </div>
   </section>
 </template>
+
+<style scoped lang="scss">
+.settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.settings-card {
+  padding: 20px 22px;
+
+  h2 { margin-bottom: 8px; }
+}
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--stroke);
+
+  &:last-child { border-bottom: 0; }
+  strong { font-size: 13px; font-weight: 600; }
+}
+.setting-field {
+  width: 230px;
+  flex: none;
+
+  &.short { width: 110px; }
+}
+.tip { margin-top: 14px; padding: 12px; display: flex; gap: 10px; align-items: flex-start; }
+
+@media (max-width: 1100px) {
+  .settings-grid { grid-template-columns: 1fr; }
+}
+</style>

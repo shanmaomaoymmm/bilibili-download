@@ -7,8 +7,9 @@ import DownloadPage from './components/download/DownloadPage.vue';
 import QueuePage from './components/QueuePage.vue';
 import SettingsPage from './components/SettingsPage.vue';
 import ToastMessage from './components/ToastMessage.vue';
-import './styles/fluent.css';
-import './styles/layout.css';
+import LoginDialog from './components/LoginDialog.vue';
+import './styles/fluent.scss';
+import './styles/layout.scss';
 
 const { nav, init, dispose } = useAppState();
 
@@ -28,5 +29,30 @@ onBeforeUnmount(dispose);
       </main>
     </div>
     <ToastMessage />
+    <LoginDialog />
   </div>
 </template>
+
+<style scoped lang="scss">
+.app-shell {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+  padding: 0 12px 12px;
+}
+
+.content {
+  flex: 1;
+  min-width: 0;
+  // overflow: auto;
+  // padding: 2px 4px 10px 0;
+}
+</style>

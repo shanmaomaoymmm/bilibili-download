@@ -114,6 +114,7 @@ export class BiliApi {
         isLogin: !!d.isLogin,
         uname: d.uname,
         mid: d.mid,
+        face: d.face,
       };
     } catch {
       return { isLogin: false };

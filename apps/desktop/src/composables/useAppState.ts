@@ -4,13 +4,12 @@
  * 所有页面/组件通过 useAppState() 获取同一份状态与方法，避免层层透传 props。
  * 生命周期相关的事件监听由 App.vue 调用 init() / dispose() 驱动。
  */
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   CODEC_OPTIONS,
-  HISTORY_KEY,
   MAX_HISTORY,
   QUALITY_LABEL_MAP,
   QUALITY_OPTIONS,
@@ -22,8 +21,10 @@ import type {
   HistoryEntry,
   InspectResult,
   InspectVideo,
+  LoginProfile,
   NavKey,
   PageInspection,
+  QrLoginView,
   Task,
 } from '../types';
 
@@ -56,12 +57,20 @@ const toast = ref('');
 const activeRunId = ref('');
 const configRaw = ref<Record<string, unknown>>({});
 
+// 登录与二维码弹窗
+const user = ref<LoginProfile>({ isLogin: false });
+const loginDialogOpen = ref(false);
+const qr = ref<QrLoginView>({ image: '', url: '', message: '', status: 'idle' });
+
 // 解析式下载两形态
 const inspecting = ref(false);
 const inspectResult = ref<InspectResult | null>(null);
 const selectedPages = ref<Set<number>>(new Set());
 const pageQuality = ref<Record<number, string>>({});
 const pageCodec = ref<Record<number, Codec | ''>>({});
+// 列表型（UP 主/合集）：index → 选中的分 P 集合。默认全选，空集合表示“未选分 P”。
+const listSelected = ref<Set<number>>(new Set());
+const itemPages = ref<Record<number, Set<number>>>({});
 const batchQuality = ref('auto');
 const codecOrder = ref<Codec[]>(['avc', 'hevc', 'av1']);
 const dragCodec = ref<Codec | null>(null);
@@ -108,6 +117,19 @@ function seedTasks(): Task[] {
   ];
 }
 const tasks = ref<Task[]>(seedTasks());
+
+// 队列变更持久化到 Tauri SQLite；演示任务不入库。
+let queueLoaded = false;
+watch(
+  tasks,
+  (list) => {
+    if (!queueLoaded) return;
+    for (const task of list) {
+      if (!task.demo) void invoke('upsert_download_queue', { task });
+    }
+  },
+  { deep: true },
+);
 
 // ---------------------------------------------------------------------------
 // 计算属性
@@ -170,31 +192,141 @@ function formatTime(ts: number): string {
 // ---------------------------------------------------------------------------
 // 历史记录
 // ---------------------------------------------------------------------------
-function loadHistory() {
+/** 解析历史由 Tauri 用 SQLite 保存，与下载队列分表。 */
+async function loadHistory() {
   try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    if (raw) history.value = JSON.parse(raw);
-  } catch {
-    /* 忽略损坏的历史 */
+    history.value = await invoke<HistoryEntry[]>('list_inspect_history', { limit: MAX_HISTORY });
+  } catch (e) {
+    addLog('warn', `读取历史记录失败：${e}`);
   }
 }
 
-function saveHistory() {
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.value));
-  } catch {
-    /* 忽略 */
-  }
-}
-
-function pushHistory(e: HistoryEntry) {
+async function pushHistory(e: HistoryEntry) {
   history.value = [e, ...history.value.filter((h) => h.bvid !== e.bvid)].slice(0, MAX_HISTORY);
-  saveHistory();
+  try {
+    await invoke('push_inspect_history', { entry: e });
+  } catch (err) {
+    addLog('warn', `保存历史记录失败：${err}`);
+  }
 }
 
 function useHistory(h: HistoryEntry) {
+  // 历史条目按类型回填到对应选项卡；三类历史始终一起显示。
+  const next: DownloadKind = h.kind === 'user' ? 'user' : h.kind === 'season' ? 'season' : 'video';
+  if (next !== kind.value) kind.value = next;
   target.value = h.input;
-  void doInspect();
+
+  // 先用缓存同步恢复界面，避免等待网络时出现空白的割裂感。
+  let restored = false;
+  if (h.result) {
+    try {
+      applyInspectResult(JSON.parse(h.result) as InspectResult);
+      restored = true;
+      addLog('info', '已从本地缓存恢复，正在后台更新…');
+    } catch {
+      /* 缓存损坏则忽略，回退到正常解析 */
+    }
+  }
+
+  // 无论是否命中缓存都走一次网络解析刷新数据；命中缓存时静默进行，数据到了再覆盖界面。
+  void doInspect({ silent: restored });
+}
+
+// ---------------------------------------------------------------------------
+// 登录：Tauri 复用 CLI 的 core 扫码流程
+// ---------------------------------------------------------------------------
+let qrPoller: number | undefined;
+let qrKey = '';
+let qrDeadline = 0;
+let polling = false;
+
+async function refreshLoginState() {
+  try {
+    user.value = await invoke<LoginProfile>('auth_status');
+  } catch (e) {
+    user.value = { isLogin: false };
+    addLog('warn', `读取登录态失败：${e}`);
+  }
+}
+
+async function openUserSpace() {
+  if (!user.value.isLogin || !user.value.mid) return openLoginDialog();
+  try {
+    await invoke('open_user_space', { mid: user.value.mid });
+  } catch (e) {
+    notify(`打开主页失败：${e}`);
+  }
+}
+
+function stopQrPolling() {
+  if (qrPoller) window.clearInterval(qrPoller);
+  qrPoller = undefined;
+  polling = false;
+}
+
+async function startQrLogin() {
+  stopQrPolling();
+  loginDialogOpen.value = true;
+  qr.value = { image: '', url: '', message: '正在生成二维码…', status: 'loading' };
+  try {
+    const ticket = await invoke<{ key: string; url: string; qrDataUrl: string }>('auth_qr_start');
+    qrKey = ticket.key;
+    qr.value = {
+      image: ticket.qrDataUrl,
+      url: ticket.url,
+      message: '请用 B 站 App 扫码，并在手机上确认',
+      status: 'pending',
+    };
+    qrDeadline = Date.now() + 180_000;
+    qrPoller = window.setInterval(() => void pollQrOnce(), 2000);
+  } catch (e) {
+    qr.value = { ...qr.value, message: `二维码获取失败：${e}`, status: 'failed' };
+  }
+}
+
+function openLoginDialog() {
+  void startQrLogin();
+}
+
+function closeLoginDialog() {
+  loginDialogOpen.value = false;
+  stopQrPolling();
+}
+
+function refreshQr() {
+  void startQrLogin();
+}
+
+async function pollQrOnce() {
+  if (polling || !qrKey) return;
+  if (Date.now() > qrDeadline) {
+    stopQrPolling();
+    qr.value = { ...qr.value, message: '二维码已过期，请刷新', status: 'expired' };
+    return;
+  }
+  polling = true;
+  try {
+    const result = await invoke<{ status: string }>('auth_qr_poll', { key: qrKey });
+    if (result.status === 'success') {
+      stopQrPolling();
+      await refreshLoginState();
+      loginDialogOpen.value = false;
+      notify('登录成功');
+      addLog('success', 'B 站扫码登录成功');
+    } else if (result.status === 'scanned') {
+      qr.value = { ...qr.value, message: '已扫描，请在手机上确认…', status: 'scanned' };
+    } else if (result.status === 'expired') {
+      stopQrPolling();
+      qr.value = { ...qr.value, message: '二维码已失效，请刷新', status: 'expired' };
+    } else if (result.status === 'failed') {
+      stopQrPolling();
+      qr.value = { ...qr.value, message: '扫码成功但未获取到 Cookie，请刷新重试', status: 'failed' };
+    }
+  } catch {
+    // 单次轮询失败（网络抖动）不影响后续轮询
+  } finally {
+    polling = false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -215,6 +347,78 @@ function effectiveSelected(): number[] {
 }
 
 // ---------------------------------------------------------------------------
+// 列表项（UP 主/合集）选择与分 P 联动
+// ---------------------------------------------------------------------------
+/** 切换列表项勾选。 */
+function toggleListItem(index: number) {
+  const s = new Set(listSelected.value);
+  if (s.has(index)) s.delete(index);
+  else s.add(index);
+  listSelected.value = s;
+}
+
+/** 某列表项的「选择全部」是否处于勾选态（所有分 P 都选中）。 */
+function isItemAllPages(index: number): boolean {
+  const item = listInfo.value?.items.find((it) => it.index === index);
+  const sel = itemPages.value[index];
+  if (!item || !item.pages.length || !sel) return false;
+  return item.pages.every((p) => sel.has(p.page));
+}
+
+/**
+ * 切换某列表项的「选择全部」：
+ * - 勾选 → 选中全部分 P，且自动勾选该项左侧多选框；
+ * - 取消 → 清空该项分 P，且联动取消该项左侧多选框。
+ */
+function toggleItemAllPages(index: number) {
+  const item = listInfo.value?.items.find((it) => it.index === index);
+  if (!item) return;
+  const all = isItemAllPages(index);
+  const next = new Set(all ? [] : item.pages.map((p) => p.page));
+  const pages = { ...itemPages.value, [index]: next };
+  itemPages.value = pages;
+  const sel = new Set(listSelected.value);
+  if (all) sel.delete(index);
+  else sel.add(index);
+  listSelected.value = sel;
+}
+
+/** 切换某列表项内的单个分 P；分 P 全清空时联动取消该项勾选。 */
+function toggleItemPage(index: number, page: number) {
+  const cur = itemPages.value[index] || new Set<number>();
+  const next = new Set(cur);
+  if (next.has(page)) next.delete(page);
+  else next.add(page);
+  itemPages.value = { ...itemPages.value, [index]: next };
+  const sel = new Set(listSelected.value);
+  if (next.size === 0) sel.delete(index);
+  else sel.add(index);
+  listSelected.value = sel;
+}
+
+/**
+ * 构造 CLI 的 -p 选择串：对勾选项，全选分 P 用 `index`，部分选分 P 用 `index(1,3)`。
+ * 未勾选的项不出现在串里。返回空串表示不传 -p（=全部）。
+ */
+function listSelectionSpec(): string {
+  const info = listInfo.value;
+  if (!info) return '';
+  const selected = info.items.filter((it) => listSelected.value.has(it.index));
+  // 全部勾选且每项全选 → 不传 -p
+  const all = selected.length === info.items.length && selected.every((it) => isItemAllPages(it.index));
+  if (all) return '';
+  return selected
+    .map((it) => {
+      const sel = itemPages.value[it.index] || new Set<number>();
+      if (sel.size === 0) return null;
+      if (isItemAllPages(it.index)) return String(it.index);
+      return `${it.index}(${[...sel].sort((a, b) => a - b).join(',')})`;
+    })
+    .filter(Boolean)
+    .join(',');
+}
+
+// ---------------------------------------------------------------------------
 // 编码优先级
 // ---------------------------------------------------------------------------
 function toggleCodec(c: Codec) {
@@ -228,14 +432,21 @@ function toggleCodec(c: Codec) {
 }
 
 /** 批量栏编码优先级：单个块水平拖动重排，越靠前优先级越高。 */
-function onCodecDragStart(c: Codec) {
+function onCodecDragStart(c: Codec, e?: DragEvent) {
   dragCodec.value = c;
+  // WebView2 要求 dragstart 里设置 dataTransfer，否则拖拽不会启动
+  if (e?.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', c);
+  }
 }
 function onCodecDragOver(e: DragEvent) {
   e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
 }
-function onCodecDrop(targetCodec: Codec) {
-  const from = dragCodec.value;
+function onCodecDrop(targetCodec: Codec, e?: DragEvent) {
+  e?.preventDefault();
+  const from = dragCodec.value || (e?.dataTransfer?.getData('text/plain') as Codec | undefined) || null;
   dragCodec.value = null;
   if (!from || from === targetCodec) return;
   const list = [...codecOrder.value];
@@ -246,11 +457,14 @@ function onCodecDrop(targetCodec: Codec) {
   list.splice(ti, 0, from);
   codecOrder.value = list;
 }
+function endCodecDrag() {
+  dragCodec.value = null;
+}
 
 // ---------------------------------------------------------------------------
 // 解析流程
 // ---------------------------------------------------------------------------
-/** 切换下载方式：只有「视频(BV号)」走解析式两形态；UP主/合集重置解析态。 */
+/** 切换下载方式：三类都走解析式两形态，切换时重置解析态。 */
 function switchKind(next: DownloadKind) {
   if (next === kind.value) return;
   kind.value = next;
@@ -263,42 +477,95 @@ function resetInspect() {
   selectedPages.value = new Set();
   pageQuality.value = {};
   pageCodec.value = {};
+  listSelected.value = new Set();
+  itemPages.value = {};
 }
 
-/** 重新解析当前视频：以当前 BV 号重新调用解析流程。 */
+/** 重新解析当前内容：视频用 BV 号，列表用当前输入。 */
 function reparseCurrent() {
-  if (!videoInfo.value) return;
-  target.value = videoInfo.value.bvid;
+  if (!inspectResult.value) return;
+  if (videoInfo.value) target.value = videoInfo.value.bvid;
   void doInspect();
 }
 
-/** 解析输入：调用 Tauri 桥（底层是 CLI info --json）。 */
-async function doInspect() {
-  if (kind.value !== 'video') return; // 仅「视频(BV号)」走解析式下载
-  const value = target.value.trim();
-  if (!value) return notify('请先输入视频链接或 BV 号');
-  if (inspecting.value) return;
-  inspecting.value = true;
-  inspectResult.value = null;
+/** 历史标识：视频=BV 号，UP 主=uid:mid，合集=season:index。 */
+function historyKey(k: DownloadKind, value: string): string {
+  if (k === 'video') return value.match(/BV[0-9A-Za-z]{10}/)?.[0] || value;
+  return `${k}:${value}`;
+}
+
+/** 把一份解析结果写入界面与各选择态，供首次解析和历史缓存恢复共用。 */
+function applyInspectResult(result: InspectResult) {
+  inspectResult.value = result;
   selectedPages.value = new Set();
   pageQuality.value = {};
   pageCodec.value = {};
+  listSelected.value = new Set();
+  itemPages.value = {};
+  if (result.kind === 'video') {
+    for (const p of result.pages) {
+      pageQuality.value[p.page] = 'auto';
+      pageCodec.value[p.page] = '';
+    }
+  } else {
+    // 列表：默认全选所有项，每项默认全选所有分 P。
+    listSelected.value = new Set(result.items.map((it) => it.index));
+    const pages: Record<number, Set<number>> = {};
+    for (const it of result.items) {
+      pages[it.index] = new Set(it.pages.map((p) => p.page));
+    }
+    itemPages.value = pages;
+  }
+}
+
+/** 解析输入：调用 Tauri 桥（底层是 CLI info --json），三类都走解析式流程。
+ *  silent=true 用于历史缓存恢复后的后台刷新：不清空当前界面，数据到了直接覆盖。
+ */
+let inspectSeq = 0;
+async function doInspect(options?: { silent?: boolean }) {
+  const value = target.value.trim();
+  if (!value) return notify(`请先输入${kind.value === 'video' ? '视频链接或 BV 号' : kind.value === 'user' ? 'UP 主链接或 UID' : '合集链接'}`);
+  if (inspecting.value && !options?.silent) return;
+  const silent = !!options?.silent;
+  const seq = ++inspectSeq;
+  inspecting.value = true;
+  if (!silent) {
+    inspectResult.value = null;
+    selectedPages.value = new Set();
+    pageQuality.value = {};
+    pageCodec.value = {};
+    listSelected.value = new Set();
+    itemPages.value = {};
+  }
   try {
     const result = await invoke<InspectResult>('inspect_video', { target: value });
-    inspectResult.value = result;
+    // 已有更新的解析请求发起时，丢弃旧结果，避免覆盖新界面。
+    if (seq !== inspectSeq) return;
+    applyInspectResult(result);
     if (result.kind === 'video') {
-      for (const p of result.pages) {
-        pageQuality.value[p.page] = 'auto';
-        pageCodec.value[p.page] = '';
-      }
-      pushHistory({ input: value, title: result.title, bvid: result.bvid, owner: result.owner, at: Date.now() });
+      pushHistory({
+        input: value, title: result.title, bvid: result.bvid,
+        owner: result.owner, at: Date.now(), kind: 'video', result: JSON.stringify(result),
+      });
+    } else {
+      const k = result.source === 'user' ? 'user' : 'season';
+      pushHistory({
+        input: value, title: result.name, bvid: historyKey(k, value),
+        owner: '', at: Date.now(), kind: k, result: JSON.stringify(result),
+      });
     }
     addLog('success', `解析完成：${result.kind === 'video' ? result.title : result.name}`);
   } catch (e) {
-    notify('解析失败');
-    addLog('error', `解析失败：${e}`);
+    if (seq !== inspectSeq) return;
+    if (silent) {
+      // 后台刷新失败：保留已恢复的缓存界面，仅记日志，不弹错误打断用户。
+      addLog('warn', `后台刷新失败，继续使用缓存数据：${e}`);
+    } else {
+      notify('解析失败');
+      addLog('error', `解析失败：${e}`);
+    }
   } finally {
-    inspecting.value = false;
+    if (seq === inspectSeq) inspecting.value = false;
   }
 }
 
@@ -360,48 +627,43 @@ function startPageDownload(p: PageInspection) {
   launchDownload(args, `${info.title} · P${p.page}`, info.bvid, qlabel, codecs.map((c) => c.toUpperCase()).join(' → '));
 }
 
-/** UP 主 / 合集：沿用原来的直接下载。 */
-async function startDownload() {
-  const value = target.value.trim();
-  if (!value) return notify('请先输入视频链接或 BV 号');
+/** 列表项（UP 主/合集）批量下载：勾选的项 + 每项的选中分 P → CLI -p 语法。 */
+function startListBatchDownload() {
   if (running.value) return notify('已有任务正在下载');
+  const info = listInfo.value;
+  if (!info) return notify('请先解析');
+  const chosen = listSelectionSpec();
+  if (!chosen && listSelected.value.size === 0) return notify('请先勾选要下载的项');
+  if (chosen.startsWith(',')) return notify('请至少选择一个分 P');
 
-  const id = `task-${Date.now()}`;
-  const bvid = value.match(/BV[0-9A-Za-z]{10}/)?.[0] || value.slice(0, 22);
-  const task: Task = {
-    id,
-    title: value.length > 42 ? `${value.slice(0, 42)}…` : value,
-    bvid,
-    quality: quality.value === 'auto' ? '自动最高' : quality.value.toUpperCase(),
-    codec: codecLabel.value,
-    status: 'running',
-    progress: 0,
-    detail: '正在解析…',
-  };
-  tasks.value = [task, ...tasks.value.filter((t) => !t.demo)];
-  running.value = true;
-  activeRunId.value = id;
-  logs.value = [];
-  addLog('info', `开始 ${kind.value} 任务：${value}`);
-
-  const args: string[] = [kind.value, value];
-  if (quality.value !== 'auto') args.push('-q', quality.value);
-  if (codecPriority.value.length && !(codecPriority.value.length === 1 && codecPriority.value[0] === 'avc')) {
-    args.push('-dc', ...codecPriority.value);
-  }
+  const args: string[] = [info.source, target.value.trim()];
+  if (chosen) args.push('-p', chosen);
+  if (batchQuality.value !== 'auto') args.push('-q', batchQuality.value);
+  if (codecOrder.value.length) args.push('-dc', ...codecOrder.value);
   args.push('--concurrency', String(concurrency.value));
   if (force.value) args.push('-f');
   if (allPages.value) args.push('--all-pages');
 
-  try {
-    await invoke('run_cli', { args, runId: id });
-  } catch (e) {
-    running.value = false;
-    addLog('error', String(e));
-    task.status = 'failed';
-    task.detail = String(e);
-    notify('启动下载失败');
-  }
+  const qlabel = batchQuality.value === 'auto' ? '自动最高' : batchQuality.value.toUpperCase();
+  launchDownload(args, info.name, historyKey(info.source as DownloadKind, target.value.trim()), qlabel, codecOrderLabel.value);
+}
+
+/** 下载单个列表项：按该项选中的分 P，走单 BV 命令（序号即分 P 号）。 */
+function startItemDownload(index: number) {
+  if (running.value) return notify('已有任务正在下载');
+  const info = listInfo.value;
+  const item = info?.items.find((it) => it.index === index);
+  if (!info || !item) return;
+  const sel = [...(itemPages.value[index] || new Set<number>())].sort((a, b) => a - b);
+  if (!sel.length) return notify('该项未选择分 P');
+
+  const args: string[] = ['video', item.bvid, '-p', sel.join(',')];
+  if (batchQuality.value !== 'auto') args.push('-q', batchQuality.value);
+  if (codecOrder.value.length) args.push('-dc', ...codecOrder.value);
+  args.push('--concurrency', String(concurrency.value));
+  if (force.value) args.push('-f');
+  const qlabel = batchQuality.value === 'auto' ? '自动最高' : batchQuality.value.toUpperCase();
+  launchDownload(args, item.title, item.bvid, qlabel, codecOrderLabel.value);
 }
 
 async function stopDownload() {
@@ -525,16 +787,34 @@ async function windowAction(action: 'min' | 'max' | 'close') {
   }
 }
 
-function clearQueue() {
+/** 下载队列（SQLite）与解析历史分开存放。 */
+async function loadQueue() {
+  try {
+    const saved = await invoke<Task[]>('list_download_queue');
+    tasks.value = [...saved, ...seedTasks()];
+  } catch (e) {
+    addLog('warn', `读取下载队列失败：${e}`);
+  }
+  queueLoaded = true;
+}
+
+async function clearQueue() {
   tasks.value = tasks.value.filter((t) => t.status === 'running');
-  notify('已清空历史任务');
+  const keepIds = tasks.value.filter((t) => !t.demo).map((t) => t.id);
+  try {
+    await invoke('clear_download_queue', { keep_ids: keepIds });
+    notify('已清空队列');
+  } catch (e) {
+    addLog('warn', `清空队列失败：${e}`);
+    notify('清空队列失败');
+  }
 }
 
 // ---------------------------------------------------------------------------
 // 生命周期：由 App.vue 调用
 // ---------------------------------------------------------------------------
 async function init() {
-  loadHistory();
+  await Promise.all([loadHistory(), loadQueue(), refreshLoginState()]);
   await loadConfig();
   const lineUnlisten = await listen<{ run_id: string; line: string }>('cli-line', (e) => {
     if (e.payload.run_id !== activeRunId.value) return;
@@ -555,6 +835,7 @@ async function init() {
 
 function dispose() {
   unlistens.forEach((fn) => fn && fn());
+  stopQrPolling();
   if (toastTimer) window.clearTimeout(toastTimer);
 }
 
@@ -565,17 +846,22 @@ const state = {
   // 状态
   nav, dark, maximized, target, kind, quality, codecPriority, concurrency, cacheMB,
   force, allPages, downloadDir, running, logs, toast, activeRunId, configRaw,
+  user, loginDialogOpen, qr,
   inspecting, inspectResult, selectedPages, pageQuality, pageCodec, batchQuality,
-  codecOrder, dragCodec, history, tasks,
+  listSelected, itemPages, codecOrder, dragCodec, history, tasks,
   // 计算属性
   isVideo, videoInfo, listInfo, activeCount, doneCount, overall, codecLabel, codecOrderLabel,
   // 方法
   notify, addLog, qualityLabelFor, qualityOptionsFor, fmtDuration, formatTime,
-  loadHistory, saveHistory, pushHistory, useHistory, togglePage, effectiveSelected,
-  toggleCodec, onCodecDragStart, onCodecDragOver, onCodecDrop,
-  switchKind, resetInspect, reparseCurrent, doInspect,
-  launchDownload, startBatchDownload, startPageDownload, startDownload, stopDownload,
-  markTask, handleCliLine, loadConfig, saveSettings, toggleTheme, windowAction, clearQueue,
+  loadHistory, pushHistory, useHistory,
+  refreshLoginState, openUserSpace, openLoginDialog, closeLoginDialog, refreshQr,
+  togglePage, effectiveSelected,
+  toggleListItem, isItemAllPages, toggleItemAllPages, toggleItemPage, listSelectionSpec,
+  toggleCodec, onCodecDragStart, onCodecDragOver, onCodecDrop, endCodecDrag,
+  switchKind, resetInspect, reparseCurrent, doInspect, historyKey,
+  launchDownload, startBatchDownload, startPageDownload, startListBatchDownload, startItemDownload, stopDownload,
+  markTask, handleCliLine, loadConfig, saveSettings, toggleTheme, windowAction,
+  loadQueue, clearQueue,
   init, dispose,
 };
 

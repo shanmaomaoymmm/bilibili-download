@@ -32,3 +32,20 @@ const { tasks, nav, activeCount, doneCount, overall, concurrency, cacheMB } = us
     </div>
   </div>
 </template>
+
+<style scoped lang="scss">
+.queue-card { overflow: hidden; }
+.mini-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0 18px 12px; }
+.stat {
+  background: var(--field);
+  border: 1px solid var(--stroke);
+  border-radius: 9px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stat-num { font-size: 19px; font-weight: 600; letter-spacing: -0.3px; }
+.task-list { padding: 0 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.demo-tag { color: var(--text-3); border: 1px solid var(--stroke); border-radius: 5px; padding: 1px 5px; flex: none; }
+</style>

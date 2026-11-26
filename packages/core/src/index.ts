@@ -20,6 +20,7 @@ export { parseCodec, parseCodecs, codecPreference, codecLabel, CODEC_VALUES } fr
 export type { Codec } from './codec';
 export { detectKind } from './resolver';
 export type { InputKind } from './resolver';
+export { resolve, fetchUserProfile } from './resolver';
 
 export interface RunOptions {
   dir?: string;
@@ -151,3 +152,4 @@ export async function run(
 /** 导出 BiliApi 供高级用法。 */
 export { BiliApi };
 export { loadCookies };
+export { getLoginState, createQrLogin, pollQrLogin } from './auth';

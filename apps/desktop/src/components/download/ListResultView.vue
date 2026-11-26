@@ -1,0 +1,64 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useAppState } from '../../composables/useAppState';
+import ListInfoCard from './ListInfoCard.vue';
+import ListItemCard from './ListItemCard.vue';
+import BatchCard from './BatchCard.vue';
+
+const { listInfo, listSelected } = useAppState();
+const titleLabel = computed(() =>
+  listInfo.value?.source === 'user' ? '投稿列表' : '视频列表'
+);
+const unitLabel = computed(() =>
+  listInfo.value?.source === 'user' ? '投稿' : '视频'
+);
+</script>
+
+<template>
+  <div v-if="listInfo" class="result-view">
+    <ListInfoCard />
+    <div class="result-grid">
+      <div class="card list-card">
+        <div class="card-head">
+          <div>
+            <h2 class="section-title">{{ titleLabel }}</h2>
+            <p class="section-sub tiny">勾选条目；多 P 视频在编码右侧选择分 P，一个都不选则下载全部</p>
+          </div>
+          <span class="badge">{{ listSelected.size }} / {{ listInfo.items.length }} 选中</span>
+        </div>
+        <div class="list-body">
+          <ListItemCard v-for="item in listInfo.items" :key="item.bvid" :item="item" />
+          <div v-if="!listInfo.items.length" class="empty-state tiny muted">没有解析到{{ unitLabel }}</div>
+        </div>
+      </div>
+      <div class="col side result-side">
+        <BatchCard />
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="scss">
+.result-view { display: flex; flex-direction: column; gap: 16px; flex: 1; min-height: 0; }
+.result-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(290px, 0.9fr);
+  gap: 16px;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
+}
+.list-card { display: flex; flex-direction: column; min-height: 0; }
+.list-body { padding: 0 16px 8px; overflow: auto; flex: 1; min-height: 0; }
+.empty-state { padding: 40px 0; text-align: center; }
+.result-side {
+  min-height: 0;
+
+  .batch-card { flex: 1; display: flex; flex-direction: column; }
+}
+
+@media (max-width: 1100px) {
+  .result-grid { grid-template-columns: 1fr; }
+  .result-side .batch-card { flex: none; }
+}
+</style>

@@ -1,0 +1,68 @@
+// 设计 token：主题变量（运行时可切换）与 Sass 变量 / mixin（编译期）
+// 只放被多处复用的定义，组件私有取值请直接写在组件内。
+
+:root {
+  color-scheme: light;
+  --text: #1b1b1f;
+  --text-2: #44444c;
+  --text-3: #6b6b74;
+  --accent: #0f6cbd;
+  --accent-hover: #115ea3;
+  --accent-soft: rgba(15, 108, 189, 0.10);
+  --card: rgba(255, 255, 255, 0.67);
+  --card-strong: rgba(255, 255, 255, 0.90);
+  --card-weak: rgba(255, 255, 255, 0.46);
+  --stroke: rgba(0, 0, 0, 0.07);
+  --stroke-strong: rgba(0, 0, 0, 0.12);
+  --field: rgba(255, 255, 255, 0.74);
+  --hover: rgba(0, 0, 0, 0.045);
+  --shadow: 0 10px 36px rgba(19, 42, 70, 0.13), 0 1px 2px rgba(0, 0, 0, 0.05);
+  --success: #107c10;
+  --warn: #b7791f;
+  --error: #c4314b;
+  --radius: 12px;
+  --font: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --text: #f4f4f6;
+  --text-2: #c6c6ce;
+  --text-3: #9a9aa4;
+  --accent: #4cc2ff;
+  --accent-hover: #74d0ff;
+  --accent-soft: rgba(76, 194, 255, 0.14);
+  --card: rgba(32, 33, 38, 0.60);
+  --card-strong: rgba(45, 46, 52, 0.86);
+  --card-weak: rgba(38, 39, 44, 0.38);
+  --stroke: rgba(255, 255, 255, 0.09);
+  --stroke-strong: rgba(255, 255, 255, 0.16);
+  --field: rgba(255, 255, 255, 0.07);
+  --hover: rgba(255, 255, 255, 0.07);
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
+  --success: #6cce6c;
+  --warn: #f2b84b;
+  --error: #ff7b8a;
+}
+
+// Sass 常量
+$radius: 12px;
+$radius-sm: 8px;
+$font-mono: "Cascadia Code", "Consolas", monospace;
+$transition: 0.16s ease;
+
+// 复用片段
+@mixin card-surface {
+  background: var(--card);
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(28px) saturate(150%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+}
+
+@mixin ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

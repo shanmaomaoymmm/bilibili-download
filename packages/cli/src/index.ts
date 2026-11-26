@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { Command, Option } from 'commander';
-import { run } from '@bili/core';
+import { run, createQrLogin, getLoginState, pollQrLogin } from '@bili/core';
 import type { RunOptions } from '@bili/core';
 import { TerminalReporter } from './reporter';
 
@@ -113,6 +113,41 @@ program
       await run('login', [], { guest: false }, reporter);
     } catch (e: any) {
       reporter.log(e?.message || String(e), 'error');
+      process.exitCode = 1;
+    }
+  });
+
+program
+  .command('auth <action> [arg]')
+  .description('登录态查询与二维码登录（GUI 通过 --json 消费）')
+  .action(async (action: string, arg?: string) => {
+    const global = program.opts();
+    const reporter = new TerminalReporter(!!global.json);
+    try {
+      if (action === 'status') {
+        reporter.data({ type: 'auth-status', state: await getLoginState() });
+      } else if (action === 'qr-start') {
+        const ticket = await createQrLogin();
+        if (global.json) {
+          reporter.data({
+            type: 'auth-qr',
+            key: ticket.key,
+            url: ticket.url,
+            qrDataUrl: ticket.qrDataUrl,
+          });
+        } else {
+          console.log(`请用 B 站 App 扫码: ${ticket.url}`);
+        }
+      } else if (action === 'qr-poll') {
+        if (!arg) throw new Error('缺少二维码 key：auth qr-poll <key>');
+        reporter.data({ type: 'auth-poll', ...(await pollQrLogin(arg)) });
+      } else {
+        throw new Error(`未知 auth 操作：${action}`);
+      }
+    } catch (e: any) {
+      const msg = e?.message || String(e);
+      reporter.log(msg, 'error');
+      if (global.json) process.stdout.write(JSON.stringify({ type: 'error', message: msg }) + '\n');
       process.exitCode = 1;
     }
   });

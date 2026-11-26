@@ -58,3 +58,64 @@ const {
     </div>
   </div>
 </template>
+
+<style scoped lang="scss">
+@use '../../styles/tokens' as *;
+
+.pages-card { display: flex; flex-direction: column; min-height: 0; }
+.pages-list { padding: 0 20px 8px; display: flex; flex-direction: column; max-height: 560px; overflow: auto; }
+.page-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--stroke);
+
+  &:last-child { border-bottom: 0; }
+  &.picked::before {
+    content: "";
+    position: absolute;
+    left: -20px;
+    top: 14px;
+    bottom: 14px;
+    width: 3px;
+    border-radius: 0 2px 2px 0;
+    background: var(--accent);
+  }
+}
+.page-check { width: 16px; height: 16px; margin: 2px 0 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+.page-no {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--accent);
+  line-height: 1.1;
+  min-width: 28px;
+  text-align: center;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.page-body { flex: 1; min-width: 0; }
+.page-title {
+  @include ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.page-sub { margin-top: 2px; font-size: 12px; }
+.page-controls { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.field.select-sm {
+  height: 30px;
+  flex: 1 1 96px;
+  min-width: 96px;
+  max-width: 180px;
+  padding: 0 10px;
+
+  select { font-size: 12px; padding-right: 12px; }
+}
+.page-download { margin-left: auto; flex: none; height: 30px; }
+
+@media (max-width: 1100px) {
+  .field.select-sm { max-width: none; }
+}
+</style>

@@ -35,9 +35,14 @@ pnpm --filter @bili/desktop dev
 桌面端与 CLI 共用 `data/config.json` 和 `data/state.json`，支持：
 
 - Windows 11 原生 Mica 云母材质、自定义标题栏、浅色/深色主题切换
-- 视频 / UP 主 / 合集三种任务类型，清晰度档位与 AVC→HEVC→AV1 编码优先级
+- 视频 / UP 主 / 合集三种任务类型，均走「解析 → 选择 → 下载」；清晰度档位与 AVC→HEVC→AV1 编码优先级（可拖拽排序）
+- 解析后按列表勾选视频，多 P 视频支持分 P 多选（对应 CLI 的 `-p "1(1,2),3(2)"` 语法）
+- 左上角显示当前登录用户头像/昵称，点击可跳转 B 站主页；未登录点击弹出扫码登录窗口（与 CLI 共用登录流程）
+- 三类记录统一的历史面板与独立下载队列，存于 `data/app.sqlite`（与 CLI 侧分离）
 - 实时下载日志与进度、队列管理、设置面板
 - 通过 Tauri 命令调用同一套 CLI（NDJSON 事件流），可随时取消任务
+
+详见 `docs/GUI-DESIGN.md`。
 
 ## 依赖
 
@@ -192,8 +197,9 @@ packages/core/     TypeScript 业务逻辑（resolver / bili / auth / scheduler 
 packages/cli/      commander 命令行入口 + 终端 Reporter
 packages/native/   napi-rs 绑定（Rust → Node）
 crates/bili-core/  Rust 下载引擎（分片下载 / 校验 / FFmpeg 合成）
-apps/desktop/      Tauri + Vue 界面骨架（后续开发）
-docs/DESIGN.md     完整设计文档与踩坑记录
+apps/desktop/      Tauri + Vue 图形界面（已实现，见 docs/GUI-DESIGN.md）
+docs/DESIGN.md     CLI / core 设计文档与踩坑记录
+docs/GUI-DESIGN.md 桌面端架构、登录、SQLite、三类解析与样式体系
 data/              运行时配置、Cookie、状态、临时文件（不提交）
 download/          默认成品目录（不提交）
 tests/             测试用例（不提交）

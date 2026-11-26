@@ -24,3 +24,34 @@ const pageCount = computed(() => videoInfo.value?.pages.length ?? 0);
     </button>
   </div>
 </template>
+
+<style scoped lang="scss">
+@use '../../styles/tokens' as *;
+
+.info-card { display: flex; align-items: center; gap: 16px; padding: 16px 20px; }
+.info-card .cover {
+  width: 116px;
+  height: 68px;
+  flex: none;
+  border-radius: 8px;
+  overflow: hidden;
+  background: linear-gradient(150deg, #d9ecff, #8fc4f5);
+  display: grid;
+  place-items: center;
+  color: #1760a6;
+
+  img { width: 100%; height: 100%; object-fit: cover; display: block; }
+}
+.info-main {
+  flex: 1;
+  min-width: 0;
+
+  h2 {
+    @include ellipsis;
+    margin: 0 0 6px;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+}
+</style>

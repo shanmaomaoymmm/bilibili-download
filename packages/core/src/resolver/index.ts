@@ -53,7 +53,7 @@ async function resolveUser(api: BiliApi, input: string, maxPages = 100): Promise
 
   const refs = `https://space.bilibili.com/${mid}/upload/video`;
   const out: VideoRef[] = [];
-  // 用户昵称：优先取视列表中的 author，为空时回退为 UID。
+  // 用户昵称与头像：优先取视频列表里的 author / pic，头像另取空间资料。
   let ownerName = '';
   for (let pn = 1; pn <= maxPages; pn++) {
     const params = { ...WBI_BASE, mid, pn };
@@ -67,6 +67,8 @@ async function resolveUser(api: BiliApi, input: string, maxPages = 100): Promise
         title: v.title,
         owner: v.author,
         ownerMid: mid,
+        pic: v.pic || '',
+        duration: Number(v.length) || 0,
         source: 'user',
       });
     }
@@ -76,6 +78,20 @@ async function resolveUser(api: BiliApi, input: string, maxPages = 100): Promise
   }
   const collection = { kind: 'user' as const, name: ownerName || String(mid), id: mid };
   return out.map((r, i) => ({ ...r, collection, index: i + 1 }));
+}
+
+/** 取 UP 主资料：头像（正方形）、昵称。失败时回退到列表里的信息。 */
+export async function fetchUserProfile(api: BiliApi, mid: number): Promise<{ face?: string; name?: string }> {
+  try {
+    const r = await getJson(`https://api.bilibili.com/x/web-interface/card?mid=${mid}`, {
+      headers: { Referer: `https://space.bilibili.com/${mid}` },
+      retries: 2,
+    });
+    const card = r?.data?.card || {};
+    return { face: card.face || '', name: card.name || '' };
+  } catch {
+    return {};
+  }
 }
 
 /** 合集：x/polymer/web-space/seasons_archives_list（实测直连可用）。 */
@@ -105,6 +121,8 @@ async function resolveSeason(api: BiliApi, input: string): Promise<VideoRef[]> {
         title: a.title,
         owner: a.owner?.name || '',
         ownerMid: mid || a.owner?.mid || 0,
+        pic: a.pic || '',
+        duration: Number(a.duration) || 0,
         source: 'season',
       });
     }
@@ -151,8 +169,10 @@ async function resolveSeries(api: BiliApi, input: string): Promise<VideoRef[]> {
         bvid: a.bvid,
         aid: a.aid,
         title: a.title,
-        owner: '',
+        owner: a.owner?.name || '',
         ownerMid: realMid,
+        pic: a.pic || '',
+        duration: Number(a.duration) || 0,
         source: 'series',
       });
     }

@@ -75,6 +75,10 @@ export interface VideoRef {
   part?: string;
   owner?: string;
   ownerMid?: number;
+  /** 封面 URL（横版缩略图），来自列表接口；GUI 列表项直接渲染。 */
+  pic?: string;
+  /** 视频总时长（秒），来自列表接口。 */
+  duration?: number;
   /** 来源类型，用于日志与命名回退。 */
   source?: 'video' | 'user' | 'season' | 'series';
   /** 集合归属：来自 user/season/series 时填充，用于分组目录。 */
@@ -100,7 +104,23 @@ export interface LoginState {
   isLogin: boolean;
   uname?: string;
   mid?: number;
+  /** 头像 URL（nav 接口的 face 字段）。 */
+  face?: string;
   cookies?: Record<string, string>;
+}
+
+/** 二维码登录票据：key 用于轮询，qrDataUrl 可直接给 GUI 渲染。 */
+export interface QrLoginTicket {
+  key: string;
+  url: string;
+  qrDataUrl: string;
+}
+
+export type QrPollStatus = 'pending' | 'scanned' | 'success' | 'expired' | 'failed';
+
+export interface QrPollResult {
+  status: QrPollStatus;
+  state?: LoginState;
 }
 
 export interface AuthResult {

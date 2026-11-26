@@ -1,6 +1,6 @@
 /** 视频解析（不下载）：输出可供 GUI 渲染的元信息与分 P 探测结果。 */
 import { BiliApi, type PageInspection } from './bili/api';
-import { detectKind, extractBvid, resolve } from './resolver';
+import { detectKind, extractBvid, resolve, fetchUserProfile } from './resolver';
 import type { CollectionMeta } from './types';
 
 export interface InspectVideo {
@@ -19,6 +19,12 @@ export interface InspectItem {
   title: string;
   owner: string;
   index: number;
+  /** 横版封面缩略图 URL。 */
+  pic: string;
+  /** 总时长（秒）。 */
+  duration: number;
+  /** 分 P 简要信息（page / part / duration / cid），供 GUI 分 P 下拉使用。 */
+  pages: PageInspection[];
   collection?: CollectionMeta;
 }
 
@@ -26,8 +32,15 @@ export interface InspectList {
   kind: 'list';
   source: 'user' | 'season' | 'series';
   name: string;
+  /** user=正方形头像 URL；season/series=横版封面 URL。 */
+  cover: string;
+  /** 集合所属 UP 主 mid（用于「访问主页」）。 */
+  ownerMid: number;
   items: InspectItem[];
 }
+
+/** 单视频的分 P 探测上限，避免大集合一次请求过多 playurl 触发风控。 */
+const LIST_PAGE_PROBE_LIMIT = 40;
 
 export type InspectResult = InspectVideo | InspectList;
 
@@ -87,17 +100,60 @@ export async function inspect(input: string, api: BiliApi, maxPages = 100): Prom
 
   if (kind === 'user' || kind === 'season' || kind === 'series') {
     const refs = await resolve(input, api, maxPages);
-    const items: InspectItem[] = refs.map((r, i) => ({
-      bvid: r.bvid,
-      title: r.title || r.bvid,
-      owner: r.owner || '',
-      index: r.index ?? i + 1,
-      collection: r.collection,
-    }));
+    // 每个视频的封面/时长已由列表接口给出；分 P 数需逐个探测 videoInfo（只读 view 接口，很轻）。
+    // 仅探测前若干条，避免大集合一次发出过多请求。
+    const probeCount = Math.min(refs.length, LIST_PAGE_PROBE_LIMIT);
+    const probed = await mapLimit(refs.slice(0, probeCount), 4, async (r) => {
+      try {
+        const info = await api.videoInfo(r.bvid);
+        const pages: PageInspection[] = info.pages.map((p) => ({
+          page: p.page,
+          cid: p.cid,
+          part: p.part,
+          duration: p.duration,
+          qualities: [],
+          codecs: [],
+          sizeMB: 0,
+        }));
+        // 总时长以 view 接口为准（列表接口常不带 length）。
+        const duration = pages.reduce((n, p) => n + p.duration, 0) || r.duration || 0;
+        return { pic: info.pic || r.pic || '', duration, pages };
+      } catch {
+        return { pic: r.pic || '', duration: r.duration || 0, pages: [] as PageInspection[] };
+      }
+    });
+    const items: InspectItem[] = refs.map((r, i) => {
+      const p = i < probed.length ? probed[i] : { pic: r.pic || '', duration: r.duration || 0, pages: [] };
+      return {
+        bvid: r.bvid,
+        title: r.title || r.bvid,
+        owner: r.owner || '',
+        index: r.index ?? i + 1,
+        pic: p.pic,
+        duration: p.duration,
+        pages: p.pages,
+        collection: r.collection,
+      };
+    });
+
+    // UP 主取正方形头像；合集/系列用第一条视频的横版封面兜底。
+    let cover = '';
+    let listName = refs[0]?.collection?.name || (kind === 'user' ? '用户投稿' : kind === 'season' ? '合集' : '系列');
+    const ownerMid = refs[0]?.ownerMid || 0;
+    if (kind === 'user' && ownerMid) {
+      const profile = await fetchUserProfile(api, ownerMid);
+      cover = profile.face || '';
+      if (profile.name) listName = profile.name;
+    } else {
+      cover = items[0]?.pic || '';
+    }
+
     return {
       kind: 'list',
       source: kind,
-      name: refs[0]?.collection?.name || (kind === 'user' ? '用户投稿' : kind === 'season' ? '合集' : '系列'),
+      name: listName,
+      cover,
+      ownerMid,
       items,
     };
   }

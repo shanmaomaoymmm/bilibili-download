@@ -1,10 +1,12 @@
 # bilibili-download 设计文档
 
+> 本文覆盖 CLI / core 的下载链路与设计决策。Tauri + Vue 桌面端的架构、登录、SQLite 持久化与三类解析交互见 [GUI-DESIGN.md](./GUI-DESIGN.md)。
+
 ## 1. 定位
 
 从零编写的独立项目，不依赖 JiJiDownCore 的任何二进制或配置。借鉴其已验证经验（WBI 签名、清晰度降级、风控规避、临时目录隔离），全部逻辑重写。
 
-- CLI 优先，Tauri + Vue 界面预留
+- CLI 优先，Tauri + Vue 图形界面已实现（见 [GUI-DESIGN.md](./GUI-DESIGN.md)）
 - 所有状态落在项目目录 `data/`，不读写 `%APPDATA%` 等系统环境
 - 访问 B 站一律直连，不走代理
 - 整个项目目录拷走即可用（FFmpeg 除外，需系统可用或配置指定）
@@ -15,7 +17,7 @@
 |---|---|---|
 | 业务逻辑 | Node.js 22 + TypeScript 5 | 输入解析、B 站 API、WBI 签名、调度、配置、命名、CLI |
 | 密集计算 | Rust 1.99 + napi-rs | DASH 分片并发下载、SHA-256 校验、DASH 音视频合成 |
-| GUI 预留 | Tauri 2 + Vue 3 | 骨架；后期经 sidecar 调用 CLI 的 `--json` 模式 |
+| GUI | Tauri 2 + Vue 3 | 桌面界面；经 Tauri 命令调用 CLI 的 `--json` 模式，登录/历史/队列见 [GUI-DESIGN.md](./GUI-DESIGN.md) |
 
 ## 3. 架构
 

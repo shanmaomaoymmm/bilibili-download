@@ -1,6 +1,6 @@
 import type { Codec, NavKey } from './types';
 
-export const HISTORY_KEY = 'bili-dl-history';
+/** 解析历史最多展示的条数（SQLite 仍保留更长记录）。 */
 export const MAX_HISTORY = 12;
 
 export interface Option<T extends string> {

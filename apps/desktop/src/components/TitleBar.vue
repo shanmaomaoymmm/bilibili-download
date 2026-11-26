@@ -27,3 +27,30 @@ const { dark, toggleTheme, windowAction } = useAppState();
     </div>
   </header>
 </template>
+
+<style scoped lang="scss">
+.titlebar {
+  height: 46px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0 4px 0 16px;
+  gap: 12px;
+  user-select: none;
+}
+
+.brand { display: flex; align-items: center; gap: 9px; }
+.brand-name { font-size: 13px; font-weight: 600; letter-spacing: 0.2px; }
+.window-actions { margin-left: auto; display: flex; align-items: center; }
+.chrome-btn {
+  width: 42px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--text-2);
+
+  &:hover { background: var(--hover); }
+  &.close:hover { background: #c42b1c; color: white; }
+}
+</style>
