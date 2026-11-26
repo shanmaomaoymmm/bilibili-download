@@ -161,6 +161,20 @@ fn cancel_cli(state: State<'_, AppState>) -> Result<bool, String> {
 fn read_config() -> Result<serde_json::Value, String> {
     let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
     let path = root.join("data").join("config.json");
+    // 首次运行时 config.json 可能不存在。委托 CLI 的 `config` 命令生成默认配置，
+    // 默认值统一来自 core 的 DEFAULT_CONFIG，避免在 Rust 侧硬编码造成漂移。
+    if !path.is_file() {
+        let cli = root.join("packages").join("cli").join("dist").join("index.js");
+        let mut cmd = Command::new("node");
+        cmd.arg(&cli).arg("config").current_dir(&root)
+            .stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let _ = cmd.status(); // 失败时由下面的 read_to_string 给出准确错误
+    }
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("读取配置失败：{e}"))?;
     serde_json::from_str(&text).map_err(|e| format!("解析配置失败：{e}"))
@@ -169,7 +183,9 @@ fn read_config() -> Result<serde_json::Value, String> {
 #[tauri::command]
 fn save_config(value: serde_json::Value) -> Result<(), String> {
     let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
-    let path = root.join("data").join("config.json");
+    let dir = root.join("data");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建 data 目录失败：{e}"))?;
+    let path = dir.join("config.json");
     let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
     std::fs::write(path, format!("{text}\n")).map_err(|e| format!("保存配置失败：{e}"))
 }
