@@ -1,0 +1,39 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build artifacts
+dist/
+target/
+*.node
+*.dll
+*.lib
+*.exp
+*.pdb
+
+# runtime state (portable, local only)
+data/
+download/
+*.mp4
+*.m4s
+*.part
+
+# credentials
+cookies.json
+*.cookie
+*.pem
+.env
+.env.*
+
+# tests and fixtures are NOT committed
+tests/
+
+# temporary browser automation profile (may contain login state)
+.chrome-profile/
+
+# logs & editor
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

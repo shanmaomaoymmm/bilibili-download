@@ -1,0 +1,79 @@
+/** 统一的日志/交互通道。CLI 打到终端，Tauri 转发到前端。 */
+export interface Reporter {
+  log(message: string, level?: 'info' | 'warn' | 'error' | 'success'): void;
+  progress(current: number, total: number, label?: string): void;
+  /** 需要用户选择时调用；CLI 读 stdin，GUI 弹窗。返回选择的序号(1-based)或文本。 */
+  ask(question: string, options: string[]): Promise<number>;
+  /** 展示二维码内容（终端 ASCII 或 GUI 图片 URL）。 */
+  qrcode(content: string): void;
+}
+
+/** 运行时配置，全部落在项目目录内，不读写系统环境。 */
+export interface Config {
+  /** 下载目录，相对路径基于项目根目录。 */
+  downloadDir: string;
+  /** 默认命名模板。可用变量见 NAMING_VARS。 */
+  namingTemplate: string;
+  /** 并发数（worker 数）。 */
+  concurrency: number;
+  /** 默认清晰度；0 = 自动取视频支持的最高档。 */
+  quality: number;
+  /** 是否下载多 P 视频的全部分 P。 */
+  allPages: boolean;
+  /** 自动降级清晰度。 */
+  autoQualityFallback: boolean;
+  /** 覆盖 FFmpeg 可执行文件路径（默认自动探测）。 */
+  ffmpegPath: string;
+}
+
+export const DEFAULT_CONFIG: Config = {
+  downloadDir: './download',
+  namingTemplate: '{title}_{bvid}_{owner}_{page}.mp4',
+  concurrency: 2,
+  quality: 0,
+  allPages: false,
+  autoQualityFallback: true,
+  ffmpegPath: '',
+};
+
+export const NAMING_VARS = [
+  'title', 'bvid', 'aid', 'owner', 'ownerMid', 'page', 'part', 'quality', 'cid',
+] as const;
+
+/** 解析后的统一视频引用。 */
+export interface VideoRef {
+  bvid: string;
+  aid?: number;
+  cid?: number;
+  page?: number;
+  title?: string;
+  part?: string;
+  owner?: string;
+  ownerMid?: number;
+  /** 来源类型，用于日志与命名回退。 */
+  source?: 'video' | 'user' | 'season' | 'series';
+}
+
+/** 下载任务状态。 */
+export interface TaskState {
+  key: string;
+  bvid: string;
+  page: number;
+  target: string;
+  status: 'pending' | 'downloading' | 'merging' | 'done' | 'failed';
+  quality?: number;
+  error?: string;
+  updatedAt: number;
+}
+
+export interface LoginState {
+  isLogin: boolean;
+  uname?: string;
+  mid?: number;
+  cookies?: Record<string, string>;
+}
+
+export interface AuthResult {
+  state: LoginState;
+  mode: 'logged-in' | 'guest';
+}

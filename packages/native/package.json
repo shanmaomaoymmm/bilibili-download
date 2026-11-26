@@ -1,0 +1,9 @@
+{
+  "name": "@bili/native",
+  "version": "0.1.0",
+  "private": true,
+  "main": "bili_native.node",
+  "scripts": {
+    "build": "cargo build --release --manifest-path Cargo.toml && node -e \"const fs=require('fs');const p='../../target/release/bili_native.dll';if(fs.existsSync(p))fs.copyFileSync(p,'bili_native.node');\""
+  }
+}
