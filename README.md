@@ -5,11 +5,10 @@
 ## 快速开始
 
 ```bash
-# 1. 安装依赖并编译
+# 1. 安装依赖并编译（一条命令完成：清理旧产物 → 编译 Rust → 复制 .node → 编译 TS）
 pnpm install
-pnpm native:build          # 编译 Rust 下载引擎
-cp target/release/bili_native.dll packages/native/bili_native.node
-pnpm build                 # 编译 TypeScript
+pnpm build:cli
+#   仅改了 TS、想跳过 Rust 编译时用：pnpm build:cli:fast
 
 # 2. 下载
 node packages/cli/dist/index.js video BV17AKg6CEYH
@@ -42,13 +41,29 @@ node packages/cli/dist/index.js login
 | `--json` | NDJSON 输出（供 GUI 消费） |
 | `--max-pages <n>` | 用户空间最多翻页数 |
 
-## 配置
+## 下载目录结构
 
-`data/config.json`，默认命名模板 `{title}_{bvid}_{owner}_{page}.mp4`，可用变量见 [设计文档](docs/DESIGN.md)。
+成品按来源自动分目录：
+
+| 来源 | 目录 | 说明 |
+|---|---|---|
+| 单 P 视频 | `下载根/` | 直接放根目录 |
+| 多 P 视频 | `下载根/{title}_{bvid}_{owner}/` | 每个分 P 一个文件，文件名含分 P 标题与页码 |
+| 合集 / 系列 / 用户 | `下载根/{名称}_{id}/` | 该来源下全部视频放此目录 |
+
+三种命名模板均可在配置中修改：
+
+| 配置项 | 默认值 | 可用变量 |
+|---|---|---|
+| `namingTemplate`（文件名） | `{title}_{bvid}_{owner}_{page}.mp4` | title / bvid / aid / owner / ownerMid / page / part / quality / cid |
+| `multiPageDirTemplate`（多 P 目录） | `{title}_{bvid}_{owner}` | title / bvid / aid / owner / ownerMid |
+| `collectionDirTemplate`（集合目录） | `{name}_{id}` | name / id / kind |
 
 ```bash
 node packages/cli/dist/index.js config
 node packages/cli/dist/index.js config namingTemplate '{title}_{bvid}.mp4'
+node packages/cli/dist/index.js config collectionDirTemplate '{kind}_{id}_{name}'
+node packages/cli/dist/index.js config multiPageDirTemplate '{bvid}_{title}'
 node packages/cli/dist/index.js config concurrency 4
 ```
 

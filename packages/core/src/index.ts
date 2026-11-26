@@ -52,6 +52,8 @@ export async function run(
         else if (key === 'quality') patch.quality = parseInt(value, 10);
         else if (key === 'downloadDir') patch.downloadDir = value;
         else if (key === 'namingTemplate') patch.namingTemplate = value;
+        else if (key === 'multiPageDirTemplate') patch.multiPageDirTemplate = value;
+        else if (key === 'collectionDirTemplate') patch.collectionDirTemplate = value;
         else if (key === 'allPages') patch.allPages = value === 'true';
         else if (key === 'ffmpegPath') patch.ffmpegPath = value;
         else throw new Error(`未知配置项: ${key}`);

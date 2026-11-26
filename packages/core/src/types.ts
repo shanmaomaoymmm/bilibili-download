@@ -12,8 +12,12 @@ export interface Reporter {
 export interface Config {
   /** 下载目录，相对路径基于项目根目录。 */
   downloadDir: string;
-  /** 默认命名模板。可用变量见 NAMING_VARS。 */
+  /** 默认命名模板（文件名）。可用变量见 NAMING_VARS。 */
   namingTemplate: string;
+  /** 多 P 视频的目录模板：仅当单个 BV 含多个分 P 时，在其下按分 P 建目录。默认 {title}_{bvid}_{owner}。 */
+  multiPageDirTemplate: string;
+  /** 合集/用户/系列的目录模板：在其下保存全部视频。默认 {name}_{id}。 */
+  collectionDirTemplate: string;
   /** 并发数（worker 数）。 */
   concurrency: number;
   /** 默认清晰度；0 = 自动取视频支持的最高档。 */
@@ -29,6 +33,8 @@ export interface Config {
 export const DEFAULT_CONFIG: Config = {
   downloadDir: './download',
   namingTemplate: '{title}_{bvid}_{owner}_{page}.mp4',
+  multiPageDirTemplate: '{title}_{bvid}_{owner}',
+  collectionDirTemplate: '{name}_{id}',
   concurrency: 2,
   quality: 0,
   allPages: false,
@@ -39,6 +45,15 @@ export const DEFAULT_CONFIG: Config = {
 export const NAMING_VARS = [
   'title', 'bvid', 'aid', 'owner', 'ownerMid', 'page', 'part', 'quality', 'cid',
 ] as const;
+
+/** 合集/用户/系列的归属信息，用于生成 {名称}_{id} 目录。 */
+export interface CollectionMeta {
+  kind: 'user' | 'season' | 'series';
+  /** 集合名称（用户昵称、合集名、系列名）。 */
+  name: string;
+  /** 集合 ID（mid / season_id / series_id）。 */
+  id: number;
+}
 
 /** 解析后的统一视频引用。 */
 export interface VideoRef {
@@ -52,6 +67,8 @@ export interface VideoRef {
   ownerMid?: number;
   /** 来源类型，用于日志与命名回退。 */
   source?: 'video' | 'user' | 'season' | 'series';
+  /** 集合归属：来自 user/season/series 时填充，用于分组目录。 */
+  collection?: CollectionMeta;
 }
 
 /** 下载任务状态。 */

@@ -53,11 +53,14 @@ async function resolveUser(api: BiliApi, input: string, maxPages = 100): Promise
 
   const refs = `https://space.bilibili.com/${mid}/upload/video`;
   const out: VideoRef[] = [];
+  // 用户昵称：优先取视列表中的 author，为空时回退为 UID。
+  let ownerName = '';
   for (let pn = 1; pn <= maxPages; pn++) {
     const params = { ...WBI_BASE, mid, pn };
     const data = await api.signedGet('https://api.bilibili.com/x/space/wbi/arc/search', params, refs);
     const vlist = data?.list?.vlist || [];
     for (const v of vlist) {
+      if (!ownerName && v.author) ownerName = v.author;
       out.push({
         bvid: v.bvid,
         aid: v.aid,
@@ -71,7 +74,8 @@ async function resolveUser(api: BiliApi, input: string, maxPages = 100): Promise
     const ps = data?.page?.ps || 40;
     if (vlist.length === 0 || pn * ps >= count) break;
   }
-  return out;
+  const collection = { kind: 'user' as const, name: ownerName || String(mid), id: mid };
+  return out.map((r) => ({ ...r, collection }));
 }
 
 /** 合集：x/polymer/web-space/seasons_archives_list（实测直连可用）。 */
@@ -81,6 +85,7 @@ async function resolveSeason(api: BiliApi, input: string): Promise<VideoRef[]> {
   if (!seasonId) throw new Error(`无法解析合集 ID: ${input}`);
 
   const out: VideoRef[] = [];
+  let seasonName = '';
   let page = 1;
   while (true) {
     const url =
@@ -91,6 +96,7 @@ async function resolveSeason(api: BiliApi, input: string): Promise<VideoRef[]> {
       retries: 3,
     });
     if (r.code !== 0 || !r.data) throw new Error(`合集解析失败: ${r.code} ${r.message}`);
+    if (!seasonName) seasonName = r.data.meta?.name || r.data.meta?.title || '';
     const archives = r.data.archives || [];
     for (const a of archives) {
       out.push({
@@ -106,7 +112,12 @@ async function resolveSeason(api: BiliApi, input: string): Promise<VideoRef[]> {
     if (archives.length === 0 || page >= (pageInfo.total_page || 1)) break;
     page++;
   }
-  return out;
+  const collection = {
+    kind: 'season' as const,
+    name: seasonName || String(seasonId),
+    id: seasonId,
+  };
+  return out.map((r) => ({ ...r, collection }));
 }
 
 /** 系列/播放列表：x/series/archives（实测直连可用）。 */
@@ -115,15 +126,14 @@ async function resolveSeries(api: BiliApi, input: string): Promise<VideoRef[]> {
   const seriesId = extractId(input, /\/lists\/(\d+)/i);
   if (!seriesId) throw new Error(`无法解析系列 ID: ${input}`);
 
-  // 若 URL 无 mid，先反查 series meta
-  let realMid = mid;
-  if (!realMid) {
-    const meta = await getJson(`https://api.bilibili.com/x/series/series?series_id=${seriesId}`, {
-      headers: { Referer: 'https://www.bilibili.com/' },
-    });
-    realMid = meta.data?.meta?.mid || null;
-  }
+  // 先取 series meta：既用于反查 mid，也用于目录命名
+  const metaRes = await getJson(`https://api.bilibili.com/x/series/series?series_id=${seriesId}`, {
+    headers: { Referer: 'https://www.bilibili.com/' },
+    retries: 2,
+  });
+  const realMid = mid || metaRes.data?.meta?.mid || null;
   if (!realMid) throw new Error(`无法确定系列所属用户 mid: ${input}`);
+  const seriesName = metaRes.data?.meta?.name || String(seriesId);
 
   const out: VideoRef[] = [];
   let pn = 1;
@@ -152,7 +162,8 @@ async function resolveSeries(api: BiliApi, input: string): Promise<VideoRef[]> {
     if (archives.length === 0 || pn >= totalPages) break;
     pn++;
   }
-  return out;
+  const collection = { kind: 'series' as const, name: seriesName, id: seriesId };
+  return out.map((r) => ({ ...r, collection }));
 }
 
 /** 统一解析入口。 */

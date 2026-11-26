@@ -1,10 +1,11 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as crypto from 'node:crypto';
 import { BiliApi, VideoInfo, PlayUrlInfo } from '../bili/api';
 import { cookieHeader, UA } from '../bili/client';
 import { Config, Reporter, TaskState, VideoRef } from '../types';
 import { TMP_DIR, STATE_FILE, ensureLayout } from '../paths';
-import { renderName } from './naming';
+import { renderName, renderCollectionDir, renderMultiPageDir } from './naming';
 import { loadNative } from '../engine';
 import { loadCookies } from '../auth';
 
@@ -23,6 +24,39 @@ function saveState(states: Record<string, TaskState>): void {
   fs.writeFileSync(STATE_FILE, JSON.stringify(states, null, 2), 'utf8');
 }
 
+/**
+ * 计算某个任务的目标子目录。
+ * - 来自合集/用户/系列：{下载根}/{collectionDirTemplate}
+ * - 单 BV 多 P：{下载根}/{multiPageDirTemplate}
+ * - 单 BV 单 P：下载根目录
+ */
+export function resolveTargetDir(
+  cfg: Config,
+  ref: VideoRef,
+  info: import('../bili/api').VideoInfo,
+  downdir: string
+): string {
+  if (ref.collection) {
+    return path.join(downdir, renderCollectionDir(cfg, ref.collection));
+  }
+  if (info.pages.length > 1) {
+    return path.join(downdir, renderMultiPageDir(cfg, info));
+  }
+  return downdir;
+}
+
+/** 递归收集目录下所有 mp4 的相对路径。 */
+function collectMp4(dir: string, base: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const name of fs.readdirSync(dir)) {
+    const full = path.join(dir, name);
+    if (fs.statSync(full).isDirectory()) out.push(...collectMp4(full, base));
+    else if (name.toLowerCase().endsWith('.mp4')) out.push(path.relative(base, full));
+  }
+  return out;
+}
+
 export interface DownloadOutcome {
   total: number;
   ok: number;
@@ -39,11 +73,17 @@ async function downloadPage(
   ref: VideoRef,
   info: VideoInfo,
   page: number,
-  downdir: string,
-  states: Record<string, TaskState>
+  targetDir: string,
+  states: Record<string, TaskState>,
+  downdir: string
 ): Promise<'ok' | 'skipped' | 'failed'> {
-  const key = `${ref.bvid}_p${page}`;
-  const target = path.join(downdir, renderName(cfg, info, page));
+  // key 带上目标目录，避免不同集合/多 P 分组中相同 bvid 互相覆盖
+  const group = path.relative(downdir, targetDir) || '_root';
+  const key = `${group}/${ref.bvid}_p${page}`;
+  // tmp 工作目录用短 hash，彻底避开中文长标题导致的路径超限
+  const workKey = crypto.createHash('sha256').update(key).digest('hex').slice(0, 20);
+  fs.mkdirSync(targetDir, { recursive: true });
+  const target = path.join(targetDir, renderName(cfg, info, page));
   const state: TaskState = {
     key, bvid: ref.bvid, page, target, status: 'pending', updatedAt: Date.now(),
   };
@@ -80,7 +120,7 @@ async function downloadPage(
     if (!play.videoUrl) throw new Error('未获取到视频流地址');
 
     const native = loadNative();
-    const work = path.join(TMP_DIR, key);
+    const work = path.join(TMP_DIR, workKey);
     fs.mkdirSync(work, { recursive: true });
     const cookies = cookieHeader(loadCookies());
     const referer = `https://www.bilibili.com/video/${ref.bvid}/`;
@@ -164,16 +204,22 @@ export async function runDownload(
   const api = new BiliApi(loadCookies());
 
   if (opts.dryRun) {
-    reporter.log(`[dry-run] 共 ${refs.length} 个视频，目标目录 ${downdir}`);
-    for (const r of refs.slice(0, 20)) reporter.log(`  ${r.bvid}  ${r.title || ''}`);
-    if (refs.length > 20) reporter.log(`  ... 还有 ${refs.length - 20} 个`);
+    reporter.log(`[dry-run] 共 ${refs.length} 个视频，目标根目录 ${downdir}`);
+    const groups = new Map<string, number>();
+    for (const r of refs) {
+      const g = r.collection
+        ? renderCollectionDir(cfg, r.collection)
+        : '(单视频根目录，多 P 时按模板建子目录)';
+      groups.set(g, (groups.get(g) || 0) + 1);
+    }
+    for (const [g, n] of groups) reporter.log(`  [目录] ${g}  (${n} 个)`);
     return { total: refs.length, ok: 0, skipped: 0, failed: 0, files: [] };
   }
 
   const outcome: DownloadOutcome = { total: 0, ok: 0, skipped: 0, failed: 0, files: [] };
 
   // 先解析每个视频的详情与分 P
-  const tasks: Array<{ ref: VideoRef; info: VideoInfo; pages: number[] }> = [];
+  const tasks: Array<{ ref: VideoRef; info: VideoInfo; pages: number[]; targetDir: string }> = [];
   for (let i = 0; i < refs.length; i++) {
     const ref = refs[i];
     try {
@@ -184,7 +230,8 @@ export async function runDownload(
       } else {
         pages = ref.page ? [ref.page] : [1];
       }
-      tasks.push({ ref, info, pages });
+      const targetDir = resolveTargetDir(cfg, ref, info, downdir);
+      tasks.push({ ref, info, pages, targetDir });
     } catch (e: any) {
       reporter.log(`解析失败 ${ref.bvid}: ${e?.message || e}`, 'error');
       outcome.failed++;
@@ -196,14 +243,18 @@ export async function runDownload(
   reporter.log(`开始下载 ${outcome.total} 个分 P，并发 ${cfg.concurrency}`);
 
   // 并发 worker（按任务分片）
-  const queue: Array<{ ref: VideoRef; info: VideoInfo; page: number }> = [];
-  for (const t of tasks) for (const p of t.pages) queue.push({ ref: t.ref, info: t.info, page: p });
+  const queue: Array<{ ref: VideoRef; info: VideoInfo; page: number; targetDir: string }> = [];
+  for (const t of tasks) {
+    for (const p of t.pages) queue.push({ ref: t.ref, info: t.info, page: p, targetDir: t.targetDir });
+  }
 
   let cursor = 0;
   const worker = async () => {
     while (cursor < queue.length) {
       const job = queue[cursor++];
-      const r = await downloadPage(api, cfg, reporter, job.ref, job.info, job.page, downdir, states);
+      const r = await downloadPage(
+        api, cfg, reporter, job.ref, job.info, job.page, job.targetDir, states, downdir
+      );
       if (r === 'ok') outcome.ok++;
       else if (r === 'skipped') outcome.skipped++;
       else outcome.failed++;
@@ -213,7 +264,7 @@ export async function runDownload(
   const workers = Array.from({ length: Math.max(1, cfg.concurrency) }, () => worker());
   await Promise.all(workers);
 
-  outcome.files = fs.readdirSync(downdir).filter((f) => f.endsWith('.mp4'));
+  outcome.files = collectMp4(downdir, downdir);
   reporter.log(
     `完成：成功 ${outcome.ok}，跳过 ${outcome.skipped}，失败 ${outcome.failed}，目录 ${downdir}`,
     'success'

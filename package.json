@@ -5,6 +5,8 @@
   "description": "A portable Bilibili downloader CLI with TypeScript logic and Rust compute layer",
   "scripts": {
     "build": "pnpm --filter @bili/core build && pnpm --filter @bili/cli build",
+    "build:cli": "node scripts/build-cli.mjs",
+    "build:cli:fast": "node scripts/build-cli.mjs --no-native",
     "dev": "pnpm --filter @bili/cli dev",
     "typecheck": "pnpm -r --if-present typecheck",
     "native:build": "cargo build --release --manifest-path packages/native/Cargo.toml",

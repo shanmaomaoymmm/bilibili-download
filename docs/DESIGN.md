@@ -98,6 +98,8 @@ aria2 只覆盖"URL→文件"下载这一段，而本项目 90% 逻辑（解析�
 {
   "downloadDir": "./download",
   "namingTemplate": "{title}_{bvid}_{owner}_{page}.mp4",
+  "multiPageDirTemplate": "{title}_{bvid}_{owner}",
+  "collectionDirTemplate": "{name}_{id}",
   "concurrency": 2,
   "quality": 0,
   "allPages": false,
@@ -106,7 +108,18 @@ aria2 只覆盖"URL→文件"下载这一段，而本项目 90% 逻辑（解析�
 }
 ```
 
-命名模板可用变量：`title` / `bvid` / `aid` / `owner` / `ownerMid` / `page` / `part` / `quality` / `cid`。
+三个命名模板均可配置：
+
+- `namingTemplate`（文件名）：变量 `title` / `bvid` / `aid` / `owner` / `ownerMid` / `page` / `part` / `quality` / `cid`。
+- `multiPageDirTemplate`（单个 BV 含多 P 时的子目录）：变量 `title` / `bvid` / `aid` / `owner` / `ownerMid`。
+- `collectionDirTemplate`（合集/系列/用户的子目录）：变量 `name` / `id` / `kind`。
+
+目录生成规则（`resolveTargetDir`）：
+- 来自 user/season/series 的 `VideoRef` 携带 `collection`（名称 + id），落入 `下载根/{collectionDirTemplate}`；
+- 单 BV 多 P 落入 `下载根/{multiPageDirTemplate}`，各分 P 以 `namingTemplate` 命名；
+- 单 BV 单 P 直接落入下载根目录。
+
+为避免 Windows MAX_PATH（260）限制：目录名截断到 60 字符、文件名主体 90 字符且后缀在截断后追加；tmp 工作目录改用 task key 的 SHA-256 前 20 位，彻底避开中文长标题导致的超长路径。
 
 ## 11. 命令
 
@@ -120,6 +133,16 @@ bili-dl config [key] [value]
 ```
 
 全局选项：`-d/--dir`、`-c/--concurrency`、`-q/--quality`、`--all-pages`、`--dry-run`、`--guest`、`--json`、`--max-pages`。
+
+### 构建
+
+`pnpm build:cli` 一条命令完成全量构建（`scripts/build-cli.mjs`，跨平台不依赖 shell 的 rm/cp）：
+1. 清理上次产物（`packages/core/dist`、`packages/cli/dist`、`bili_native.node`）；
+2. `cargo build --release` 编译 Rust 引擎；
+3. 按平台复制动态库为 `bili_native.node`；
+4. 编译 TypeScript（core → cli）。
+
+`pnpm build:cli:fast`（`--no-native`）跳过 Rust 编译与 `.node` 清理，仅重编 TS，适合只改业务逻辑时快速迭代。
 
 ## 12. 测试
 

@@ -21,6 +21,8 @@ program
 
 function makeRun(command: string) {
   return async (inputs: string[], opts: any) => {
+    // commander 子命令的 action opts 不含全局选项，需手动合并 program.opts()
+    opts = { ...program.opts(), ...opts };
     const reporter = new TerminalReporter(!!opts.json);
     const options: RunOptions = {
       dir: opts.dir,
