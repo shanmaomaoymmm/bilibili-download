@@ -4,6 +4,7 @@ import {
   signUrl, WbiParams,
 } from './wbi';
 import type { LoginState, VideoRef } from '../types';
+import { parseCodecs } from '../codec';
 import type { Codec } from '../codec';
 
 /** 风控错误码。 */
@@ -169,7 +170,7 @@ export class BiliApi {
     bvid: string,
     cid: number,
     qn: number | number[] = 120,
-    codec: Codec = 'avc'
+    codec: Codec | Codec[] = 'avc'
   ): Promise<PlayUrlInfo> {
     // 候选 qn 按优先级排列；空数组 = 自动取实际最高档。
     // 请求时用最高候选值，确保接口把全部档位流都返回（本地再筛选）。
@@ -205,8 +206,9 @@ export class BiliApi {
     }
 
     // 视频流：按候选 qn 优先级命中（缺档自动升到下一档）；auto 取实际最高档。
-    // 每个档位内先按目标编码过滤；该档没有目标编码时回退 AVC（再回退任意编码），
-    // 不跨档降级。同档按「帧率最高 → H.264 → 码率最高」选择，帧率无需用户指明。
+    // 每个档位内按编码优先级依次尝试（parseCodecs 已把 AVC 作为最后兜底），
+    // 全部缺失才接受任意编码；不跨档降级。同档按「帧率最高 → H.264 → 码率最高」选择。
+    const prefCodecs = parseCodecs(codec);
     const vids: any[] = (dash.video || []).filter(
       (v: any) => (Number(v.id) || 0) > 0 && (v.baseUrl || v.base_url)
     );
@@ -223,10 +225,11 @@ export class BiliApi {
     const poolForQn = (q: number): any[] | undefined => {
       const group = vids.filter((v) => Number(v.id) === q);
       if (!group.length) return undefined;
-      const exact = group.filter((v) => streamCodec(v) === codec);
-      if (exact.length) return exact;
-      const avc = group.filter((v) => streamCodec(v) === 'avc');
-      return avc.length ? avc : group;
+      for (const c of prefCodecs) {
+        const exact = group.filter((v) => streamCodec(v) === c);
+        if (exact.length) return exact;
+      }
+      return group;
     };
 
     let bestVid: any;
@@ -264,7 +267,7 @@ export class BiliApi {
       height: bestVid.height,
       frameRate: bestVid.frameRate || bestVid.frame_rate,
       codec: actualCodec,
-      codecFallback: !!bestVid && actualCodec !== codec,
+      codecFallback: !!bestVid && actualCodec !== prefCodecs[0],
       videoUrl: bestVid.baseUrl || bestVid.base_url,
       audioUrl: bestAud?.baseUrl || bestAud?.base_url,
       videoBackups: bestVid.backupUrl || bestVid.backup_url || [],

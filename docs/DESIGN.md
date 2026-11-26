@@ -148,7 +148,7 @@ bili-dl config [key] [value]
 
 ### -q 清晰度档位
 
-`360 / 480 / 720 / 1080 / 1080+ / 4k`，不填（或 `0`/`auto`）取实际最高规格。解析在 `packages/core/src/quality.ts`：
+`360 / 480 / 720 / 1080 / 1080+ / 4k`，不填（或 `0`/`auto`）取实际最高规格。全局选项行里的 `--concurrency` 与 `-dc/--codec` 均以实际帮助输出为准；`-dc` 是可变参数，可跟多个编码值。解析在 `packages/core/src/quality.ts`：
 
 | 档位 | 主 qn | 同档候选（高帧率优先） |
 |---|---|---|
@@ -163,10 +163,10 @@ bili-dl config [key] [value]
 
 ### -dc 视频编码
 
-`packages/core/src/codec.ts` 解析 `avc`（默认）/ `hevc` / `av1`，非法值列出可选项。`playUrl` 统一请求 `fnval=4048`（`fnval=16` 不下发 AV1；4048 对无 AV1 视频是超集），并按 `codecid` 7/12/13 过滤同档流：
+`packages/core/src/codec.ts` 解析 `avc`（默认）/ `hevc` / `av1`，非法值列出可选项；`parseCodecs()` 支持空格/逗号分隔或数组，去重后自动把 `avc` 追加到末尾作为兜底。`playUrl` 统一请求 `fnval=4048`（`fnval=16` 不下发 AV1；4048 对无 AV1 视频是超集），并按 `codecid` 7/12/13 过滤同档流：
 
-- 目标编码在该档存在 → 直接选中，同档再按最高 `frameRate`、高码率排序。
-- 目标编码在该档不存在 → 同档回退 AVC（再回退任意编码），不跨档降级，日志与 `state.codec` 记录实际编码。
+- 按 `-dc` 给出的编码优先级从左到右尝试：`-dc av1 hevc` 先找 AV1，该档没有则找 HEVC，再没有才 AVC，最后才是任意编码。
+- 同一编码内按最高 `frameRate`、高码率排序；不跨档降级，日志与 `state.codec` 记录实际编码。
 - 默认 `avc` 的行为与修复前一致：`fnval=4048` 只是多返回 AV1 候选，过滤后仍选 AVC。
 
 并发只能用 `--concurrency`，`-c` 已废弃并给出明确提示，避免 `-c av1` 被 `parseInt` 成 `NaN` 导致 worker 数为 0。编码不写入文件名，换编码重下需 `-f` 或 `-d` 分目录。实测 `-dc av1 -q 480` 得到 `av1,852,480`；无 AV1 片源加 `-dc av1` 会回退 AVC。

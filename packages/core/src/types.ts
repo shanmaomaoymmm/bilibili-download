@@ -24,8 +24,8 @@ export interface Config {
   concurrency: number;
   /** 默认清晰度：360/480/720/1080/1080+/4k；0 或 "auto" = 实际最高档。兼容旧数字 qn。 */
   quality: number | string;
-  /** 视频编码：avc（默认）/ hevc / av1。 */
-  codec: Codec;
+  /** 视频编码优先级：单个值或列表，如 ['av1','hevc']，AVC 始终作为最后兜底。 */
+  codec: Codec | Codec[];
   /** 内存下载缓存上限（MB），0 表示关闭；运行时会被系统内存 20% 钳制。 */
   downloadCacheMB: number;
   /** 是否下载多 P 视频的全部分 P。 */

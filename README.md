@@ -34,7 +34,7 @@ node packages/cli/dist/index.js login
 |---|---|
 | `-d, --dir <path>` | 下载目录，默认 `./download` |
 | `--concurrency <n>` | 并发数，默认取配置文件（初始 2）；必须是正整数 |
-| `-dc, --codec <codec>` | 视频编码：`avc`（默认）/ `hevc` / `av1` |
+| `-dc, --codec <codec...>` | 视频编码优先级：`avc`（默认）/ `hevc` / `av1`，可跟多个按顺序回退，如 `-dc av1 hevc` |
 | `-q, --quality <level>` | 清晰度档位：`360` / `480` / `720` / `1080` / `1080+` / `4k`；不填 = 实际最高规格 |
 | `-p, --pages <spec>` | 选择下载项（见下方语法），不加默认全下 |
 | `--all-pages` | 兼容旧用法；现在不加 `-p` 也默认全下 |
@@ -75,13 +75,14 @@ node packages/cli/dist/index.js config quality 720
 
 - 请求统一使用 `fnval=4048`，否则接口不会下发 AV1 流；对没有 AV1 的普通视频，结果与原来的 `fnval=16` 一致。
 - 与 `-q` 独立：`-q` 决定档位，`-dc` 决定该档位下的编码，同档仍自动取最高帧率。
-- 指定编码在该档位不存在时，**同档回退 AVC**，不会偷偷降档；日志会给出回退提示。
+- `-dc` 可以跟多个值，按**从左到右**的优先级选流；`AVC` 始终作为最后兜底自动追加，不用写出来。例：`-dc av1 hevc` = 先试 AV1，没有则 HEVC，再没有才 AVC。
+- 每一档都按这个顺序尝试；整档都没有指定编码时也不会偷偷降档，日志会给出回退提示。
 - 文件名不含编码，同一视频换编码重下需加 `-f`，或用 `-d` 分目录保留不同版本。
 - `-c` 已废弃：传 `-c av1` 会直接报错并提示改用 `-dc`；并发只能用 `--concurrency`。
 
 ```bash
-node packages/cli/dist/index.js video BV号 -dc av1 -q 4k
-node packages/cli/dist/index.js config codec hevc
+node packages/cli/dist/index.js video BV号 -dc av1 hevc -q 4k
+node packages/cli/dist/index.js config codec hevc avc
 ```
 
 ## 下载缓存与写入缓冲

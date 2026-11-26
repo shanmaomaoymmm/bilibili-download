@@ -14,7 +14,7 @@ import { loadCookies } from '../auth';
 import {
   parseQuality, qualityCandidates, qualityLabel, QUALITY_MAIN_QN,
 } from '../quality';
-import { codecLabel } from '../codec';
+import { codecLabel, parseCodecs } from '../codec';
 import { MemoryDownloadCache, formatCacheMB } from '../cache';
 
 function loadState(): Record<string, TaskState> {
@@ -164,7 +164,8 @@ async function downloadPage(
     // 语义档位：缺档自动升一级；同档最高帧率（在 playUrl 内完成）。
     const choice = parseQuality(cfg.quality);
     const candidates = qualityCandidates(choice);
-    const play: PlayUrlInfo = await api.playUrl(ref.bvid, cid, candidates, cfg.codec);
+    const codecPrefs = parseCodecs(cfg.codec);
+    const play: PlayUrlInfo = await api.playUrl(ref.bvid, cid, candidates, codecPrefs);
     const actualQn = play.quality;
     if (choice.mode === 'fixed' && actualQn < QUALITY_MAIN_QN[choice.token]) {
       reporter.log(
@@ -174,7 +175,7 @@ async function downloadPage(
     }
     if (play.codecFallback) {
       reporter.log(
-        `${ref.bvid} p${page}: ${codecLabel(cfg.codec)} 在该档无片源，已回退 ${codecLabel(play.codec)}`,
+        `${ref.bvid} p${page}: ${codecLabel(codecPrefs[0])} 在该档无片源，已按优先级回退 ${codecLabel(play.codec)}`,
         'warn'
       );
     }

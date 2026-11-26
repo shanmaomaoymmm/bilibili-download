@@ -12,7 +12,7 @@ program
   .version('0.1.0')
   .option('-d, --dir <path>', '下载目录（默认 ./download）')
   .option('--concurrency <n>', '并发数，默认取配置文件（初始 2）')
-  .option('-dc, --codec <codec>', '视频编码：avc（默认）/ hevc / av1')
+  .option('-dc, --codec <codec...>', '视频编码优先级：avc（默认）/ hevc / av1；可跟多个按序回退，如 -dc av1 hevc')
   .addOption(new Option('-c <value>', '已废弃：编码请用 -dc，并发请用 --concurrency').hideHelp())
   .option('-q, --quality <level>', '清晰度：360/480/720/1080/1080+/4k（不填=实际最高；缺档自动升一级）')
   .option('--all-pages', '下载多 P 视频的全部分 P')
@@ -99,12 +99,12 @@ program
   });
 
 program
-  .command('config [key] [value]')
-  .description('查看或修改配置')
-  .action((key?: string, value?: string) => {
+  .command('config [key] [values...]')
+  .description('查看或修改配置（config codec av1 hevc 可设置编码优先级）')
+  .action((key?: string, values?: string[]) => {
     const global = program.opts();
     const reporter = new TerminalReporter(!!global.json);
-    run('config', key ? [key, value || ''] : [], {}, reporter).catch((e) => {
+    run('config', key ? [key, ...(values || [])] : [], {}, reporter).catch((e) => {
       reporter.log(e?.message || String(e), 'error');
       process.exitCode = 1;
     });

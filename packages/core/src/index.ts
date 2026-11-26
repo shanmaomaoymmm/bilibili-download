@@ -7,12 +7,12 @@ import { resolve, InputKind, detectKind } from './resolver';
 import { runDownload, DownloadOutcome } from './scheduler';
 import { downloadDir } from './config';
 import { parseQuality } from './quality';
-import { parseCodec } from './codec';
+import { parseCodecs } from './codec';
 import type { Codec } from './codec';
 
 export * from './types';
 export { parseQuality, qualityCandidates, qualityLabel, QUALITY_TOKENS } from './quality';
-export { parseCodec, codecLabel, CODEC_VALUES } from './codec';
+export { parseCodec, parseCodecs, codecPreference, codecLabel, CODEC_VALUES } from './codec';
 export type { Codec } from './codec';
 export { detectKind } from './resolver';
 export type { InputKind } from './resolver';
@@ -22,8 +22,8 @@ export interface RunOptions {
   concurrency?: number;
   /** 清晰度档位字符串（360/480/720/1080/1080+/4k）或旧数字 qn；不填=自动最高。 */
   quality?: string | number;
-  /** 视频编码：avc（默认）/ hevc / av1。 */
-  codec?: Codec | string;
+  /** 视频编码优先级：avc（默认）/ hevc / av1，可传多个按顺序回退。 */
+  codec?: Codec | Codec[] | string | string[];
   allPages?: boolean;
   dryRun?: boolean;
   /** 强制重新下载，覆盖已存在的文件（用于旧版本低画质文件的重新下载）。 */
@@ -61,11 +61,11 @@ export async function run(
   if (options.dir) cfg = { ...cfg, downloadDir: options.dir };
   if (options.concurrency !== undefined) cfg = { ...cfg, concurrency: options.concurrency };
   if (options.quality !== undefined) cfg = { ...cfg, quality: options.quality };
-  if (options.codec !== undefined) cfg = { ...cfg, codec: parseCodec(options.codec) };
+  if (options.codec !== undefined) cfg = { ...cfg, codec: parseCodecs(options.codec) };
   if (options.allPages !== undefined) cfg = { ...cfg, allPages: options.allPages };
   // 非法清晰度/编码在下载开始前就报错，避免每个任务都失败一次
   parseQuality(cfg.quality);
-  parseCodec(cfg.codec);
+  parseCodecs(cfg.codec);
   // config 查看命令不要求配置里已有合法并发数；其余命令一律校验
   if (!(command === 'config' && inputs.length === 0)) {
     cfg.concurrency = requireConcurrency(cfg.concurrency, options.concurrency !== undefined ? '命令行' : '配置');
@@ -80,7 +80,7 @@ export async function run(
         const patch: Partial<Config> = {};
         if (key === 'concurrency') patch.concurrency = requireConcurrency(value, '配置');
         else if (key === 'quality') patch.quality = value;
-        else if (key === 'codec') patch.codec = parseCodec(value);
+        else if (key === 'codec') patch.codec = parseCodecs(inputs.slice(1));
         else if (key === 'downloadCacheMB') patch.downloadCacheMB = Math.max(0, parseInt(value, 10) || 0);
         else if (key === 'downloadDir') patch.downloadDir = value;
         else if (key === 'namingTemplate') patch.namingTemplate = value;
