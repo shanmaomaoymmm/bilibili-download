@@ -284,10 +284,20 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 注意事项：
 
 - `tauri dev` 的 `beforeDevCommand` 已串入 `cargo build -p bili-cli && pnpm dev`，每次启动都会重编 Rust CLI；纯前端 `pnpm --filter @bili/desktop dev` 不会重编。
-- `pnpm package`（`scripts/package.mjs`）先 `pnpm build:cli:rust`，再把 `target/release/bili-dl` 与 `bili-dl.json` 标记、CLI 使用说明放入独立运行时目录。Tauri NSIS 通过临时 config 的 `bundle.resources` 把该目录放到安装目录根，因此 GUI 的 `project_root()` 与 Rust CLI 的根定位在脱离仓库后仍指向同一目录。
+- `pnpm package`（`scripts/package.mjs`）先编译 Rust CLI 与桌面前端，再把 `target/release/bili-dl`、桌面前端 `web/`、`bili-dl.json` 标记、CLI 使用说明放入独立运行时目录。Tauri NSIS 通过临时 config 的 `bundle.resources` 把该目录放到安装目录根，因此 GUI 的 `project_root()` 与 Rust CLI 的根定位在脱离仓库后仍指向同一目录。
 - 部分环境的 bash `PATH` 里没有 `cargo`，可用 `~/.cargo/bin/cargo.exe`（Windows）。
 - `pnpm install` 若报 `ERR_PNPM_IGNORED_BUILDS`，说明本地 pnpm 版本低于仓库锁定的 `packageManager`，升级即可；仓库已通过 `allowBuilds` 放行 esbuild。
 - 曾出现过 cargo 残留进程导致的构建锁冲突，确认无残留 `cargo` / `rustc` 进程后重试即可。
+
+## 9.1 Web 远程模式
+
+同一份 Vue 界面通过 `src/bridge.ts` 同时运行于 Tauri 与浏览器：
+
+- 桌面端：`invoke` / `listen` / `getCurrentWindow` 走 `@tauri-apps/api`；Web 端映射到 `/api/invoke` 与 SSE `/api/events`，窗口 API 用空实现代替。所有页面、状态和方法仍是单例 `useAppState()`，不维护第二套 UI。
+- Rust CLI 的 `web` 模块监听 `0.0.0.0:2636`（`bili-dl -s --port 2636`），首次浏览器访问要求设置用户名/密码，之后用 HttpOnly Cookie 校验。用户名与 `salt$sha256(salt:password)` 存 `data/config.json`，会话令牌只在服务进程内存保存。
+- 设置页新增「Web 远程」分区：桌面端可开关服务、改端口、改账户密码；Web 端只改账户密码。桌面端开关通过 `web_remote_start/stop` 启停同一个 CLI 的 `-s` 子进程，退出应用时一并清理。
+- Web 端差异：下载目录用文本输入框（远程主机路径）；主题色固定为手动蓝色，隐藏自动/色板/取色器；任务队列「打开视频」改为 `/files/*` 浏览器播放（支持 Range），隐藏「打开文件夹」；`@media (max-width: 720px)` 将导航改为顶部横向条、内容与设置单列全宽。
+- 发布包把 `apps/desktop/dist` 作为 `web/` 一起放进 runtime，因此安装版和绿色版都能直接 `-s` 启动 Web 远程，无需 Node.js。
 
 ## 10. 已知边界
 

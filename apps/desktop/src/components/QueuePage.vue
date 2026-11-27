@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { IS_WEB } from '../bridge';
 import { computed, ref, watch } from 'vue';
 import { useAppState } from '../composables/useAppState';
 import { useImageCache } from '../composables/useImageCache';
@@ -213,7 +214,7 @@ function batchRedownload() {
               <button class="action-btn" title="打开视频" @click="openVideoFile(row.task.dir || '', relPathOf(row))">
                 <FluentIcon name="play" :size="16" />
               </button>
-              <button class="action-btn" title="打开视频所在目录" @click="showInFolder(row.task.dir || '', relPathOf(row))">
+              <button v-if="!IS_WEB" class="action-btn" title="打开视频所在目录" @click="showInFolder(row.task.dir || '', relPathOf(row))">
                 <FluentIcon name="folder" :size="16" />
               </button>
             </template>
@@ -423,6 +424,20 @@ function batchRedownload() {
   &:hover { background: var(--hover); color: var(--text); }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   &.danger:hover { background: rgba(196, 43, 59, 0.12); color: #c42b3b; }
+}
+
+@media (max-width: 720px) {
+  .queue-page { height: auto; min-height: 0; }
+  .queue-page > .page-head { flex-direction: column; }
+  .queue-page-card { overflow: visible; padding: 8px; }
+  .queue-scroll { overflow: visible; }
+  .list-toolbar { flex-wrap: wrap; }
+  .video-row {
+    grid-template-columns: 20px 56px minmax(0, 1fr) auto;
+    column-gap: 8px;
+  }
+  .video-cover { width: 56px; }
+  .row-actions { grid-column: 3 / -1; }
 }
 
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { IS_WEB } from '../bridge';
 import {
   ACCENT_MODE_OPTIONS,
   ACCENT_PALETTE,
@@ -22,9 +23,15 @@ const {
   user, openUserSpace, logout, openLoginDialog,
   changeDownloadDir,
   setThemeMode, setAccentMode, chooseAccent,
+  webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemoteHasPassword,
+  saveWebRemote,
 } = useAppState();
 
 const colorPicker = ref<HTMLInputElement | null>(null);
+/** Web 远程只提供固定的手动蓝色，隐藏自动取色与色板。 */
+const accentOptions = IS_WEB
+  ? [{ value: 'custom' as const, label: '手动（蓝色）' }]
+  : ACCENT_MODE_OPTIONS;
 
 function onThemeMode(v: string | number) { setThemeMode(v as ThemeMode); }
 function onAccentMode(v: string | number) { setAccentMode(v as AccentMode); }
@@ -86,10 +93,51 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
             </div>
 
             <div class="settings-section subtle-card">
+              <h2 class="section-title">Web 远程</h2>
+              <div class="setting-row column">
+                <div>
+                  <strong>远程用户名</strong>
+                  <div class="tiny muted">{{ IS_WEB ? '首次访问设置的账户名' : '手机浏览器访问时使用的账户名' }}</div>
+                </div>
+                <div class="setting-field wide">
+                  <FluentInput v-model="webRemoteUsername" type="text" autocomplete="username" />
+                </div>
+              </div>
+              <div class="setting-row column">
+                <div>
+                  <strong>远程密码</strong>
+                  <div class="tiny muted">{{ webRemoteHasPassword ? '留空表示不修改当前密码' : '请设置至少 4 位密码' }}</div>
+                </div>
+                <div class="setting-field wide">
+                  <FluentInput v-model="webRemotePassword" type="password" autocomplete="new-password" placeholder="留空不修改" />
+                </div>
+              </div>
+              <div v-if="!IS_WEB" class="setting-row">
+                <div><strong>开启 Web 远程</strong><div class="tiny muted">开启后在本机后台启动远程服务</div></div>
+                <label class="remote-toggle">
+                  <input v-model="webRemote" type="checkbox" />
+                  <span>{{ webRemote ? '已开启' : '已关闭' }}</span>
+                </label>
+              </div>
+              <div v-if="!IS_WEB" class="setting-row">
+                <div><strong>端口</strong><div class="tiny muted">默认 2636，手机访问需用同一局域网 IP</div></div>
+                <div class="setting-field short"><FluentInput v-model="webRemotePort" type="number" :min="1" :max="65535" /></div>
+              </div>
+              <div class="setting-row remote-save-row">
+                <span class="tiny muted">{{ IS_WEB ? '修改后立即对下次登录生效' : '保存后按开关状态启动或停止服务' }}</span>
+                <fluent-button appearance="primary" @click="saveWebRemote">保存远程设置</fluent-button>
+              </div>
+            </div>
+
+            <div class="settings-section subtle-card">
               <h2 class="section-title">下载</h2>
-              <div class="setting-row">
-                <div><strong>下载目录</strong><div class="tiny muted">点击选择成品 MP4 的保存位置</div></div>
-                <button class="path-field" title="点击更改下载目录" @click="changeDownloadDir">
+              <div class="setting-row" :class="{ column: IS_WEB }">
+                <div>
+                  <strong>下载目录</strong>
+                  <div class="tiny muted">{{ IS_WEB ? '远程主机上的绝对路径，输入后自动保存' : '点击选择成品 MP4 的保存位置' }}</div>
+                </div>
+                <FluentInput v-if="IS_WEB" v-model="downloadDir" class="path-input" type="text" />
+                <button v-else class="path-field" title="点击更改下载目录" @click="changeDownloadDir">
                   <FluentIcon name="folder" :size="15" />
                   <span class="path-text">{{ downloadDir }}</span>
                   <FluentIcon name="chevron" :size="13" />
@@ -152,13 +200,13 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
               <div class="setting-row accent-row" :class="{ collapsed: accentMode !== 'custom' }">
                 <div><strong>主题色</strong></div>
                 <div class="setting-field">
-                  <FluentSelect :model-value="accentMode" :options="ACCENT_MODE_OPTIONS" @update:model-value="onAccentMode" />
+                  <FluentSelect :model-value="accentMode" :options="accentOptions" :disabled="IS_WEB" @update:model-value="onAccentMode" />
                 </div>
               </div>
 
               <!-- 仅在主题色选「手动」时展开；自动模式沿用 Windows 强调色，不需要面板。 -->
               <Transition name="accent-collapse">
-                <div v-if="accentMode === 'custom'" class="accent-picker">
+                <div v-if="accentMode === 'custom' && !IS_WEB" class="accent-picker">
                   <div class="accent-picker-inner">
                     <div class="accent-picker-content">
                       <div v-if="recentAccents.length" class="color-group">
@@ -319,6 +367,24 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
   font-size: 11.5px;
   color: var(--error);
 }
+.path-input {
+  width: 230px;
+  flex: none;
+}
+.remote-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  cursor: pointer;
+
+  input { width: 16px; height: 16px; }
+}
+.remote-save-row {
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
 .path-field {
   width: 230px;
   height: 34px;
@@ -437,5 +503,28 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
 @media (max-width: 900px) {
   .settings-columns { flex-direction: column; }
   .settings-column { width: 100%; }
+}
+
+@media (max-width: 720px) {
+  .settings-page { height: auto; min-height: 0; }
+  .settings-shell { margin: 0; overflow: visible; }
+  .settings-scroll { overflow: visible; padding: 14px 12px 24px; }
+  .settings-section { padding: 14px; }
+  .setting-row,
+  .setting-row.column {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .setting-field,
+  .setting-field.short,
+  .setting-field.wide,
+  .path-input,
+  .path-field,
+  .color-button {
+    width: 100%;
+  }
+  .color-grid { grid-template-columns: repeat(auto-fill, 28px); }
+  .remote-save-row { align-items: stretch; }
 }
 </style>

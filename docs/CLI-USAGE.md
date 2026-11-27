@@ -13,6 +13,19 @@ bili-dl.exe video BV17AKg6CEYH
 
 首次运行会在包根目录创建 `data\`，其中 `config.json`、`cookies.json`、`state.json` 与下载缓存都保存在这里。绿色版请放在可写目录；安装版默认装到 `%LOCALAPPDATA%`，可正常写入。
 
+## Web 远程模式
+
+```bat
+bili-dl.exe -s
+bili-dl.exe -s --port 2636
+```
+
+`-s` / `--serve` 启动 Web 远程服务，端口默认 `2636`。服务监听 `0.0.0.0`，在同一局域网用手机或另一台电脑访问 `http://<主机IP>:2636`。
+
+首次用浏览器打开时会进入账户初始化页面，设置用户名和密码；之后需要登录。用户名/密码保存在 `data\config.json` 的 `webUsername` / `webPasswordHash` 字段，密码只存哈希。桌面端「设置 → Web 远程」也可以修改账户密码并打开/关闭远程服务。
+
+Web 界面复用桌面端界面，但有三点差异：下载目录用文本输入框指定远程主机上的路径；主题色固定为手动蓝色；任务队列的「打开视频」改为浏览器播放，并隐藏「打开文件夹」。
+
 ## 命令
 
 | 命令 | 用途 |
@@ -42,6 +55,8 @@ bili-dl.exe video BV17AKg6CEYH
 | `--guest` | 跳过登录提示，以游客模式下载（最高约 480P） |
 | `--dry-run` | 只解析，不下载 |
 | `-f, --force` | 强制重新下载并覆盖 |
+| `-s, --serve` | 启动 Web 远程服务（默认端口 2636） |
+| `--port <端口>` | Web 远程端口，配合 `-s` 使用 |
 | `--json` | 以 NDJSON 输出（GUI 内部使用） |
 
 ## 示例

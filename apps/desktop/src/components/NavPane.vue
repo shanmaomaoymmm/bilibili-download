@@ -89,4 +89,33 @@ const { nav, activeCount, user, openUserSpace } = useAppState();
   font-variant-numeric: tabular-nums;
 }
 .nav-spacer { flex: 1; }
+
+@media (max-width: 720px) {
+  .nav-pane {
+    width: 100%;
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 8px;
+    overflow-x: auto;
+  }
+
+  .nav-user {
+    width: auto;
+    margin: 0;
+    padding: 4px 8px 4px 4px;
+  }
+
+  .nav-user-text { display: none; }
+
+  .nav-item {
+    flex: none;
+    height: 36px;
+    margin: 0;
+    padding: 0 10px;
+  }
+
+  .nav-spacer { display: none; }
+}
 </style>

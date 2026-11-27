@@ -17,7 +17,10 @@ type SharedChild = Arc<Mutex<Option<Child>>>;
 
 #[derive(Default)]
 struct AppState {
+    /// 当前下载 CLI 子进程。
     child: SharedChild,
+    /// Web 远程 CLI 子进程（与下载进程分开，避免互相取消）。
+    web_child: SharedChild,
 }
 
 #[derive(Clone, Serialize)]
@@ -377,6 +380,147 @@ fn system_accent_color() -> Result<Option<String>, String> {
 fn cli_path() -> Result<String, String> {
     let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
     Ok(cli_binary(&root).to_string_lossy().into_owned())
+}
+
+// ---------------------------------------------------------------------------
+// Web 远程：配置、启停（实际 HTTP 服务由 Rust CLI 的 `-s` 提供）
+// ---------------------------------------------------------------------------
+
+fn read_config_value(root: &Path) -> serde_json::Value {
+    let path = root.join("data").join("config.json");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+#[tauri::command]
+fn web_remote_status() -> Result<serde_json::Value, String> {
+    let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
+    let cfg = read_config_value(&root);
+    Ok(serde_json::json!({
+        "enabled": cfg.get("webRemote").and_then(|v| v.as_bool()).unwrap_or(false),
+        "port": cfg.get("webPort").and_then(|v| v.as_u64()).unwrap_or(2636),
+        "username": cfg.get("webUsername").and_then(|v| v.as_str()).unwrap_or("admin"),
+        "hasPassword": cfg.get("webPasswordHash").and_then(|v| v.as_str()).map(|v| !v.is_empty()).unwrap_or(false),
+    }))
+}
+
+#[tauri::command]
+fn web_remote_save_config(value: serde_json::Value) -> Result<serde_json::Value, String> {
+    let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
+    let mut cfg = read_config_value(&root);
+    let obj = cfg
+        .as_object_mut()
+        .ok_or_else(|| "配置格式错误".to_string())?;
+
+    if let Some(v) = value.get("enabled").and_then(|v| v.as_bool()) {
+        obj.insert("webRemote".into(), serde_json::json!(v));
+    }
+    if let Some(v) = value.get("port").and_then(|v| v.as_u64()) {
+        if v > 0 && v <= 65535 {
+            obj.insert("webPort".into(), serde_json::json!(v));
+        } else {
+            return Err("端口必须是 1-65535".to_string());
+        }
+    }
+    if let Some(v) = value.get("username").and_then(|v| v.as_str()) {
+        if v.trim().is_empty() {
+            return Err("远程用户名不能为空".to_string());
+        }
+        obj.insert("webUsername".into(), serde_json::json!(v.trim()));
+    }
+    let password = value
+        .get("password")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let dir = root.join("data");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建 data 目录失败：{e}"))?;
+    std::fs::write(
+        dir.join("config.json"),
+        format!("{}\n", serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?),
+    )
+    .map_err(|e| format!("保存配置失败：{e}"))?;
+
+    if !password.is_empty() {
+        // 密码哈希统一由 CLI 计算，避免桌面端与 Web 端实现漂移。
+        let mut cmd = Command::new(cli_binary(&root));
+        cmd.arg("config")
+            .arg("webPassword")
+            .arg(&password)
+            .current_dir(&root)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let out = cmd.output().map_err(|e| format!("设置远程密码失败：{e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "设置远程密码失败：{}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+    }
+    web_remote_status()
+}
+
+#[tauri::command]
+fn web_remote_start(state: State<'_, AppState>) -> Result<bool, String> {
+    let status = web_remote_status()?;
+    if !status.get("hasPassword").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Err("请先在设置中设置 Web 远程用户名和密码".to_string());
+    }
+    let port = status.get("port").and_then(|v| v.as_u64()).unwrap_or(2636);
+    let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
+
+    let mut guard = state.web_child.lock().map_err(|e| e.to_string())?;
+    if let Some(child) = guard.as_mut() {
+        match child.try_wait() {
+            Ok(None) => return Ok(true), // 已在运行
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    let mut cmd = Command::new(cli_binary(&root));
+    cmd.arg("-s")
+        .arg("--port")
+        .arg(port.to_string())
+        .current_dir(&root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    match cmd.spawn() {
+        Ok(child) => {
+            *guard = Some(child);
+            Ok(true)
+        }
+        Err(e) => Err(format!("启动 Web 远程失败：{e}")),
+    }
+}
+
+#[tauri::command]
+fn web_remote_stop(state: State<'_, AppState>) -> Result<bool, String> {
+    let mut guard = state.web_child.lock().map_err(|e| e.to_string())?;
+    if let Some(child) = guard.as_mut() {
+        let killed = child.kill().is_ok();
+        let _ = child.wait();
+        *guard = None;
+        Ok(killed)
+    } else {
+        Ok(false)
+    }
 }
 
 /// 解析视频信息：同步调用 CLI 的 info --json，返回结构化结果（含封面原始 URL）。
@@ -821,6 +965,13 @@ fn shutdown_app(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<usi
         }
         *guard = None;
     }
+    if let Ok(mut guard) = state.web_child.lock() {
+        if let Some(child) = guard.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        *guard = None;
+    }
     let removed = cleanup_unfinished_outputs();
     normalize_queue_on_exit();
     app.exit(0);
@@ -1050,6 +1201,10 @@ fn main() {
             cache_cover,
             system_accent_color,
             cli_path,
+            web_remote_status,
+            web_remote_save_config,
+            web_remote_start,
+            web_remote_stop,
             inspect_video,
             inspect_items,
             list_inspect_history,

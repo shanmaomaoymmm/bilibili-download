@@ -40,8 +40,14 @@ struct Cli {
     max_pages: Option<usize>,
     #[arg(long, global = true, value_parser = ["video", "user", "season", "series"])]
     kind: Option<String>,
+    /// 启动 Web 远程服务（可复用桌面端界面，手机同局域网访问）。
+    #[arg(short = 's', long, global = true)]
+    serve: bool,
+    /// Web 远程端口，默认 2636。
+    #[arg(long, global = true, default_value_t = 2636)]
+    port: u16,
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -140,11 +146,20 @@ async fn run() -> Result<()> {
         .map(|a| if a == "-dc" { "--codec".into() } else { a })
         .collect();
     let cli = Cli::parse_from(raw_args);
+
+    if cli.serve {
+        return bili_cli::web::serve(cli.port).await;
+    }
+
+    let command = cli
+        .command
+        .as_ref()
+        .ok_or_else(|| anyhow!("请提供子命令，或使用 -s 启动 Web 远程服务"))?;
     let reporter = Reporter::new(cli.json);
     let cfg = apply_overrides(load_config()?, &cli)?;
     let api = BiliApi::new(load_cookies())?;
 
-    match &cli.command {
+    match command {
         Commands::Config { key, values } => {
             if let Some(key) = key {
                 let updated = set_config(key, values)?;
@@ -195,7 +210,7 @@ async fn run() -> Result<()> {
         | Commands::User { targets }
         | Commands::Season { targets }
         | Commands::Series { targets } => {
-            let command = match &cli.command {
+            let command = match command {
                 Commands::Video { .. } => "video",
                 Commands::User { .. } => "user",
                 Commands::Season { .. } => "season",

@@ -12,4 +12,5 @@ pub mod reporter;
 pub mod resolver;
 pub mod selection;
 pub mod types;
+pub mod web;
 pub mod wbi;

@@ -5,9 +5,7 @@
  * 生命周期相关的事件监听由 App.vue 调用 init() / dispose() 驱动。
  */
 import { computed, ref, watch } from 'vue';
-import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { appWindow, invoke, IS_WEB, listen, type UnlistenFn } from '../bridge';
 import { applyAccentVars, applyFluentTheme, resolveAccent } from '../fluent';
 import {
   CODEC_OPTIONS,
@@ -42,7 +40,7 @@ import type {
 // ---------------------------------------------------------------------------
 export { CODEC_OPTIONS, QUALITY_OPTIONS };
 
-const win = getCurrentWindow();
+const win = appWindow;
 
 // ---------------------------------------------------------------------------
 // 响应式状态
@@ -76,6 +74,13 @@ const logs = ref<Array<{ level: string; text: string }>>([]);
 const toast = ref('');
 const activeRunId = ref('');
 const configRaw = ref<Record<string, unknown>>({});
+
+// Web 远程设置：桌面端可开关服务，Web 端只改账户密码。
+const webRemote = ref(false);
+const webRemotePort = ref(2636);
+const webRemoteUsername = ref('admin');
+const webRemotePassword = ref('');
+const webRemoteHasPassword = ref(false);
 
 // 登录与二维码弹窗
 const user = ref<LoginProfile>({ isLogin: false });
@@ -379,6 +384,10 @@ async function checkExpiredCredentials() {
 
 async function openUserSpace() {
   if (!user.value.isLogin || !user.value.mid) return openLoginDialog();
+  if (IS_WEB) {
+    window.open(`https://space.bilibili.com/${user.value.mid}`, '_blank', 'noopener');
+    return;
+  }
   try {
     await invoke('open_user_space', { mid: user.value.mid });
   } catch (e) {
@@ -402,6 +411,12 @@ async function logout() {
 /** 用系统默认程序打开已下载的视频；dir 为下载根，rel 为相对根路径。 */
 async function openVideoFile(dir: string, rel: string) {
   if (!dir || !rel) return notify('文件信息缺失，无法打开');
+  if (IS_WEB) {
+    // Web 远程没有本地播放器：走 Rust 的 /files/* 在浏览器标签页中播放。
+    const url = `/files/${rel.split(/[\\/]/).map(encodeURIComponent).join('/')}`;
+    window.open(url, '_blank', 'noopener');
+    return;
+  }
   try {
     await invoke('open_video_file', { dir, rel });
   } catch (e) {
@@ -1252,12 +1267,23 @@ async function loadConfig() {
     codecOrder.value = normalizeCodecOrder(cfg.codec);
     if (typeof cfg.quality === 'string' && cfg.quality) quality.value = cfg.quality;
     else if (typeof cfg.quality === 'number') quality.value = cfg.quality === 0 ? 'auto' : String(cfg.quality);
+    if (typeof cfg.webRemote === 'boolean') webRemote.value = cfg.webRemote;
+    if (typeof cfg.webPort === 'number') webRemotePort.value = cfg.webPort;
+    if (typeof cfg.webUsername === 'string' && cfg.webUsername.trim()) webRemoteUsername.value = cfg.webUsername;
+    webRemoteHasPassword.value = typeof cfg.webPasswordHash === 'string' && !!cfg.webPasswordHash;
+
     // 外观偏好与 CLI 共用同一份 config.json；未知字段会被 core 原样保留。
     if (cfg.themeMode === 'system' || cfg.themeMode === 'dark' || cfg.themeMode === 'light') {
       themeMode.value = cfg.themeMode;
     }
-    if (cfg.accentMode === 'system' || cfg.accentMode === 'custom') accentMode.value = cfg.accentMode;
-    if (isHexColor(cfg.accentColor)) customAccent.value = cfg.accentColor.toLowerCase();
+    if (IS_WEB) {
+      // Web 远程只支持手动蓝色主题色，避免依赖 Windows 强调色或本机取色器。
+      accentMode.value = 'custom';
+      customAccent.value = '#0f6cbd';
+    } else {
+      if (cfg.accentMode === 'system' || cfg.accentMode === 'custom') accentMode.value = cfg.accentMode;
+      if (isHexColor(cfg.accentColor)) customAccent.value = cfg.accentColor.toLowerCase();
+    }
     if (Array.isArray(cfg.recentAccents)) {
       recentAccents.value = cfg.recentAccents.filter(isHexColor).slice(0, 4).map((c: string) => c.toLowerCase());
     }
@@ -1305,6 +1331,57 @@ async function saveSettings(options?: { silent?: boolean }) {
     }
   } catch (e) {
     if (!silent) notify('保存失败');
+    addLog('error', String(e));
+  }
+}
+
+interface WebRemoteStatus {
+  enabled: boolean;
+  port: number;
+  username: string;
+  hasPassword: boolean;
+}
+
+async function loadWebRemoteStatus() {
+  try {
+    const status = await invoke<WebRemoteStatus>('web_remote_status');
+    webRemote.value = status.enabled;
+    webRemotePort.value = status.port;
+    webRemoteUsername.value = status.username;
+    webRemoteHasPassword.value = status.hasPassword;
+  } catch (e) {
+    addLog('warn', `读取 Web 远程设置失败：${e}`);
+  }
+}
+
+async function saveWebRemote() {
+  if (!webRemoteUsername.value.trim()) {
+    notify('远程用户名不能为空');
+    return;
+  }
+  if (!IS_WEB && webRemote.value && !webRemoteHasPassword.value && !webRemotePassword.value) {
+    notify('请先设置 Web 远程密码');
+    return;
+  }
+  try {
+    const status = await invoke<WebRemoteStatus>('web_remote_save_config', {
+      enabled: webRemote.value,
+      port: webRemotePort.value,
+      username: webRemoteUsername.value.trim(),
+      password: webRemotePassword.value,
+    });
+    webRemote.value = status.enabled;
+    webRemotePort.value = status.port;
+    webRemoteUsername.value = status.username;
+    webRemoteHasPassword.value = status.hasPassword;
+    webRemotePassword.value = '';
+    if (!IS_WEB) {
+      await invoke(status.enabled ? 'web_remote_start' : 'web_remote_stop');
+    }
+    notify('Web 远程设置已保存');
+    addLog('success', `Web 远程：${status.enabled ? '已开启' : '已关闭'}，端口 ${status.port}`);
+  } catch (e) {
+    notify('保存 Web 远程设置失败');
     addLog('error', String(e));
   }
 }
@@ -1513,6 +1590,10 @@ async function init() {
   window.addEventListener('focus', refreshSystemAccent);
   await Promise.all([loadHistory(), loadQueue(), refreshLoginState(), refreshSystemAccent(), refreshMaxCache()]);
   await loadConfig();
+  await loadWebRemoteStatus();
+  if (!IS_WEB && webRemote.value && webRemoteHasPassword.value) {
+    await invoke('web_remote_start').catch((e) => addLog('warn', `自动启动 Web 远程失败：${e}`));
+  }
   applyAppearance();
   await checkExpiredCredentials(); // 凭据失效则提醒重新登录（nav 实测为准；放在外观应用后避免弹窗闪一下）
   const lineUnlisten = await listen<{ run_id: string; line: string }>('cli-line', (e) => {
@@ -1561,6 +1642,7 @@ const state = {
   systemAccent, maximized, target, kind, quality, concurrency, cacheMB, maxCacheMB,
   force, allPages, downloadDir, namingTemplate, multiPageDirTemplate, collectionDirTemplate,
   running, logs, toast, activeRunId, configRaw,
+  webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemoteHasPassword,
   user, loginDialogOpen, qr, modalOpen, openModal, closeModal,
   confirmOpen, confirmTaskIds, confirmRowCount, alsoDeleteFiles, askDelete, confirmDelete,
   closeConfirmOpen, requestClose, doShutdown,
@@ -1584,6 +1666,7 @@ const state = {
   pauseTask, resumeTask, redownloadTask, deleteTasks,
   markTask, handleCliLine, loadConfig, changeDownloadDir,
   setThemeMode, setAccentMode, chooseAccent, refreshSystemAccent, refreshMaxCache, windowAction,
+  loadWebRemoteStatus, saveWebRemote,
   loadQueue, clearQueue,
   init, dispose,
 };

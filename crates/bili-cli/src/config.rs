@@ -1,18 +1,61 @@
 use crate::paths::{config_file, ensure_layout};
 use crate::types::Config;
 use anyhow::{anyhow, Result};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const DEFAULT_WEB_PORT: u16 = 2636;
+static SALT_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// 已知字段：读取配置时它们进入结构体，其余字段原样保留到 extra，避免 GUI 外观偏好被 CLI 写盘丢掉。
+const KNOWN_KEYS: &[&str] = &[
+    "downloadDir", "namingTemplate", "multiPageDirTemplate", "collectionDirTemplate",
+    "concurrency", "quality", "codec", "downloadCacheMB", "allPages",
+    "autoQualityFallback", "ffmpegPath", "webRemote", "webPort", "webUsername",
+    "webPasswordHash",
+];
+
+/// 生成 `salt$sha256(salt:password)`，不落明文密码。
+pub fn hash_password(password: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let seq = SALT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let salt = format!("{}-{nanos}-{seq}", std::process::id());
+    let mut hasher = Sha256::new();
+    hasher.update(salt.as_bytes());
+    hasher.update(b":");
+    hasher.update(password.as_bytes());
+    format!("{salt}${}", hex::encode(hasher.finalize()))
+}
+
+pub fn verify_password(password: &str, stored: &str) -> bool {
+    let Some((salt, expected)) = stored.split_once('$') else {
+        return false;
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(salt.as_bytes());
+    hasher.update(b":");
+    hasher.update(password.as_bytes());
+    let actual = hex::encode(hasher.finalize());
+    actual == expected
+}
 
 pub fn load_config() -> Result<Config> {
     ensure_layout()?;
     let path = config_file();
     if !path.is_file() {
-        save_config(&Config::default())?;
-        return Ok(Config::default());
+        let cfg = Config::default();
+        save_config(&cfg)?;
+        return Ok(cfg);
     }
     let text = std::fs::read_to_string(&path)?;
     let mut cfg = Config::default();
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-        // 逐字段覆盖，缺失字段沿用默认值。
+    if let Ok(value) = serde_json::from_str::<Value>(&text) {
         if let Some(v) = value.get("downloadDir").and_then(|v| v.as_str()) {
             cfg.download_dir = v.into();
         }
@@ -46,6 +89,30 @@ pub fn load_config() -> Result<Config> {
         if let Some(v) = value.get("codec") {
             cfg.codec = v.clone();
         }
+        if let Some(v) = value.get("webRemote").and_then(|v| v.as_bool()) {
+            cfg.web_remote = v;
+        }
+        if let Some(v) = value.get("webPort").and_then(|v| v.as_u64()) {
+            cfg.web_port = v as u16;
+        }
+        if let Some(v) = value.get("webUsername").and_then(|v| v.as_str()) {
+            if !v.trim().is_empty() {
+                cfg.web_username = v.into();
+            }
+        }
+        if let Some(v) = value.get("webPasswordHash").and_then(|v| v.as_str()) {
+            cfg.web_password_hash = v.into();
+        }
+        // GUI 外观偏好等未知字段原样保留，避免 CLI 写回配置时把它们抹掉。
+        let mut extra = BTreeMap::new();
+        if let Value::Object(map) = value {
+            for (k, v) in map {
+                if !KNOWN_KEYS.contains(&k.as_str()) {
+                    extra.insert(k, v);
+                }
+            }
+        }
+        cfg.extra = extra;
     }
     Ok(cfg)
 }
@@ -84,6 +151,20 @@ pub fn set_config(key: &str, values: &[String]) -> Result<Config> {
         "collectionDirTemplate" => cfg.collection_dir_template = first.into(),
         "allPages" => cfg.all_pages = first == "true",
         "ffmpegPath" => cfg.ffmpeg_path = first.into(),
+        "webRemote" => cfg.web_remote = first == "true" || first == "1",
+        "webPort" => cfg.web_port = first.parse::<u16>().unwrap_or(DEFAULT_WEB_PORT),
+        "webUsername" => {
+            if first.trim().is_empty() {
+                return Err(anyhow!("远程用户名不能为空"));
+            }
+            cfg.web_username = first.into();
+        }
+        "webPassword" => {
+            if first.is_empty() {
+                return Err(anyhow!("远程密码不能为空"));
+            }
+            cfg.web_password_hash = hash_password(first);
+        }
         _ => return Err(anyhow!("未知配置项: {key}")),
     }
     save_config(&cfg)?;

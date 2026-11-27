@@ -9,7 +9,7 @@
  * 保证界面不会因缓存不可用而空白。
  */
 import { ref } from 'vue';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../bridge';
 
 /** url → 可渲染的 src（data URL 或原始 URL）。 */
 const covers = ref<Record<string, string>>({});

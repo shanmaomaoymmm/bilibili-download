@@ -1,6 +1,6 @@
 # bilibili-download
 
-可移植的 B 站下载工具：TypeScript 处理业务逻辑，Rust 处理下载与音视频合成，提供命令行与 Tauri + Vue 图形界面（Windows 11 Fluent / Mica）。
+可移植的 B 站下载工具：业务解析、下载与音视频合成全部由 Rust 实现，提供命令行、Tauri + Vue 图形界面（Windows 11 Fluent / Mica）与局域网 Web 远程界面。
 
 ## 快速开始
 
@@ -24,7 +24,7 @@ target/release/bili-dl login
 ## 图形界面
 
 ```bash
-# 开发模式（Vite + Tauri；启动前会自动跑 pnpm build:cli:fast，重编 core/TS 产物）
+# 开发模式（Vite + Tauri；启动前会自动跑 cargo build -p bili-cli）
 pnpm dev:gui
 # 等价于
 pnpm --filter @bili/desktop tauri dev
@@ -32,8 +32,6 @@ pnpm --filter @bili/desktop tauri dev
 # 仅预览前端（不启动 Tauri，也不会重编 CLI）
 pnpm --filter @bili/desktop dev
 ```
-
-> 如果改的是 `packages/native` 的 Rust 代码，需先手动执行一次 `pnpm build:cli`；`build:cli:fast` 会沿用已有的 `bili_native.node`。
 
 桌面端与 CLI 共用 `data/config.json` 和 `data/state.json`，支持：
 
@@ -45,8 +43,18 @@ pnpm --filter @bili/desktop dev
 - 三类记录统一的历史面板与独立下载队列，存于 `data/app.sqlite`（与 CLI 侧分离）
 - 实时下载日志与进度、队列管理、设置面板
 - 通过 Tauri 命令调用同一套 CLI（NDJSON 事件流），可随时取消任务
+- 设置页可开启 Web 远程、设置远程用户名/密码；手机与桌面共用同一份队列和配置
 
-详见 `docs/GUI-DESIGN.md`。
+## Web 远程
+
+```bash
+target/release/bili-dl -s
+target/release/bili-dl -s --port 2636
+```
+
+服务监听 `0.0.0.0`，同一局域网访问 `http://<主机IP>:2636`。首次浏览器打开设置用户名与密码，之后登录使用。Web 端复用桌面端界面，但下载目录改为文本输入、主题色固定手动蓝色、任务队列改为浏览器播放并隐藏「打开文件夹」，并已适配手机窄屏。
+
+详见 `docs/GUI-DESIGN.md` 与 `docs/CLI-USAGE.md`。
 
 ## 发布包
 

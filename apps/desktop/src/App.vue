@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { getWebSession, IS_WEB, type WebSession } from './bridge';
 import { useAppState } from './composables/useAppState';
 import TitleBar from './components/TitleBar.vue';
 import NavPane from './components/NavPane.vue';
@@ -10,18 +11,47 @@ import ToastMessage from './components/ToastMessage.vue';
 import LoginDialog from './components/LoginDialog.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import CloseDialog from './components/CloseDialog.vue';
+import WebGate from './components/WebGate.vue';
 import './styles/fluent.scss';
 import './styles/layout.scss';
 
 const { nav, modalOpen, init, dispose } = useAppState();
 
-onMounted(init);
-onBeforeUnmount(dispose);
+const session = ref<WebSession | null>(null);
+const ready = ref(!IS_WEB);
+
+async function start() {
+  if (ready.value) return;
+  ready.value = true;
+  await init();
+}
+
+async function onGateDone() {
+  session.value = await getWebSession();
+  if (session.value.authenticated) await start();
+}
+
+onMounted(async () => {
+  if (IS_WEB) {
+    session.value = await getWebSession();
+    if (!session.value.authenticated) return;
+  }
+  await start();
+});
+
+onBeforeUnmount(() => {
+  if (ready.value) dispose();
+});
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'modal-open': modalOpen }">
-    <TitleBar />
+  <WebGate
+    v-if="IS_WEB && session && !session.authenticated"
+    :session="session"
+    @done="onGateDone"
+  />
+  <div v-else-if="ready" class="app-shell" :class="{ 'modal-open': modalOpen, 'web-mode': IS_WEB }">
+    <TitleBar v-if="!IS_WEB" />
     <div class="body">
       <NavPane />
       <main class="content">
@@ -33,7 +63,7 @@ onBeforeUnmount(dispose);
     <ToastMessage />
     <LoginDialog />
     <ConfirmDialog />
-    <CloseDialog />
+    <CloseDialog v-if="!IS_WEB" />
   </div>
 </template>
 
@@ -43,6 +73,11 @@ onBeforeUnmount(dispose);
   display: flex;
   flex-direction: column;
   background: transparent;
+}
+
+.app-shell.web-mode {
+  height: 100dvh;
+  background: var(--bg);
 }
 
 // 弹窗打开时直接模糊主体内容（而不是只靠遮罩的 backdrop-filter），
@@ -67,7 +102,19 @@ onBeforeUnmount(dispose);
 .content {
   flex: 1;
   min-width: 0;
-  // overflow: auto;
-  // padding: 2px 4px 10px 0;
+}
+
+// 手机：导航移到顶部横向排列，内容全宽，取消桌面端的最小高度约束。
+@media (max-width: 720px) {
+  .app-shell.web-mode .body {
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .app-shell.web-mode .content {
+    min-height: 0;
+    overflow: auto;
+  }
 }
 </style>

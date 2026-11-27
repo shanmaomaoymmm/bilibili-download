@@ -1,0 +1,101 @@
+/**
+ * Tauri / Web 远程双运行环境适配层。
+ *
+ * 桌面端继续走 Tauri invoke/event；浏览器打开 Rust CLI 的 Web 服务时，
+ * 同一套业务命令映射到 /api/invoke，Tauri 事件映射到 SSE /api/events。
+ */
+import { invoke as tauriInvoke } from '@tauri-apps/api/core';
+import { listen as tauriListen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+
+export const IS_WEB = !('__TAURI_INTERNALS__' in window) && !('__TAURI__' in window);
+
+export interface WebSession {
+  firstRun: boolean;
+  authenticated: boolean;
+  username: string;
+}
+
+async function readJson<T>(res: Response): Promise<T> {
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    throw new Error(String(data.error || `HTTP ${res.status}`));
+  }
+  return data as T;
+}
+
+/** 统一命令入口：Web 模式下转发给 Rust CLI 的 HTTP 服务。 */
+export async function invoke<T = unknown>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (!IS_WEB) return tauriInvoke<T>(cmd, args);
+  const res = await fetch('/api/invoke', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cmd, args }),
+  });
+  const payload = await readJson<{ result: T }>(res);
+  return payload.result;
+}
+
+/** 统一事件入口：Web 模式用 SSE 承载 cli-line / cli-done。 */
+export async function listen<T>(
+  event: string,
+  handler: (payload: { payload: T }) => void,
+): Promise<UnlistenFn> {
+  if (!IS_WEB) return tauriListen<T>(event, handler);
+  if (event !== 'cli-line' && event !== 'cli-done') return () => {};
+
+  const source = new EventSource('/api/events');
+  const onMessage = (e: MessageEvent<string>) => {
+    try {
+      const msg = JSON.parse(e.data) as { event: string; payload: T };
+      if (msg.event === event) handler({ payload: msg.payload });
+    } catch {
+      // 忽略非法事件帧
+    }
+  };
+  source.addEventListener('message', onMessage as EventListener);
+  return () => {
+    source.removeEventListener('message', onMessage as EventListener);
+    source.close();
+  };
+}
+
+/** 浏览器模式没有原生窗口；提供同形 API 让调用方无需分支。 */
+const webWindow = {
+  setTheme: async () => {},
+  minimize: async () => {},
+  toggleMaximize: async () => {},
+  close: async () => {},
+  isMaximized: async () => false,
+};
+
+export const appWindow = IS_WEB ? webWindow : getCurrentWindow();
+
+// ---- Web 远程会话 ----
+
+export async function getWebSession(): Promise<WebSession> {
+  if (!IS_WEB) {
+    return { firstRun: false, authenticated: true, username: '' };
+  }
+  return readJson<WebSession>(await fetch('/api/session'));
+}
+
+export async function webSetup(username: string, password: string): Promise<void> {
+  await readJson(await fetch('/api/setup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  }));
+}
+
+export async function webLogin(username: string, password: string): Promise<void> {
+  await readJson(await fetch('/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  }));
+}
+
+export async function webLogout(): Promise<void> {
+  await readJson(await fetch('/api/logout', { method: 'POST' }));
+}

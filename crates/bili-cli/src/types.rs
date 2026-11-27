@@ -16,6 +16,15 @@ pub struct Config {
     pub all_pages: bool,
     pub auto_quality_fallback: bool,
     pub ffmpeg_path: String,
+    /// 桌面端是否自动启动 Web 远程服务。
+    pub web_remote: bool,
+    pub web_port: u16,
+    pub web_username: String,
+    /// `salt$sha256(salt:password)`，不存明文。
+    pub web_password_hash: String,
+    /// GUI 外观偏好等未知字段，写回配置时原样保留。
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl Default for Config {
@@ -32,6 +41,11 @@ impl Default for Config {
             all_pages: false,
             auto_quality_fallback: true,
             ffmpeg_path: String::new(),
+            web_remote: false,
+            web_port: 2636,
+            web_username: "admin".into(),
+            web_password_hash: String::new(),
+            extra: BTreeMap::new(),
         }
     }
 }

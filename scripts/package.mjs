@@ -107,10 +107,17 @@ function stageCli(p) {
 
   writeFileSync(
     path.join(p.runtime, 'bili-dl.json'),
-    `${JSON.stringify({ name: 'bili-dl', version: VERSION, portable: true, runtime: 'rust' }, null, 2)}\n`,
+    `${JSON.stringify({ name: 'bili-dl', version: VERSION, portable: true, runtime: 'rust', web: 'web' }, null, 2)}\n`,
   );
   copyFileSync(path.join(ROOT, 'docs', DOC_NAME), path.join(p.runtime, DOC_NAME));
-  log(`[${p.arch}] 内置 CLI: ${path.relative(ROOT, dest)}`);
+
+  // Web 远程模式需要随包携带前端静态资源；开发期 CLI 会直接读 apps/desktop/dist。
+  const webSrc = path.join(ROOT, 'apps', 'desktop', 'dist');
+  if (!existsSync(path.join(webSrc, 'index.html'))) {
+    throw new Error(`找不到 Web 前端资源: ${webSrc}`);
+  }
+  cpSync(webSrc, path.join(p.runtime, 'web'), { recursive: true, dereference: true });
+  log(`[${p.arch}] 内置 CLI / Web 前端: ${path.relative(ROOT, dest)}`);
 }
 
 /** Tauri 打包时把 runtime 原样放到安装目录根，与 GUI 可执行文件同级。 */
@@ -170,7 +177,7 @@ function report(results) {
       log(`${r.arch}: 失败 — ${r.error}`);
     }
   }
-  log(`发布包内置：GUI 可执行文件、Rust CLI 可执行文件、bili-dl.json、${DOC_NAME}（无需 Node.js）`);
+  log(`发布包内置：GUI 可执行文件、Rust CLI 可执行文件、Web 前端、bili-dl.json、${DOC_NAME}（无需 Node.js）`);
   const stages = results.filter((r) => r.stage).map((r) => path.relative(ROOT, r.stage));
   if (stages.length) log(`本轮临时目录（可手动删除）: ${stages.join(', ')}`);
 }

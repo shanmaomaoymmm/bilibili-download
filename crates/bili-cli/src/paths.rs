@@ -55,6 +55,18 @@ pub fn tmp_dir() -> PathBuf {
     data_dir().join("tmp")
 }
 
+/// Web 远程前端目录：发布包在根目录 web/，开发期直接复用 apps/desktop/dist。
+pub fn web_dir() -> PathBuf {
+    let root = project_root();
+    let candidates = [root.join("web"), root.join("apps").join("desktop").join("dist")];
+    for p in &candidates {
+        if p.join("index.html").is_file() {
+            return p.clone();
+        }
+    }
+    candidates[0].clone()
+}
+
 pub fn ensure_layout() -> std::io::Result<()> {
     std::fs::create_dir_all(data_dir())?;
     std::fs::create_dir_all(tmp_dir())

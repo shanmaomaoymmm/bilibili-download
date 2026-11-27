@@ -200,7 +200,9 @@ CLI 已完全 Rust 化：`pnpm build:cli:rust`（`cargo build -p bili-cli --rele
 
 桌面开发时 `pnpm dev:gui` / `tauri dev` 已通过 `beforeDevCommand` 自动串入 `cargo build -p bili-cli`；纯前端 `pnpm --filter @bili/desktop dev` 不会重编 CLI。Tauri 桥接通过 `cli_binary()` 定位二进制（发布包在 exe 同级，开发模式在 `target/debug` / `target/release`），所有业务仍走 NDJSON 事件流。
 
-发布由 `pnpm package`（`scripts/package.mjs`）完成：默认依次尝试 `x64`（`x86_64-pc-windows-msvc`）、`x86`（`i686-pc-windows-msvc`）、`arm64`（`aarch64-pc-windows-msvc`），也可通过位置参数只打指定架构。脚本先按目标 triple 编译 Rust CLI 与桌面前端，再把 `bili-dl.exe`、`bili-dl.json` 标记和英文名 `CLI-USAGE.md` 放到每轮独立的 `.stage-<版本>-<架构>-*` 目录；随后 Tauri NSIS 通过临时 config 把该目录作为 `bundle.resources` 安装到 exe 同级，并额外产出同内容的绿色版 zip。产物命名为 `bili-dl_<版本>_win_<架构>_setup.exe` 与 `bili-dl_<版本>_win_<架构>_portable.zip`。发布包通过 `bili-dl.json` 标记根目录，GUI 与 CLI 脱离仓库后仍共用同一份 `data/`，且不再需要 Node.js。
+Web 远程由 `bili-cli` 的 `web` 模块提供 axum HTTP 服务，`bili-dl -s --port 2636` 启动，监听 `0.0.0.0` 方便手机访问。前端通过 `src/bridge.ts` 把 Tauri invoke/event 映射到 `/api/invoke` 与 SSE `/api/events`，所以业务代码仍是一套。首次浏览器访问进入账户初始化，用户名与密码哈希写入 `data/config.json`（`webPasswordHash` 为 `salt$sha256(salt:password)`，不存明文），会话令牌只在服务进程内存中保存。桌面端设置页的远程开关通过 `web_remote_start/stop` 启停同一个 CLI 的 `-s` 进程；Web 端不暴露开关，只提供用户名/密码修改。Web 端下载目录改为文本输入，主题色固定手动蓝色，队列打开文件走 `/files/*` 浏览器播放且隐藏「打开文件夹」，并增加窄屏布局。
+
+发布由 `pnpm package`（`scripts/package.mjs`）完成：默认依次尝试 `x64`（`x86_64-pc-windows-msvc`）、`x86`（`i686-pc-windows-msvc`）、`arm64`（`aarch64-pc-windows-msvc`），也可通过位置参数只打指定架构。脚本先按目标 triple 编译 Rust CLI 与桌面前端，再把 `bili-dl.exe`、桌面前端 `web/`、`bili-dl.json` 标记和英文名 `CLI-USAGE.md` 放到每轮独立的 `.stage-<版本>-<架构>-*` 目录；随后 Tauri NSIS 通过临时 config 把该目录作为 `bundle.resources` 安装到 exe 同级，并额外产出同内容的绿色版 zip。产物命名为 `bili-dl_<版本>_win_<架构>_setup.exe` 与 `bili-dl_<版本>_win_<架构>_portable.zip`。发布包通过 `bili-dl.json` 标记根目录，GUI 与 CLI 脱离仓库后仍共用同一份 `data/`，且不再需要 Node.js。
 
 ## 12. 测试
 
