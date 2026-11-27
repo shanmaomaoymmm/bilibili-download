@@ -1,15 +1,21 @@
 /**
- * 构建发布包：安装版 exe（NSIS）+ 绿色版 zip。CLI 已完全 Rust 化，不再内置 Node.js。
+ * 构建 Windows 发布包：安装版 exe（NSIS）+ 绿色版 zip。CLI 已完全 Rust 化，不再内置 Node.js。
  *
  * 用法（仓库根目录）：
- *   pnpm package
+ *   pnpm package                # 依次尝试 x64 / x86 / arm64
+ *   pnpm package x64            # 只打 x64
+ *   pnpm package x64 arm64      # 只打指定架构
  *
- * 产物：
- *   releases/BilibiliDownloader-<version>-setup.exe
- *   releases/BilibiliDownloader-<version>-portable.zip
+ * 产物命名：
+ *   releases/bili-dl_<version>_win_x64_setup.exe
+ *   releases/bili-dl_<version>_win_x64_portable.zip
+ *   releases/bili-dl_<version>_win_x86_setup.exe
+ *   releases/bili-dl_<version>_win_x86_portable.zip
+ *   releases/bili-dl_<version>_win_arm64_setup.exe
+ *   releases/bili-dl_<version>_win_arm64_portable.zip
  *
- * 两个包都内置 GUI 可执行文件、Rust CLI 可执行文件、CLI 使用说明；
- * 解压/安装后可直接运行 GUI 与 CLI，无需 Node.js。
+ * 每个包都内置 GUI 可执行文件、Rust CLI 可执行文件、bili-dl.json 标记和
+ * 英文名 CLI-USAGE.md，解压/安装后可直接运行 GUI 与 CLI，无需 Node.js。
  */
 import {
   chmodSync,
@@ -33,15 +39,16 @@ const VERSION = pkg.version;
 const PRODUCT = 'BilibiliDownloader';
 
 const RELEASES = path.join(ROOT, 'releases');
-// 每轮独立临时目录，避免触发环境对批量删除的保护。
-const STAGE = path.join(RELEASES, `.stage-${VERSION}-${Date.now()}`);
-const RUNTIME = path.join(STAGE, 'runtime');
-const PORTABLE = path.join(STAGE, `${PRODUCT}-${VERSION}`);
-const SETUP_OUT = path.join(RELEASES, `${PRODUCT}-${VERSION}-setup.exe`);
-const ZIP_OUT = path.join(RELEASES, `${PRODUCT}-${VERSION}-portable.zip`);
-const TAURI_PACKAGE_CONFIG = path.join(ROOT, 'scripts', '.tauri-package.json');
-const CLI_NAME = process.platform === 'win32' ? 'bili-dl.exe' : 'bili-dl';
-const GUI_NAME = process.platform === 'win32' ? 'bili-desktop.exe' : 'bili-desktop';
+const CLI_NAME = 'bili-dl.exe';
+const GUI_NAME = 'bili-desktop.exe';
+const DOC_NAME = 'CLI-USAGE.md';
+
+/** 架构名 → Rust target triple。 */
+const ARCH_TARGETS = {
+  x64: 'x86_64-pc-windows-msvc',
+  x86: 'i686-pc-windows-msvc',
+  arm64: 'aarch64-pc-windows-msvc',
+};
 
 function log(msg) {
   process.stdout.write(`[package] ${msg}\n`);
@@ -61,38 +68,54 @@ function run(cmd, args, options = {}) {
   }
 }
 
-function clean() {
-  log('准备发布目录（临时目录每轮独立，不覆盖旧产物）…');
-  for (const p of [SETUP_OUT, ZIP_OUT, TAURI_PACKAGE_CONFIG]) {
-    rmSync(p, { force: true });
+/** 为一个架构生成独立路径，避免多架构互相覆盖。 */
+function pathsFor(arch, triple) {
+  const stamp = Date.now();
+  const stage = path.join(RELEASES, `.stage-${VERSION}-${arch}-${stamp}`);
+  const runtime = path.join(stage, 'runtime');
+  const portable = path.join(stage, `bili-dl_${VERSION}_win_${arch}`);
+  const config = path.join(ROOT, 'scripts', `.tauri-package-${arch}.json`);
+  return {
+    stage,
+    runtime,
+    portable,
+    config,
+    setup: path.join(RELEASES, `bili-dl_${VERSION}_win_${arch}_setup.exe`),
+    zip: path.join(RELEASES, `bili-dl_${VERSION}_win_${arch}_portable.zip`),
+    triple,
+    arch,
+  };
+}
+
+function clean(p) {
+  log(`[${p.arch}] 准备发布目录（临时目录每轮独立，不覆盖旧产物）…`);
+  for (const f of [p.setup, p.zip, p.config]) {
+    rmSync(f, { force: true });
   }
   mkdirSync(RELEASES, { recursive: true });
-  mkdirSync(RUNTIME, { recursive: true });
-  mkdirSync(PORTABLE, { recursive: true });
+  mkdirSync(p.runtime, { recursive: true });
+  mkdirSync(p.portable, { recursive: true });
 }
 
 /** 复制 Rust CLI 可执行文件与发布包标记。 */
-function stageCli() {
-  const src = path.join(ROOT, 'target', 'release', CLI_NAME);
+function stageCli(p) {
+  const src = path.join(ROOT, 'target', p.triple, 'release', CLI_NAME);
   if (!existsSync(src)) throw new Error(`找不到 Rust CLI: ${src}`);
-  const dest = path.join(RUNTIME, CLI_NAME);
+  const dest = path.join(p.runtime, CLI_NAME);
   copyFileSync(src, dest);
-  if (process.platform !== 'win32') chmodSync(dest, 0o755);
-  log(`内置 CLI: ${path.relative(ROOT, dest)}`);
+  chmodSync(dest, 0o755);
 
   writeFileSync(
-    path.join(RUNTIME, 'bili-dl.json'),
+    path.join(p.runtime, 'bili-dl.json'),
     `${JSON.stringify({ name: 'bili-dl', version: VERSION, portable: true, runtime: 'rust' }, null, 2)}\n`,
   );
-  copyFileSync(
-    path.join(ROOT, 'docs', 'CLI-USAGE.md'),
-    path.join(RUNTIME, 'CLI-使用说明.md'),
-  );
+  copyFileSync(path.join(ROOT, 'docs', DOC_NAME), path.join(p.runtime, DOC_NAME));
+  log(`[${p.arch}] 内置 CLI: ${path.relative(ROOT, dest)}`);
 }
 
-/** Tauri 打包时把 RUNTIME 原样放到安装目录根，与 GUI 可执行文件同级。 */
-function writeTauriPackageConfig() {
-  const runtimeAbs = RUNTIME.split(path.sep).join('/');
+/** Tauri 打包时把 runtime 原样放到安装目录根，与 GUI 可执行文件同级。 */
+function writeTauriPackageConfig(p) {
+  const runtimeAbs = p.runtime.split(path.sep).join('/');
   const config = {
     bundle: {
       active: true,
@@ -101,61 +124,106 @@ function writeTauriPackageConfig() {
       windows: { nsis: { installMode: 'currentUser' } },
     },
   };
-  writeFileSync(TAURI_PACKAGE_CONFIG, `${JSON.stringify(config, null, 2)}\n`);
-  log(`已写入临时打包配置: ${path.relative(ROOT, TAURI_PACKAGE_CONFIG)}`);
+  writeFileSync(p.config, `${JSON.stringify(config, null, 2)}\n`);
+  log(`[${p.arch}] 已写入临时打包配置: ${path.relative(ROOT, p.config)}`);
 }
 
-function buildInstaller() {
+function buildInstaller(p) {
   // tauri build 的工作目录是 apps/desktop，--config 必须给绝对路径。
-  const cfgAbs = TAURI_PACKAGE_CONFIG.split(path.sep).join('/');
+  const cfgAbs = p.config.split(path.sep).join('/');
   run('pnpm', [
     '--filter', '@bili/desktop', 'tauri', 'build',
-    '--bundles', 'nsis', '--config', cfgAbs, '--ci',
+    '--bundles', 'nsis', '--target', p.triple, '--config', cfgAbs, '--ci',
   ]);
 
-  const bundleDir = path.join(ROOT, 'target', 'release', 'bundle', 'nsis');
+  const bundleDir = path.join(ROOT, 'target', p.triple, 'release', 'bundle', 'nsis');
   const setup = readdirSync(bundleDir).find((f) => f.endsWith('-setup.exe'));
   if (!setup) throw new Error(`未在 ${bundleDir} 找到 NSIS 安装包`);
-  copyFileSync(path.join(bundleDir, setup), SETUP_OUT);
-  log(`安装版: ${path.relative(ROOT, SETUP_OUT)}`);
+  copyFileSync(path.join(bundleDir, setup), p.setup);
+  log(`[${p.arch}] 安装版: ${path.relative(ROOT, p.setup)}`);
 }
 
-function buildPortable() {
-  cpSync(RUNTIME, PORTABLE, { recursive: true, dereference: true });
-  const exe = path.join(ROOT, 'target', 'release', GUI_NAME);
+function buildPortable(p) {
+  cpSync(p.runtime, p.portable, { recursive: true, dereference: true });
+  const exe = path.join(ROOT, 'target', p.triple, 'release', GUI_NAME);
   if (!existsSync(exe)) throw new Error(`找不到 GUI 可执行文件: ${exe}`);
-  copyFileSync(exe, path.join(PORTABLE, GUI_NAME));
+  copyFileSync(exe, path.join(p.portable, GUI_NAME));
 
-  if (process.platform === 'win32') {
-    const quoted = (p) => `'${p.replace(/'/g, "''")}'`;
-    const command = `Compress-Archive -Path ${quoted(`${PORTABLE}\\*`)} `
-      + `-DestinationPath ${quoted(ZIP_OUT)} -Force`;
-    run('powershell.exe', ['-NoProfile', '-Command', command], { shell: false });
-  } else {
-    run('zip', ['-r', ZIP_OUT, '.'], { cwd: PORTABLE, shell: false });
-  }
+  const quoted = (v) => `'${v.replace(/'/g, "''")}'`;
+  const command = `Compress-Archive -Path ${quoted(`${p.portable}\\*`)} `
+    + `-DestinationPath ${quoted(p.zip)} -Force`;
+  run('powershell.exe', ['-NoProfile', '-Command', command], { shell: false });
 
-  if (!existsSync(ZIP_OUT)) throw new Error('绿色版 zip 未生成');
-  log(`绿色版: ${path.relative(ROOT, ZIP_OUT)}`);
+  if (!existsSync(p.zip)) throw new Error('绿色版 zip 未生成');
+  log(`[${p.arch}] 绿色版: ${path.relative(ROOT, p.zip)}`);
 }
 
-function report() {
-  for (const file of [SETUP_OUT, ZIP_OUT]) {
-    const size = statSync(file).size;
-    log(`${path.basename(file)}: ${(size / 1024 / 1024).toFixed(2)} MB`);
+function report(results) {
+  log('--- 发布结果 ---');
+  for (const r of results) {
+    if (r.ok) {
+      for (const file of r.files) {
+        const size = statSync(file).size;
+        log(`${path.basename(file)}: ${(size / 1024 / 1024).toFixed(2)} MB`);
+      }
+    } else {
+      log(`${r.arch}: 失败 — ${r.error}`);
+    }
   }
-  log('发布包内置：GUI 可执行文件、Rust CLI 可执行文件、CLI-使用说明.md（无需 Node.js）');
-  log(`本轮临时目录（可手动删除）: ${path.relative(ROOT, STAGE)}`);
+  log(`发布包内置：GUI 可执行文件、Rust CLI 可执行文件、bili-dl.json、${DOC_NAME}（无需 Node.js）`);
+  const stages = results.filter((r) => r.stage).map((r) => path.relative(ROOT, r.stage));
+  if (stages.length) log(`本轮临时目录（可手动删除）: ${stages.join(', ')}`);
+}
+
+function requestedArchs() {
+  const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+  const list = args.length ? args : Object.keys(ARCH_TARGETS);
+  const invalid = list.filter((a) => !ARCH_TARGETS[a]);
+  if (invalid.length) {
+    throw new Error(`未知架构: ${invalid.join(', ')}；可用架构: ${Object.keys(ARCH_TARGETS).join(', ')}`);
+  }
+  return list;
 }
 
 // ---- 主流程 ----
-clean();
-run('pnpm', ['build:cli:rust']);
+if (process.platform !== 'win32') {
+  throw new Error('Windows 发布包必须在 Windows 上构建');
+}
+
+const archs = requestedArchs();
 run('pnpm', ['--filter', '@bili/desktop', 'build']);
-stageCli();
-writeTauriPackageConfig();
-buildInstaller();
-buildPortable();
-report();
-rmSync(TAURI_PACKAGE_CONFIG, { force: true });
-log('全部完成。');
+
+const results = [];
+for (const arch of archs) {
+  const triple = ARCH_TARGETS[arch];
+  const p = pathsFor(arch, triple);
+  clean(p);
+  try {
+    log(`\n[${arch}] 开始构建，目标 ${triple}`);
+    run('rustup', ['target', 'add', triple]);
+    run('cargo', ['build', '-p', 'bili-cli', '--release', '--target', triple]);
+    stageCli(p);
+    writeTauriPackageConfig(p);
+    buildInstaller(p);
+    buildPortable(p);
+    results.push({ arch, ok: true, files: [p.setup, p.zip], stage: p.stage });
+  } catch (err) {
+    log(`[${arch}] 构建失败: ${err.message}`);
+    if (arch === 'arm64' && err.message.includes('cargo')) {
+      log('[arm64] 提示：需安装 MSVC v143 - VS 2022 C++ ARM64 构建工具；ring 依赖 C 编译器（cl.exe/clang）。');
+    }
+    const error = arch === 'arm64' && err.message.includes('cargo')
+      ? `${err.message}（缺少 ARM64 MSVC C++ 构建工具）`
+      : err.message;
+    results.push({ arch, ok: false, error, stage: p.stage });
+  } finally {
+    rmSync(p.config, { force: true });
+  }
+}
+
+report(results);
+if (results.some((r) => !r.ok)) {
+  process.exitCode = 1;
+} else {
+  log('全部完成。');
+}

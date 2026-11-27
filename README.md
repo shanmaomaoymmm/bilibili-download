@@ -51,15 +51,20 @@ pnpm --filter @bili/desktop dev
 ## 发布包
 
 ```bash
-pnpm package
+pnpm package              # 依次尝试 x64 / x86 / arm64
+pnpm package x64          # 只打指定架构
+pnpm package x64 arm64    # 打多个指定架构
 ```
 
-产物输出到 `releases/`：
+产物输出到 `releases/`，每个架构各一套：
 
-- `BilibiliDownloader-<版本>-setup.exe`：安装版（NSIS，默认当前用户安装到 `%LOCALAPPDATA%`，无需管理员权限）
-- `BilibiliDownloader-<版本>-portable.zip`：绿色版，解压即用，请放在可写目录
+- `bili-dl_<版本>_win_x64_setup.exe` / `bili-dl_<版本>_win_x64_portable.zip`
+- `bili-dl_<版本>_win_x86_setup.exe` / `bili-dl_<版本>_win_x86_portable.zip`
+- `bili-dl_<版本>_win_arm64_setup.exe` / `bili-dl_<版本>_win_arm64_portable.zip`
 
-两个包内容一致，都包含 GUI 可执行文件、Rust CLI 可执行文件和 `CLI-使用说明.md`（源码见 `docs/CLI-USAGE.md`）。**不需要在本机安装 Node.js**。GUI 直接双击 exe；CLI 在包根目录执行 `bili-dl.exe --help`。GUI 与 CLI 共用包内 `data\`，登录一次两边都可用。
+`setup.exe` 是 NSIS 安装版（默认当前用户安装到 `%LOCALAPPDATA%`，无需管理员权限）；`portable.zip` 是绿色版，解压即用，请放在可写目录。每个包内容一致，都包含 GUI 可执行文件、Rust CLI 可执行文件、`bili-dl.json` 和英文名 `CLI-USAGE.md`（源码见 `docs/CLI-USAGE.md`）。**不需要在本机安装 Node.js**。GUI 直接双击 exe；CLI 在包根目录执行 `bili-dl.exe --help`。GUI 与 CLI 共用包内 `data\`，登录一次两边都可用。
+
+x86 / arm64 构建需要对应的 MSVC 链接工具链。arm64 还需安装 **MSVC v143 - VS 2022 C++ ARM64 构建工具**，因为 TLS 依赖的 `ring` crate 在交叉编译时必须调用 C 编译器。某架构失败时脚本会继续尝试其余架构，并在末尾汇总成功与失败项。
 
 > 绿色版的 `data\`、`download\` 都写在解压目录；安装版写在 `%LOCALAPPDATA%\Bilibili Downloader\`。`pnpm package` 会生成每轮独立的 `.stage-*` 临时目录，验证无误后可手动删除。
 
