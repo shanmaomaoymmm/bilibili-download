@@ -344,7 +344,14 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
         "max_download_cache_mb" => Ok(json!(2048)),
         "system_accent_color" => Ok(json!(null)),
         "cli_path" => Ok(json!(std::env::current_exe()?.to_string_lossy())),
-        "cache_cover" => cache_cover(arg_str(args, "url")?),
+        "cache_cover" => {
+            // 封面下载是同步网络 IO，必须放到阻塞线程池，避免占满 tokio
+            // async 工作线程（手机端会并发请求大量封面，曾导致整个服务卡死）。
+            let url = arg_str(args, "url")?.to_string();
+            tokio::task::spawn_blocking(move || cache_cover(&url))
+                .await
+                .map_err(|e| anyhow!("封面缓存任务失败: {e}"))?
+        }
         "inspect_video" => {
             let target = arg_str(args, "target")?;
             let kind = args.get("kind").and_then(Value::as_str);
