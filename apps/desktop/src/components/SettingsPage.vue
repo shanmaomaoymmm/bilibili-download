@@ -23,7 +23,7 @@ const {
   user, openUserSpace, logout, openLoginDialog,
   changeDownloadDir,
   setThemeMode, setAccentMode, chooseAccent,
-  webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemoteHasPassword,
+  webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemotePasswordConfirm, webRemoteHasPassword,
   saveWebRemote,
 } = useAppState();
 
@@ -106,10 +106,19 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
               <div class="setting-row column">
                 <div>
                   <strong>远程密码</strong>
-                  <div class="tiny muted">{{ webRemoteHasPassword ? '留空表示不修改当前密码' : '请设置至少 4 位密码' }}</div>
+                  <div class="tiny muted">{{ webRemoteHasPassword ? '留空表示不修改当前密码' : '至少 6 位，且不能全是数字' }}</div>
                 </div>
                 <div class="setting-field wide">
                   <FluentInput v-model="webRemotePassword" type="password" autocomplete="new-password" placeholder="留空不修改" />
+                </div>
+              </div>
+              <div v-if="webRemotePassword" class="setting-row column">
+                <div>
+                  <strong>确认远程密码</strong>
+                  <div class="tiny muted">再次输入新密码以确认</div>
+                </div>
+                <div class="setting-field wide">
+                  <FluentInput v-model="webRemotePasswordConfirm" type="password" autocomplete="new-password" placeholder="再次输入新密码" />
                 </div>
               </div>
               <div v-if="!IS_WEB" class="setting-row">

@@ -5,7 +5,9 @@
 
 use crate::api::BiliApi;
 use crate::auth::{clear_cookies, create_qr_login, get_login_state, load_cookies, poll_qr_login};
-use crate::config::{hash_password, load_config, save_config, verify_password, DEFAULT_WEB_PORT};
+use crate::config::{
+    hash_password, load_config, save_config, validate_password, verify_password, DEFAULT_WEB_PORT,
+};
 use crate::http::{header_pairs_owned, Http, UA};
 use crate::inspect::{inspect, inspect_items};
 use crate::paths::{data_dir, ensure_layout, project_root, resolve_path, tmp_dir, web_dir};
@@ -139,12 +141,15 @@ async fn setup_handler(
     }
     let username = payload.get("username").and_then(Value::as_str).unwrap_or("").trim();
     let password = payload.get("password").and_then(Value::as_str).unwrap_or("");
-    if username.is_empty() || password.len() < 4 {
+    if username.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "用户名不能为空，密码至少 4 位" })),
+            Json(json!({ "error": "用户名不能为空" })),
         )
             .into_response();
+    }
+    if let Err(msg) = validate_password(password) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
     }
     let mut cfg = match load_config() {
         Ok(c) => c,
@@ -346,6 +351,9 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
             }
             if let Some(v) = args.get("password").and_then(Value::as_str) {
                 if !v.is_empty() {
+                    if let Err(msg) = validate_password(v) {
+                        return Err(anyhow!(msg));
+                    }
                     cfg.web_password_hash = hash_password(v);
                 }
             }

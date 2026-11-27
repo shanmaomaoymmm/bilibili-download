@@ -124,6 +124,18 @@ pub fn save_config(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
+/// 远程密码规则：至少 6 位，且不能全是数字。
+/// Web 首次设置、Web 设置页与 Tauri 设置页共用，避免三处规则漂移。
+pub fn validate_password(password: &str) -> Result<(), String> {
+    if password.chars().count() < 6 {
+        return Err("密码至少 6 位，且不能全是数字".to_string());
+    }
+    if !password.chars().any(|c| !c.is_numeric()) {
+        return Err("密码不能全是数字".to_string());
+    }
+    Ok(())
+}
+
 pub fn set_config(key: &str, values: &[String]) -> Result<Config> {
     let mut cfg = load_config()?;
     let first = values.first().map(String::as_str).unwrap_or("");
@@ -160,8 +172,8 @@ pub fn set_config(key: &str, values: &[String]) -> Result<Config> {
             cfg.web_username = first.into();
         }
         "webPassword" => {
-            if first.is_empty() {
-                return Err(anyhow!("远程密码不能为空"));
+            if let Err(msg) = validate_password(first) {
+                return Err(anyhow!(msg));
             }
             cfg.web_password_hash = hash_password(first);
         }

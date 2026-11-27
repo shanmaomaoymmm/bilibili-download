@@ -8,12 +8,24 @@ const emit = defineEmits<{ (e: 'done'): void }>();
 
 const username = ref(props.session.username === 'admin' ? '' : props.session.username);
 const password = ref('');
+const confirmPassword = ref('');
 const busy = ref(false);
 const error = ref('');
 
+const PASSWORD_HINT = '至少 6 位，且不能全是数字';
+
+function validate(): string {
+  if (!username.value.trim()) return '用户名不能为空';
+  if (password.value.length < 6) return `密码${PASSWORD_HINT}`;
+  if (/^\d+$/.test(password.value)) return '密码不能全是数字';
+  if (props.session.firstRun && password.value !== confirmPassword.value) return '两次输入的密码不一致';
+  return '';
+}
+
 async function submit() {
-  if (!username.value.trim() || password.value.length < 4) {
-    error.value = '用户名不能为空，密码至少 4 位';
+  const msg = validate();
+  if (msg) {
+    error.value = msg;
     return;
   }
   busy.value = true;
@@ -50,7 +62,11 @@ async function submit() {
         </label>
         <label>
           <span>密码</span>
-          <input v-model="password" type="password" autocomplete="current-password" placeholder="至少 4 位" />
+          <input v-model="password" type="password" autocomplete="current-password" :placeholder="PASSWORD_HINT" />
+        </label>
+        <label v-if="session.firstRun">
+          <span>确认密码</span>
+          <input v-model="confirmPassword" type="password" autocomplete="new-password" placeholder="再次输入密码" />
         </label>
         <div v-if="error" class="gate-error">{{ error }}</div>
         <button class="gate-submit" type="submit" :disabled="busy">
@@ -63,7 +79,10 @@ async function submit() {
 
 <style scoped lang="scss">
 .gate {
+  // 移动浏览器的 100vh 常把地址栏/底部工具栏算进去，导致视觉重心偏下。
+  // 100dvh 是实际可见视口高度，能保证卡片真正水平垂直居中。
   min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-items: center;
   padding: 20px;

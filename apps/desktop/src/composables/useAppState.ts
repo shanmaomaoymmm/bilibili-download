@@ -80,6 +80,7 @@ const webRemote = ref(false);
 const webRemotePort = ref(2636);
 const webRemoteUsername = ref('admin');
 const webRemotePassword = ref('');
+const webRemotePasswordConfirm = ref('');
 const webRemoteHasPassword = ref(false);
 
 // 登录与二维码弹窗
@@ -1363,6 +1364,20 @@ async function saveWebRemote() {
     notify('请先设置 Web 远程密码');
     return;
   }
+  if (webRemotePassword.value) {
+    if (webRemotePassword.value.length < 6) {
+      notify('密码至少 6 位，且不能全是数字');
+      return;
+    }
+    if (/^\d+$/.test(webRemotePassword.value)) {
+      notify('密码不能全是数字');
+      return;
+    }
+    if (webRemotePassword.value !== webRemotePasswordConfirm.value) {
+      notify('两次输入的密码不一致');
+      return;
+    }
+  }
   try {
     const status = await invoke<WebRemoteStatus>('web_remote_save_config', {
       enabled: webRemote.value,
@@ -1375,6 +1390,7 @@ async function saveWebRemote() {
     webRemoteUsername.value = status.username;
     webRemoteHasPassword.value = status.hasPassword;
     webRemotePassword.value = '';
+    webRemotePasswordConfirm.value = '';
     if (!IS_WEB) {
       await invoke(status.enabled ? 'web_remote_start' : 'web_remote_stop');
     }
@@ -1642,7 +1658,7 @@ const state = {
   systemAccent, maximized, target, kind, quality, concurrency, cacheMB, maxCacheMB,
   force, allPages, downloadDir, namingTemplate, multiPageDirTemplate, collectionDirTemplate,
   running, logs, toast, activeRunId, configRaw,
-  webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemoteHasPassword,
+  webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemotePasswordConfirm, webRemoteHasPassword,
   user, loginDialogOpen, qr, modalOpen, openModal, closeModal,
   confirmOpen, confirmTaskIds, confirmRowCount, alsoDeleteFiles, askDelete, confirmDelete,
   closeConfirmOpen, requestClose, doShutdown,
