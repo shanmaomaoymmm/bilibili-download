@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { Command, Option } from 'commander';
-import { run, createQrLogin, getLoginState, pollQrLogin } from '@bili/core';
+import { run, createQrLogin, getLoginState, pollQrLogin, clearCookies } from '@bili/core';
 import type { RunOptions } from '@bili/core';
 import { TerminalReporter } from './reporter';
 
@@ -171,6 +171,10 @@ program
       } else if (action === 'qr-poll') {
         if (!arg) throw new Error('缺少二维码 key：auth qr-poll <key>');
         reporter.data({ type: 'auth-poll', ...(await pollQrLogin(arg)) });
+      } else if (action === 'logout') {
+        clearCookies();
+        reporter.data({ type: 'auth-logout', state: { isLogin: false } });
+        reporter.log('已退出登录，本地 Cookie 已清除', 'success');
       } else {
         throw new Error(`未知 auth 操作：${action}`);
       }

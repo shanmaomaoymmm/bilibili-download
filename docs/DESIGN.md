@@ -204,7 +204,7 @@ bili-dl config [key] [value]
 
 `pnpm build:cli:fast`（`--no-native`）跳过 Rust 编译与 `.node` 清理，仅重编 TS，适合只改业务逻辑时快速迭代。
 
-`packages/*/dist` 与 `.node` 都不入库：从其他电脑同步了 `packages/*/src` 的改动后，必须先重编，否则 Tauri 调用的仍是旧 CLI。登录态查询与扫码相关命令（`auth status` / `auth qr-start` / `auth qr-poll`）只存在于新源码中，产物过期时会表现为「CLI 已登录但界面显示未登录」以及「扫码弹窗二维码失败」。
+`packages/*/dist` 与 `.node` 都不入库：从其他电脑同步了 `packages/*/src` 的改动后，必须先重编，否则 Tauri 调用的仍是旧 CLI。登录态查询与扫码相关命令（`auth status` / `auth qr-start` / `auth qr-poll`）只存在于新源码中，产物过期时会表现为「CLI 已登录但界面显示未登录」以及「扫码弹窗二维码失败」。桌面开发时 `pnpm dev:gui` / `tauri dev` 已通过 `beforeDevCommand` 自动串入 `build:cli:fast`；若改的是 `packages/native` Rust，则需先手动执行 `pnpm build:cli`。
 
 ## 12. 测试
 

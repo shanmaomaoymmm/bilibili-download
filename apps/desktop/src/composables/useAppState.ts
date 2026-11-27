@@ -368,12 +368,34 @@ async function refreshLoginState() {
   }
 }
 
+/** 启动时检查：本地存有 Cookie 但 nav 实测未登录 = 凭据已失效，提醒重新扫码。
+ * 主动退出登录（Cookie 已删、hasCredentials=false）不打扰。 */
+async function checkExpiredCredentials() {
+  if (user.value.isLogin || !user.value.hasCredentials) return;
+  addLog('warn', '登录凭据已失效，请重新扫码登录');
+  notify('登录已失效，请重新扫码登录');
+  openLoginDialog();
+}
+
 async function openUserSpace() {
   if (!user.value.isLogin || !user.value.mid) return openLoginDialog();
   try {
     await invoke('open_user_space', { mid: user.value.mid });
   } catch (e) {
     notify(`打开主页失败：${e}`);
+  }
+}
+
+/** 退出登录：清除本地 Cookie 并刷新登录态（不影响已下载的成品与队列）。 */
+async function logout() {
+  try {
+    await invoke('auth_logout');
+    user.value = { isLogin: false };
+    notify('已退出登录');
+    addLog('success', '已退出登录，本地 Cookie 已清除');
+  } catch (e) {
+    notify(`退出登录失败：${e}`);
+    addLog('error', `退出登录失败：${e}`);
   }
 }
 
@@ -1492,6 +1514,7 @@ async function init() {
   await Promise.all([loadHistory(), loadQueue(), refreshLoginState(), refreshSystemAccent(), refreshMaxCache()]);
   await loadConfig();
   applyAppearance();
+  await checkExpiredCredentials(); // 凭据失效则提醒重新登录（nav 实测为准；放在外观应用后避免弹窗闪一下）
   const lineUnlisten = await listen<{ run_id: string; line: string }>('cli-line', (e) => {
     if (e.payload.run_id !== activeRunId.value) return;
     handleCliLine(e.payload.line);
@@ -1552,7 +1575,7 @@ const state = {
   notify, addLog, qualityLabelFor, qualityOptionsFor, qualityOptionsForItem,
   codecLabelFor, codecOptionsFor, codecOptionsForItem, fmtDuration, formatTime,
   loadHistory, pushHistory, useHistory,
-  refreshLoginState, openUserSpace, openVideoFile, showInFolder, openLoginDialog, closeLoginDialog, refreshQr,
+  refreshLoginState, checkExpiredCredentials, openUserSpace, logout, openVideoFile, showInFolder, openLoginDialog, closeLoginDialog, refreshQr,
   togglePage, isAllPagesSelected, toggleAllPages, effectiveSelected,
   toggleListItem, isAllListItemsSelected, toggleAllListItems, isItemAllPages, toggleItemAllPages, toggleItemPage, listSelectionSpec,
   loadItemDetail, observeItemDetail, unobserveItemDetail,

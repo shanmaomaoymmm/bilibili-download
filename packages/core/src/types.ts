@@ -158,6 +158,8 @@ export interface LoginState {
   /** 头像 URL（nav 接口的 face 字段）。 */
   face?: string;
   cookies?: Record<string, string>;
+  /** 本地是否存有登录凭据（Cookie 文件）。isLogin=false 且此值为 true 表示凭据已失效。 */
+  hasCredentials?: boolean;
 }
 
 /** 二维码登录票据：key 用于轮询，qrDataUrl 可直接给 GUI 渲染。 */

@@ -32,9 +32,17 @@ export function clearCookies(): void {
   if (fs.existsSync(COOKIE_FILE)) fs.unlinkSync(COOKIE_FILE);
 }
 
-/** 读取当前登录态（含头像），供 CLI 与 GUI 共用。 */
+/** 本地是否存有可用的登录凭据（有 SESSDATA 才算）。 */
+function hasStoredCredentials(): boolean {
+  const cookies = loadCookies();
+  return !!(cookies.SESSDATA || cookies.bili_jct || cookies.DedeUserID);
+}
+
+/** 读取当前登录态（含头像），供 CLI 与 GUI 共用。
+ * nav 实测优先：即使本地 Cookie 未过期，服务端也可能已让会话失效。 */
 export async function getLoginState(): Promise<LoginState> {
-  return new BiliApi(loadCookies()).loginState();
+  const state = await new BiliApi(loadCookies()).loginState();
+  return { ...state, hasCredentials: hasStoredCredentials() };
 }
 
 /** 生成二维码票据；GUI 可直接用 qrDataUrl 渲染图片。 */

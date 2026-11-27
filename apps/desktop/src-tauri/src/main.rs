@@ -907,6 +907,12 @@ fn auth_qr_poll(key: String) -> Result<serde_json::Value, String> {
     Ok(require_event(&events, "auth-poll")?)
 }
 
+#[tauri::command]
+fn auth_logout() -> Result<(), String> {
+    let _ = run_cli_json(&["auth", "logout"])?;
+    Ok(())
+}
+
 /// 用系统默认浏览器打开 B 站个人主页。
 #[tauri::command]
 fn open_user_space(mid: u64) -> Result<(), String> {
@@ -1054,6 +1060,7 @@ fn main() {
             auth_status,
             auth_qr_start,
             auth_qr_poll,
+            auth_logout,
             open_user_space,
             open_video_file,
             show_in_folder

@@ -22,6 +22,12 @@
 | 业务 | `@bili/core` + `@bili/cli` | 解析、登录、下载（与终端共用） |
 | 存储 | rusqlite（bundled SQLite） | `inspect_history` / `download_queue` |
 
+**运行模型与产物一致性（必须遵守）**：GUI 本身不实现业务逻辑，所有解析/登录/下载都由 Tauri 命令拉起 `node packages/cli/dist/index.js`（NDJSON 事件流）完成。因此 `packages/*/src` 改动后必须重编 `packages/*/dist`，否则界面会静默调用旧 CLI，表现为新命令不存在（如 `items`、`auth logout`）或新字段缺失（如 `hasCredentials`、`sizeMB`）。
+
+- `pnpm dev:gui` / `pnpm --filter @bili/desktop tauri dev`：`beforeDevCommand` 已串入 `pnpm -C ../.. build:cli:fast && pnpm dev`，每次启动自动快编 TS 产物。
+- `pnpm --filter @bili/desktop dev`：仅 Vite 前端预览，不启动 Tauri，也不重编 CLI。
+- 改动 `packages/native` 的 Rust 代码时，快编不会更新 `bili_native.node`，必须先手动跑一次 `pnpm build:cli`。
+
 ```
 apps/desktop/
 ├── src/
@@ -110,6 +116,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 | `auth_status` | — | 调用 CLI `auth status`，返回登录态 |
 | `auth_qr_start` | — | 调用 CLI `auth qr-start`，返回 `key` / `url` / `qrDataUrl` |
 | `auth_qr_poll` | `key` | 调用 CLI `auth qr-poll`，返回 `pending` / `success` / `expired` |
+| `auth_logout` | — | 调用 CLI `auth logout` 清除本地 Cookie（设置页「退出登录」） |
 | `open_user_space` | `mid` | 用系统默认浏览器打开 `https://space.bilibili.com/<mid>` |
 
 ## 5. 登录与用户态
@@ -119,6 +126,8 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 - **导航用户区**（`NavPane.vue`）：已登录显示当前用户头像（`face`）与昵称（`uname`），未登录昵称显示「登录」；移除了旧的「N 个已完成」字样。
   - 已登录点击 → `open_user_space(mid)`，用系统默认浏览器打开该用户 B 站主页。
   - 未登录点击 → 弹出 `LoginDialog.vue`：展示二维码图片，2 秒轮询扫码状态，3 分钟过期后可刷新；扫码成功自动刷新登录态并关闭弹窗。
+- **凭据失效检测**：`LoginState` / `LoginProfile` 带 `hasCredentials`（本地是否存有 SESSDATA/bili_jct 等）。登录态一律以 `nav` 接口实测为准，不依赖 Cookie 本地过期时间（服务端可提前踢下线）。`isLogin=false && hasCredentials=true` 即「凭据已失效」，应用启动时（`init()` 末尾、外观应用后）自动弹出登录提醒并打开扫码弹窗；主动退出登录（Cookie 已删、`hasCredentials=false`）不打扰。CDP 探测结论见 [CDP-AUTH-REPORT.md](./CDP-AUTH-REPORT.md)：B 站网页端可用 `ac_time_value`（refresh_token）经 5 步静默续期，但本项目二维码登录拿不到该令牌，故选择「失效提醒重登」而非自动续期。
+- **设置页账号卡片**：展示当前头像/昵称与登录状态；已登录提供「查看个人空间」（`open_user_space`）、「退出登录」（`auth_logout`，只清 Cookie，不动成品与队列）；未登录/失效提供「扫码登录 / 重新登录」。
 
 ## 6. 数据持久化（SQLite）
 
@@ -268,11 +277,12 @@ pnpm --filter @bili/core build        # core 类型检查 + 编译
 pnpm --filter @bili/cli build         # CLI 类型检查 + 编译
 pnpm --filter @bili/desktop build     # 桌面前端 Vite 构建
 cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml   # Rust 桥接检查
-pnpm --filter @bili/desktop tauri dev # 开发模式
+pnpm dev:gui                          # 开发模式（= pnpm --filter @bili/desktop tauri dev）
 ```
 
 注意事项：
 
+- `tauri dev` 的 `beforeDevCommand` 已串入 `pnpm -C ../.. build:cli:fast && pnpm dev`，每次启动都会重编 `packages/core` / `packages/cli` 的 TS 产物。改 `packages/native` 的 Rust 时需先手动跑一次 `pnpm build:cli`，快编模式会沿用现有 `.node`。
 - 部分环境的 bash `PATH` 里没有 `cargo`，可用 `~/.cargo/bin/cargo.exe`（Windows）。
 - `pnpm install` 若报 `ERR_PNPM_IGNORED_BUILDS`，说明本地 pnpm 版本低于仓库锁定的 `packageManager`，升级即可；仓库已通过 `allowBuilds` 放行 esbuild。
 - 曾出现过 cargo 残留进程导致的构建锁冲突，确认无残留 `cargo` / `rustc` 进程后重试即可。
@@ -283,4 +293,4 @@ pnpm --filter @bili/desktop tauri dev # 开发模式
 - `QuickDownload.vue` 与 `startDownload` 保留但不再由 `DownloadPage` 渲染（三类统一走解析式）。
 - 合集链接若 B 站接口对游客态返回 `-404`（需登录或已失效），属既有接口行为；其封面 / 时长 / 分 P 填充逻辑与 UP 主分支共用，已通过 UP 主解析实测覆盖。
 - 解析类型以选项卡为准：`info --kind video|user|season|series`，四个选项卡与四个 CLI 子命令一一对应，不再靠链接或数字大小猜；链接只提取对应 ID，错配或没结果提示「没找到」。Tauri 侧仍只有一个 `inspect_video` 命令，kind 原样透传给 CLI。
-- **season 与 series 不可合并**：实测 season_id 与 series_id 数值空间重合（`1701588` 同时是两个不同用户的有效合集/列表 ID），底层也是两个互不兼容的 API。core 保持 `resolveSeason()` / `resolveSeries()` 两个独立函数，CLI 保持 `season` / `series` 两个独立子命令，GUI 提供「合集」与「视频列表」两个独立选项卡；任何自动试接口或合并入口都会静默下载到错误集合。曾因裸 `/lists/<id>` 被误判为 user 导致「合集解析出来是 UP 主投稿」，现已从根上改为显式类型。Tauri 运行时调用 `packages/cli/dist/index.js`，改 core/CLI 源码后必须 `pnpm build` 重编产物才会生效。
+- **season 与 series 不可合并**：实测 season_id 与 series_id 数值空间重合（`1701588` 同时是两个不同用户的有效合集/列表 ID），底层也是两个互不兼容的 API。core 保持 `resolveSeason()` / `resolveSeries()` 两个独立函数，CLI 保持 `season` / `series` 两个独立子命令，GUI 提供「合集」与「视频列表」两个独立选项卡；任何自动试接口或合并入口都会静默下载到错误集合。曾因裸 `/lists/<id>` 被误判为 user 导致「合集解析出来是 UP 主投稿」，现已从根上改为显式类型。Tauri 运行时调用 `packages/cli/dist/index.js`，改 core/CLI 源码后必须重编产物才会生效；`pnpm dev:gui` / `tauri dev` 已自动串入 `build:cli:fast`，纯前端 `pnpm --filter @bili/desktop dev` 不会重编。

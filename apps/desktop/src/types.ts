@@ -80,6 +80,8 @@ export interface LoginProfile {
   uname?: string;
   mid?: number;
   face?: string;
+  /** 本地是否存有登录凭据；isLogin=false 且为 true 表示凭据已失效，需重新登录。 */
+  hasCredentials?: boolean;
 }
 
 /** 扫码弹窗状态。 */

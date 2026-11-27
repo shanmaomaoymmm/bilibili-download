@@ -19,6 +19,7 @@ const {
   downloadDir, namingTemplate, multiPageDirTemplate, collectionDirTemplate,
   quality, codecOrder, concurrency, cacheMB, maxCacheMB, cacheInvalid,
   themeMode, accentMode, customAccent, recentAccents, effectiveAccent,
+  user, openUserSpace, logout, openLoginDialog,
   changeDownloadDir,
   setThemeMode, setAccentMode, chooseAccent,
 } = useAppState();
@@ -56,6 +57,34 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
         <!-- 两列独立排布：右侧主题色面板展开只撑高右列，不会把左下的「文件名格式」分区一起往下推。 -->
         <div class="settings-columns">
           <div class="settings-column">
+            <!-- 用户卡片：展示当前 B 站登录态，提供查看个人空间 / 退出登录。 -->
+            <div class="settings-section subtle-card user-card">
+              <h2 class="section-title">账号</h2>
+              <div class="user-profile">
+                <div class="user-avatar">
+                  <img v-if="user.isLogin && user.face" :src="user.face" alt="头像" referrerpolicy="no-referrer" />
+                  <FluentIcon v-else name="people" :size="24" />
+                </div>
+                <div class="user-text">
+                  <strong>{{ user.isLogin ? (user.uname || '已登录') : (user.hasCredentials ? '登录已失效' : '未登录') }}</strong>
+                  <div class="tiny muted">{{ user.isLogin ? '已登录 B 站，可下载高清与会员内容' : (user.hasCredentials ? '凭据已过期或被踢下线，请重新扫码登录' : '扫码登录可解锁高清与会员内容') }}</div>
+                </div>
+              </div>
+              <div class="user-actions">
+                <template v-if="user.isLogin">
+                  <fluent-button appearance="outline" @click="openUserSpace">
+                    <FluentIcon slot="start" name="link" :size="15" /> 查看个人空间
+                  </fluent-button>
+                  <fluent-button appearance="subtle" @click="logout">
+                    <FluentIcon slot="start" name="people" :size="15" /> 退出登录
+                  </fluent-button>
+                </template>
+                <fluent-button v-else appearance="primary" @click="openLoginDialog">
+                  <FluentIcon slot="start" name="people" :size="15" /> {{ user.hasCredentials ? '重新登录' : '扫码登录' }}
+                </fluent-button>
+              </div>
+            </div>
+
             <div class="settings-section subtle-card">
               <h2 class="section-title">下载</h2>
               <div class="setting-row">
@@ -233,6 +262,41 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
 
   h2 { margin-bottom: 6px; }
 }
+// 账号卡片：头像 + 昵称 + 两个操作按钮（查看个人空间 / 退出登录）。
+.user-profile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0 12px;
+}
+.user-avatar {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  border-radius: 12px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(145deg, var(--accent-hover), var(--accent));
+  color: var(--accent-on);
+
+  img { width: 100%; height: 100%; object-fit: cover; display: block; }
+}
+.user-text {
+  flex: 1;
+  min-width: 0;
+
+  strong { display: block; font-size: 14px; }
+  .tiny { margin-top: 2px; }
+}
+.user-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+
+  fluent-button { --borderRadiusMedium: 8px; }
+}
+
 .setting-row {
   display: flex;
   align-items: center;

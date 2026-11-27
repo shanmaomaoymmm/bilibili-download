@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "com.bilidler.qisato",
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "pnpm -C ../.. build:cli:fast && pnpm dev",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../dist"

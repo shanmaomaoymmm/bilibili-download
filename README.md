@@ -27,12 +27,16 @@ node packages/cli/dist/index.js login
 ## 图形界面
 
 ```bash
-# 开发模式（Vite + Tauri，需先按上面步骤构建 CLI）
+# 开发模式（Vite + Tauri；启动前会自动跑 pnpm build:cli:fast，重编 core/TS 产物）
+pnpm dev:gui
+# 等价于
 pnpm --filter @bili/desktop tauri dev
 
-# 仅预览前端
+# 仅预览前端（不启动 Tauri，也不会重编 CLI）
 pnpm --filter @bili/desktop dev
 ```
+
+> 如果改的是 `packages/native` 的 Rust 代码，需先手动执行一次 `pnpm build:cli`；`build:cli:fast` 会沿用已有的 `bili_native.node`。
 
 桌面端与 CLI 共用 `data/config.json` 和 `data/state.json`，支持：
 

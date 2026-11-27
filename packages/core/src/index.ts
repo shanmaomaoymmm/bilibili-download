@@ -171,4 +171,4 @@ export async function run(
 /** 导出 BiliApi 供高级用法。 */
 export { BiliApi };
 export { loadCookies };
-export { getLoginState, createQrLogin, pollQrLogin } from './auth';
+export { getLoginState, createQrLogin, pollQrLogin, clearCookies } from './auth';
