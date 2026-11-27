@@ -11,7 +11,7 @@ bili-dl.exe --help
 bili-dl.exe video BV17AKg6CEYH
 ```
 
-首次运行会在包根目录创建 `data\`，其中 `config.json`、`cookies.json`、`state.json` 与下载缓存都保存在这里。绿色版请放在可写目录；安装版默认装到 `%LOCALAPPDATA%`，可正常写入。
+首次运行会在包根目录创建 `data\`，其中 `config.json`、`cookies.json`、`state.json`、`webauthn.json` 与下载缓存都保存在这里。绿色版请放在可写目录；安装版默认装到 `%LOCALAPPDATA%`，可正常写入。
 
 ## Web 远程模式
 
@@ -25,6 +25,12 @@ bili-dl.exe -s --port 2636
 首次用浏览器打开时会进入账户初始化页面，设置用户名和密码；之后需要登录。密码规则：**至少 6 位，且不能全是数字**，首次设置时需要二次确认。用户名/密码保存在 `data\config.json` 的 `webUsername` / `webPasswordHash` 字段，密码只存哈希。桌面端「设置 → Web 远程」也可以修改账户密码（同样需要二次确认）并打开/关闭远程服务。
 
 Web 界面复用桌面端界面，但有三点差异：下载目录用文本输入框指定远程主机上的路径；主题色固定为手动蓝色；任务队列的「打开视频」改为浏览器播放，并隐藏「打开文件夹」。
+
+**会话有效期：24 小时。** 登录（密码或通行密钥）后浏览器凭据 24 小时有效，超时自动回到登录页，需要重新登录。
+
+**WebAuthn 通行密钥（无密码登录）**：在 Web 端「设置 → Web 远程 → 通行密钥」注册后，登录页会出现「使用通行密钥登录」，可用指纹 / 人脸 / PIN 免密登录。凭据（公钥）保存在 `data\webauthn.json`，不存私钥。可用 `bili-dl webauthn list` 查看、`bili-dl webauthn revoke <id前缀>` 撤销；桌面端「设置 → Web 远程 → 通行密钥」也可撤销，两端共用同一份凭据库。
+
+> 注意：WebAuthn 要求安全上下文，只有 `localhost` 或 HTTPS 域名可用。用 `http://<局域网IP>:2636` 在手机上访问时浏览器会禁用通行密钥，此时仍可用密码登录；如需手机免密登录，请通过 HTTPS（如反向代理配置证书）以域名访问。
 
 ## 命令
 
@@ -41,6 +47,8 @@ Web 界面复用桌面端界面，但有三点差异：下载目录用文本输�
 | `auth qr-start` / `auth qr-poll <key>` | 二维码登录 |
 | `auth logout` | 退出登录并清除本地 Cookie |
 | `config [键] [值...]` | 查看或修改配置 |
+| `webauthn list` | 列出已注册的通行密钥 |
+| `webauthn revoke <id前缀>` | 撤销指定通行密钥（令牌） |
 
 ## 常用参数
 

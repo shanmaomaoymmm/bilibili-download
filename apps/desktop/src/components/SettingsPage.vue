@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue';
-import { IS_WEB } from '../bridge';
+import { onMounted, ref } from 'vue';
+import {
+  IS_WEB, invoke, webAuthnCapability, webAuthnRegister, type WebAuthnCredential,
+} from '../bridge';
 import {
   ACCENT_MODE_OPTIONS,
   ACCENT_PALETTE,
@@ -26,6 +28,57 @@ const {
   webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemotePasswordConfirm, webRemoteHasPassword,
   saveWebRemote,
 } = useAppState();
+
+// ---- WebAuthn 通行密钥管理（Web 与 Tauri 均可撤销，注册仅限浏览器安全上下文）----
+const passkeyCredentials = ref<WebAuthnCredential[]>([]);
+const passkeyUsable = ref(false);
+const passkeyReason = ref('');
+const passkeyBusy = ref(false);
+const passkeyError = ref('');
+
+async function refreshPasskeys() {
+  try {
+    const result = await invoke<{ credentials: WebAuthnCredential[] }>('webauthn_list');
+    passkeyCredentials.value = result.credentials ?? [];
+  } catch {
+    passkeyCredentials.value = [];
+  }
+}
+
+onMounted(async () => {
+  await refreshPasskeys();
+  if (IS_WEB) {
+    const cap = await webAuthnCapability();
+    passkeyUsable.value = cap.usable && 'PublicKeyCredential' in window && window.isSecureContext;
+    passkeyReason.value = cap.reason;
+  }
+});
+
+async function registerPasskey() {
+  passkeyBusy.value = true;
+  passkeyError.value = '';
+  try {
+    await webAuthnRegister();
+    await refreshPasskeys();
+  } catch (e) {
+    passkeyError.value = String(e);
+  } finally {
+    passkeyBusy.value = false;
+  }
+}
+
+async function revokePasskey(id: string) {
+  passkeyBusy.value = true;
+  passkeyError.value = '';
+  try {
+    await invoke('webauthn_revoke', { id });
+    await refreshPasskeys();
+  } catch (e) {
+    passkeyError.value = String(e);
+  } finally {
+    passkeyBusy.value = false;
+  }
+}
 
 const colorPicker = ref<HTMLInputElement | null>(null);
 /** Web 远程只提供固定的手动蓝色，隐藏自动取色与色板。 */
@@ -135,6 +188,41 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
               <div class="setting-row remote-save-row">
                 <span class="tiny muted">{{ IS_WEB ? '修改后立即对下次登录生效' : '保存后按开关状态启动或停止服务' }}</span>
                 <fluent-button appearance="primary" @click="saveWebRemote">保存远程设置</fluent-button>
+              </div>
+
+              <div class="passkey-block">
+                <div class="setting-row">
+                  <div>
+                    <strong>通行密钥（WebAuthn）</strong>
+                    <div class="tiny muted">
+                      {{ IS_WEB
+                        ? '无密码登录；浏览器需 localhost 或 HTTPS 域名'
+                        : '可在此撤销已注册的登录令牌' }}
+                    </div>
+                  </div>
+                  <fluent-button
+                    v-if="IS_WEB && passkeyUsable"
+                    appearance="secondary"
+                    :disabled="passkeyBusy"
+                    @click="registerPasskey"
+                  >
+                    {{ passkeyBusy ? '注册中…' : '注册通行密钥' }}
+                  </fluent-button>
+                </div>
+                <div v-if="IS_WEB && !passkeyUsable" class="tiny muted passkey-tip">
+                  {{ passkeyReason || '当前环境不支持通行密钥' }}
+                </div>
+                <div v-if="passkeyError" class="tiny passkey-error">{{ passkeyError }}</div>
+                <div v-if="passkeyCredentials.length" class="passkey-list">
+                  <div v-for="c in passkeyCredentials" :key="c.id" class="passkey-row">
+                    <span class="passkey-id" :title="c.id">{{ c.id.slice(0, 18) }}…</span>
+                    <span class="tiny muted">{{ c.label }}</span>
+                    <fluent-button appearance="secondary" :disabled="passkeyBusy" @click="revokePasskey(c.id)">
+                      撤销
+                    </fluent-button>
+                  </div>
+                </div>
+                <div v-else class="tiny muted passkey-empty">尚未注册通行密钥</div>
               </div>
             </div>
 
@@ -394,6 +482,33 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
   justify-content: flex-end;
   gap: 12px;
 }
+.passkey-block {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--stroke);
+}
+.passkey-tip { margin: 2px 0 6px; }
+.passkey-error { margin: 6px 0; color: var(--error); }
+.passkey-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.passkey-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--hover);
+  font-size: 12px;
+
+  .passkey-id {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: ui-monospace, monospace;
+  }
+}
+.passkey-empty { margin-top: 8px; }
 .path-field {
   width: 230px;
   height: 34px;

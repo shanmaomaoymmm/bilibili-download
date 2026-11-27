@@ -13,4 +13,5 @@ pub mod resolver;
 pub mod selection;
 pub mod types;
 pub mod web;
+pub mod webauthn;
 pub mod wbi;

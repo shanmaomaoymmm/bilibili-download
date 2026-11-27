@@ -294,8 +294,10 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 同一份 Vue 界面通过 `src/bridge.ts` 同时运行于 Tauri 与浏览器：
 
 - 桌面端：`invoke` / `listen` / `getCurrentWindow` 走 `@tauri-apps/api`；Web 端映射到 `/api/invoke` 与 SSE `/api/events`，窗口 API 用空实现代替。所有页面、状态和方法仍是单例 `useAppState()`，不维护第二套 UI。
-- Rust CLI 的 `web` 模块监听 `0.0.0.0:2636`（`bili-dl -s --port 2636`），首次浏览器访问要求设置用户名/密码，之后用 HttpOnly Cookie 校验。用户名与 `salt$sha256(salt:password)` 存 `data/config.json`，会话令牌只在服务进程内存保存。
+- Rust CLI 的 `web` 模块监听 `0.0.0.0:2636`（`bili-dl -s --port 2636`），首次浏览器访问要求设置用户名/密码，之后用 HttpOnly Cookie 校验。用户名与 `salt$sha256(salt:password)` 存 `data/config.json`。**会话令牌带 24 小时过期时间戳**（`HashMap<token, expiresAt>`），Cookie `Max-Age=86400`，超时服务端拒绝并要求重新登录；前端 `App.vue` 每 60 秒轮询 `/api/session`，过期即回到 `WebGate`。令牌只在服务进程内存保存，重启即失效。
 - 设置页新增「Web 远程」分区：桌面端可开关服务、改端口、改账户密码；Web 端只改账户密码。桌面端开关通过 `web_remote_start/stop` 启停同一个 CLI 的 `-s` 子进程，退出应用时一并清理。
+- **WebAuthn 通行密钥（无密码登录）**：`crates/bili-cli/src/webauthn.rs` 基于 `webauthn-rs-core`，注册/认证各两步（begin 生成 challenge 并存短期 state，finish 验证）。凭据（公钥 + 计数）存 `data/webauthn.json`，CLI/Web/Tauri 三端共用，因此 `bili-dl webauthn list|revoke` 与桌面设置页、Web 设置页都能撤销令牌。登录页 `WebGate` 在浏览器支持且已注册时显示通行密钥入口。`rpId`/`origin` 从请求 Host 与 `X-Forwarded-Proto` 推导，反向代理可走 HTTPS 域名。
+  - 安全上下文限制：WebAuthn 要求 `localhost` 或 HTTPS；`http://<局域网IP>:2636` 下浏览器禁用 `navigator.credentials`，`/api/webauthn/capability` 返回 `usable:false`，前端隐藏入口并保留密码登录。手机免密登录需经 HTTPS 域名访问。
 - Web 端差异：下载目录用文本输入框（远程主机路径）；主题色固定为手动蓝色，隐藏自动/色板/取色器；任务队列「打开视频」改为 `/files/*` 浏览器播放（支持 Range），隐藏「打开文件夹」；`@media (max-width: 720px)` 将导航改为顶部横向条、内容与设置单列全宽。
 - 发布包把 `apps/desktop/dist` 作为 `web/` 一起放进 runtime，因此安装版和绿色版都能直接 `-s` 启动 Web 远程，无需 Node.js。
 

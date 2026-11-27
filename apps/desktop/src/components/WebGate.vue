@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue';
-import { webLogin, webSetup, type WebSession } from '../bridge';
+import { onMounted, ref } from 'vue';
+import {
+  webAuthnCapability, webAuthnLogin, webLogin, webSetup, type WebSession,
+} from '../bridge';
 import FluentIcon from './FluentIcon.vue';
 
 const props = defineProps<{ session: WebSession }>();
@@ -10,9 +12,24 @@ const username = ref(props.session.username === 'admin' ? '' : props.session.use
 const password = ref('');
 const confirmPassword = ref('');
 const busy = ref(false);
+const passkeyBusy = ref(false);
 const error = ref('');
+/** 是否可显示通行密钥登录：浏览器支持 + 已注册 + 安全上下文可用。 */
+const canPasskey = ref(false);
 
 const PASSWORD_HINT = '至少 6 位，且不能全是数字';
+
+onMounted(async () => {
+  // 首次设置阶段不显示通行密钥；浏览器 API 缺失或 HTTP+IP 场景也隐藏。
+  if (props.session.firstRun) return;
+  if (!('PublicKeyCredential' in window) || !window.isSecureContext) return;
+  try {
+    const cap = await webAuthnCapability();
+    canPasskey.value = cap.usable && cap.registered > 0;
+  } catch {
+    canPasskey.value = false;
+  }
+});
 
 function validate(): string {
   if (!username.value.trim()) return '用户名不能为空';
@@ -41,6 +58,19 @@ async function submit() {
     error.value = String(e);
   } finally {
     busy.value = false;
+  }
+}
+
+async function loginWithPasskey() {
+  passkeyBusy.value = true;
+  error.value = '';
+  try {
+    await webAuthnLogin();
+    emit('done');
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    passkeyBusy.value = false;
   }
 }
 </script>
@@ -72,6 +102,13 @@ async function submit() {
         <button class="gate-submit" type="submit" :disabled="busy">
           {{ busy ? '请稍候…' : (session.firstRun ? '创建并进入' : '登录') }}
         </button>
+        <template v-if="canPasskey && !session.firstRun">
+          <div class="gate-divider">或</div>
+          <button class="gate-passkey" type="button" :disabled="passkeyBusy || busy" @click="loginWithPasskey">
+            <FluentIcon name="people" :size="17" />
+            {{ passkeyBusy ? '正在验证…' : '使用通行密钥登录' }}
+          </button>
+        </template>
       </form>
     </div>
   </div>
@@ -129,6 +166,37 @@ input {
   font-weight: 600;
   cursor: pointer;
 
+  &:disabled { opacity: 0.6; cursor: default; }
+}
+.gate-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0;
+  color: var(--muted);
+  font-size: 11px;
+
+  &::before, &::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--stroke);
+  }
+}
+.gate-passkey {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--stroke-strong);
+  background: var(--field);
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover { background: var(--hover); }
   &:disabled { opacity: 0.6; cursor: default; }
 }
 </style>

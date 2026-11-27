@@ -61,6 +61,8 @@ enum Commands {
     Login,
     Auth { action: String, arg: Option<String> },
     Config { key: Option<String>, values: Vec<String> },
+    /// 管理 WebAuthn 通行密钥：webauthn list / webauthn revoke <id前缀>。
+    Webauthn { action: String, arg: Option<String> },
     /// 内部命令：给 Tauri 下载封面图到本地缓存。
     Cover { url: String, dest: String },
 }
@@ -170,6 +172,37 @@ async fn run() -> Result<()> {
         }
         Commands::Auth { action, arg } => {
             handle_auth(action, arg.as_deref(), &reporter).await?;
+        }
+        Commands::Webauthn { action, arg } => {
+            let list = bili_cli::webauthn::list_credentials()?;
+            match action.as_str() {
+                "list" => {
+                    let items: Vec<serde_json::Value> = list.iter().map(|c| serde_json::json!({
+                        "id": c.id,
+                        "label": c.label,
+                        "createdAt": c.created_at,
+                    })).collect();
+                    if cli.json {
+                        reporter.emit(serde_json::json!({ "type": "webauthn-list", "credentials": items }));
+                    } else if items.is_empty() {
+                        reporter.info("尚未注册通行密钥");
+                    } else {
+                        for c in &list {
+                            reporter.info(format!("{}  {}  ({})", &c.id[..c.id.len().min(16)], c.label, c.created_at));
+                        }
+                    }
+                }
+                "revoke" => {
+                    let prefix = arg.as_deref().ok_or_else(|| anyhow!("用法：webauthn revoke <id前缀>"))?;
+                    let removed = bili_cli::webauthn::revoke_credential(prefix)?;
+                    if cli.json {
+                        reporter.emit(serde_json::json!({ "type": "webauthn-revoked", "id": removed.id }));
+                    } else {
+                        reporter.success(format!("已撤销通行密钥：{}", removed.id));
+                    }
+                }
+                _ => return Err(anyhow!("用法：webauthn list | webauthn revoke <id前缀>")),
+            }
         }
         Commands::Cover { url, dest } => {
             let http = bili_cli::http::Http::new()?;

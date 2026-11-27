@@ -51,6 +51,11 @@ pub fn state_file() -> PathBuf {
     data_dir().join("state.json")
 }
 
+/// WebAuthn 凭据库：公钥凭据独立存放，CLI 与桌面端共用同一份，便于撤销令牌。
+pub fn webauthn_file() -> PathBuf {
+    data_dir().join("webauthn.json")
+}
+
 pub fn tmp_dir() -> PathBuf {
     data_dir().join("tmp")
 }

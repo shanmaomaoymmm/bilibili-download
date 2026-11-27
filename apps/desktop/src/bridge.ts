@@ -14,6 +14,59 @@ export interface WebSession {
   firstRun: boolean;
   authenticated: boolean;
   username: string;
+  /** 当前会话过期时间（Unix 秒），24 小时后需重新登录。 */
+  expiresAt?: number | null;
+  /** 是否已注册通行密钥。 */
+  webAuthnAvailable?: boolean;
+}
+
+export interface WebAuthnCredential {
+  id: string;
+  label: string;
+  createdAt: number;
+}
+
+/** 当前 Host 是否支持 WebAuthn（localhost 或 HTTPS 域名）。 */
+export async function webAuthnCapability(): Promise<{
+  rpId: string; usable: boolean; registered: number; reason: string;
+}> {
+  const res = await fetch('/api/webauthn/capability');
+  return readJson(res);
+}
+
+/** 注册通行密钥：需已登录。返回新凭据摘要。 */
+export async function webAuthnRegister(): Promise<WebAuthnCredential> {
+  const begin = await readJson<{ state: string; challenge: object }>(
+    await fetch('/api/webauthn/register/begin', { method: 'POST' }),
+  );
+  const credential = await navigator.credentials.create({
+    publicKey: begin.challenge as PublicKeyCredentialCreationOptions,
+  });
+  if (!credential) throw new Error('未生成通行密钥');
+  const result = await readJson<{ id: string; label: string }>(
+    await fetch('/api/webauthn/register/finish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state: begin.state, credential }),
+    }),
+  );
+  return { id: result.id, label: result.label, createdAt: Math.floor(Date.now() / 1000) };
+}
+
+/** 使用通行密钥登录，成功后携带会话 Cookie。 */
+export async function webAuthnLogin(): Promise<void> {
+  const begin = await readJson<{ state: string; challenge: object }>(
+    await fetch('/api/webauthn/login/begin', { method: 'POST' }),
+  );
+  const credential = await navigator.credentials.get({
+    publicKey: begin.challenge as PublicKeyCredentialRequestOptions,
+  });
+  if (!credential) throw new Error('未读取到通行密钥');
+  await readJson(await fetch('/api/webauthn/login/finish', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ state: begin.state, credential }),
+  }));
 }
 
 async function readJson<T>(res: Response): Promise<T> {

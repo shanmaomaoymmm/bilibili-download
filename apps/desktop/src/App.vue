@@ -19,6 +19,7 @@ const { nav, modalOpen, init, dispose } = useAppState();
 
 const session = ref<WebSession | null>(null);
 const ready = ref(!IS_WEB);
+let sessionTimer: ReturnType<typeof setInterval> | null = null;
 
 async function start() {
   if (ready.value) return;
@@ -31,15 +32,32 @@ async function onGateDone() {
   if (session.value.authenticated) await start();
 }
 
+/** Web 凭据 24 小时过期：定时检查会话，过期后回到登录页。 */
+async function checkSession() {
+  if (!IS_WEB || !ready.value) return;
+  try {
+    const latest = await getWebSession();
+    if (!latest.authenticated) {
+      ready.value = false;
+      session.value = latest;
+      dispose();
+    }
+  } catch {
+    // 网络抖动忽略，下一轮再查
+  }
+}
+
 onMounted(async () => {
   if (IS_WEB) {
     session.value = await getWebSession();
     if (!session.value.authenticated) return;
   }
   await start();
+  if (IS_WEB) sessionTimer = setInterval(checkSession, 60_000);
 });
 
 onBeforeUnmount(() => {
+  if (sessionTimer) clearInterval(sessionTimer);
   if (ready.value) dispose();
 });
 </script>

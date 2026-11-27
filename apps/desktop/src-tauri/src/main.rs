@@ -523,6 +523,47 @@ fn web_remote_stop(state: State<'_, AppState>) -> Result<bool, String> {
     }
 }
 
+/// 调用 CLI 的 webauthn 管理命令并解析 NDJSON 事件。
+fn run_webauthn_cli(args: &[&str], root: &std::path::Path) -> Result<serde_json::Value, String> {
+    let mut cmd = Command::new(cli_binary(root));
+    cmd.args(args).arg("--json")
+        .current_dir(root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd.output().map_err(|e| format!("启动 CLI 失败：{e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) {
+            match v.get("type").and_then(|t| t.as_str()) {
+                Some("webauthn-list") => return Ok(v),
+                Some("webauthn-revoked") => return Ok(v),
+                _ => {}
+            }
+        }
+    }
+    let err = String::from_utf8_lossy(&output.stderr);
+    Err(format!("CLI 无有效输出：{}", err.trim()))
+}
+
+/// 列出已注册的 WebAuthn 通行密钥（可在设置页撤销）。
+#[tauri::command]
+fn webauthn_list() -> Result<serde_json::Value, String> {
+    let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
+    run_webauthn_cli(&["webauthn", "list"], &root)
+}
+
+/// 撤销指定的 WebAuthn 通行密钥（按 id 前缀匹配）。
+#[tauri::command]
+fn webauthn_revoke(id: String) -> Result<serde_json::Value, String> {
+    let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
+    run_webauthn_cli(&["webauthn", "revoke", &id], &root)
+}
+
 /// 解析视频信息：同步调用 CLI 的 info --json，返回结构化结果（含封面原始 URL）。
 /// kind 来自 GUI 选项卡（video/user/season/series），决定纯数字 ID 按 UID 还是列表 ID 解释。
 #[tauri::command]
@@ -1205,6 +1246,8 @@ fn main() {
             web_remote_save_config,
             web_remote_start,
             web_remote_stop,
+            webauthn_list,
+            webauthn_revoke,
             inspect_video,
             inspect_items,
             list_inspect_history,

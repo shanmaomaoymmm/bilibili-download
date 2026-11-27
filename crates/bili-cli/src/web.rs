@@ -11,6 +11,10 @@ use crate::config::{
 use crate::http::{header_pairs_owned, Http, UA};
 use crate::inspect::{inspect, inspect_items};
 use crate::paths::{data_dir, ensure_layout, project_root, resolve_path, tmp_dir, web_dir};
+use crate::webauthn::{
+    add_credential, list_credentials, revoke_credential, rp_id_usable, update_counter,
+    webauthn_for_request,
+};
 use anyhow::{anyhow, Result};
 use axum::{
     body::Body,
@@ -23,7 +27,7 @@ use axum::{
 use base64::Engine;
 use rusqlite::{params, params_from_iter, Connection};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::path::{Component, Path as FsPath};
@@ -31,12 +35,19 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
+use webauthn_rs_core::proto::{PublicKeyCredential, RegisterPublicKeyCredential};
 
 const COOKIE_NAME: &str = "bili_dl_session";
+/// 浏览器凭据有效期：24 小时，超时需要重新登录。
+const SESSION_TTL_SECS: i64 = 24 * 60 * 60;
 
 struct WebState {
-    /// 已登录浏览器会话令牌（进程重启后失效，需重新登录）。
-    sessions: Mutex<HashSet<String>>,
+    /// 已登录浏览器会话令牌 → 过期时间戳（Unix 秒）。进程重启后失效，需重新登录。
+    sessions: Mutex<HashMap<String, i64>>,
+    /// WebAuthn 注册 ceremony 状态：state token → (序列化的 RegistrationState, 过期时间戳)。
+    reg_states: Mutex<HashMap<String, (serde_json::Value, i64)>>,
+    /// WebAuthn 认证 ceremony 状态：state token → (序列化的 AuthenticationState, 过期时间戳)。
+    auth_states: Mutex<HashMap<String, (serde_json::Value, i64)>>,
     /// 当前下载子进程（与 Tauri 一样同时只允许一个）。
     child: Arc<Mutex<Option<Child>>>,
     /// 发往浏览器的事件总线（cli-line / cli-done）。
@@ -48,10 +59,26 @@ impl WebState {
         ensure_layout()?;
         let (tx, _) = broadcast::channel(256);
         Ok(Self {
-            sessions: Mutex::new(HashSet::new()),
+            sessions: Mutex::new(HashMap::new()),
+            reg_states: Mutex::new(HashMap::new()),
+            auth_states: Mutex::new(HashMap::new()),
             child: Arc::new(Mutex::new(None)),
             tx,
         })
+    }
+
+    /// 清理过期的会话与 ceremony 状态。
+    fn prune(&self) {
+        let now = now_secs();
+        if let Ok(mut s) = self.sessions.lock() {
+            s.retain(|_, exp| *exp > now);
+        }
+        if let Ok(mut s) = self.reg_states.lock() {
+            s.retain(|_, (_, exp)| *exp > now);
+        }
+        if let Ok(mut s) = self.auth_states.lock() {
+            s.retain(|_, (_, exp)| *exp > now);
+        }
     }
 }
 
@@ -60,6 +87,13 @@ type SharedState = Arc<WebState>;
 // ---------------------------------------------------------------------------
 // 鉴权辅助
 // ---------------------------------------------------------------------------
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
 
 fn session_token(headers: &HeaderMap) -> Option<String> {
     let cookie = headers.get(header::COOKIE)?.to_str().ok()?;
@@ -78,11 +112,17 @@ fn authorized(state: &SharedState, headers: &HeaderMap) -> bool {
     let Some(token) = session_token(headers) else {
         return false;
     };
-    state
-        .sessions
-        .lock()
-        .map(|s| s.contains(&token))
-        .unwrap_or(false)
+    if let Ok(mut sessions) = state.sessions.lock() {
+        match sessions.get(&token) {
+            Some(exp) if *exp > now_secs() => true,
+            _ => {
+                sessions.remove(&token);
+                false
+            }
+        }
+    } else {
+        false
+    }
 }
 
 fn unauthorized() -> Response {
@@ -91,7 +131,7 @@ fn unauthorized() -> Response {
 
 fn ok_response(token: &str) -> Response {
     let cookie = format!(
-        "{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+        "{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_SECS}"
     );
     let header_value = match HeaderValue::from_str(&cookie) {
         Ok(v) => v,
@@ -113,6 +153,17 @@ fn new_token() -> String {
     format!("{:x}-{:x}", nanos, std::process::id())
 }
 
+/// 签发一个 24 小时有效的会话并返回带 Cookie 的响应。
+fn issue_session(state: &SharedState) -> Response {
+    state.prune();
+    let token = new_token();
+    let expires_at = now_secs() + SESSION_TTL_SECS;
+    if let Ok(mut sessions) = state.sessions.lock() {
+        sessions.insert(token.clone(), expires_at);
+    }
+    ok_response(&token)
+}
+
 fn has_password() -> bool {
     load_config()
         .map(|c| !c.web_password_hash.is_empty())
@@ -124,11 +175,22 @@ fn has_password() -> bool {
 // ---------------------------------------------------------------------------
 
 async fn session_handler(State(state): State<SharedState>, headers: HeaderMap) -> Json<Value> {
+    state.prune();
     let cfg = load_config().ok();
+    let authenticated = authorized(&state, &headers);
+    let expires_at = if authenticated {
+        session_token(&headers).and_then(|t| {
+            state.sessions.lock().ok().and_then(|s| s.get(&t).copied())
+        })
+    } else {
+        None
+    };
     Json(json!({
         "firstRun": cfg.as_ref().map(|c| c.web_password_hash.is_empty()).unwrap_or(true),
-        "authenticated": authorized(&state, &headers),
+        "authenticated": authenticated,
         "username": cfg.as_ref().map(|c| c.web_username.clone()).unwrap_or_else(|| "admin".into()),
+        "expiresAt": expires_at,
+        "webAuthnAvailable": list_credentials().map(|c| !c.is_empty()).unwrap_or(false),
     }))
 }
 
@@ -160,11 +222,7 @@ async fn setup_handler(
     if let Err(e) = save_config(&cfg) {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response();
     }
-    let token = new_token();
-    if let Ok(mut sessions) = state.sessions.lock() {
-        sessions.insert(token.clone());
-    }
-    ok_response(&token)
+    issue_session(&state)
 }
 
 async fn login_handler(
@@ -184,11 +242,7 @@ async fn login_handler(
         )
             .into_response();
     }
-    let token = new_token();
-    if let Ok(mut sessions) = state.sessions.lock() {
-        sessions.insert(token.clone());
-    }
-    ok_response(&token)
+    issue_session(&state)
 }
 
 async fn logout_handler(State(state): State<SharedState>, headers: HeaderMap) -> Response {
@@ -325,6 +379,18 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
             Ok(json!(null))
         }
         "open_user_space" | "open_video_file" | "show_in_folder" | "shutdown_app" => Ok(json!(null)),
+        "webauthn_list" => {
+            let list = list_credentials()?;
+            let items: Vec<Value> = list.iter().map(|c| json!({
+                "id": c.id, "label": c.label, "createdAt": c.created_at,
+            })).collect();
+            Ok(json!({ "credentials": items }))
+        }
+        "webauthn_revoke" => {
+            let id = args.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少凭据 id"))?;
+            let removed = revoke_credential(id)?;
+            Ok(json!({ "id": removed.id }))
+        }
         "web_remote_status" => {
             let cfg = load_config()?;
             Ok(json!({
@@ -836,6 +902,198 @@ async fn file_handler(
         .into_response()
 }
 
+// ---------------------------------------------------------------------------
+// WebAuthn（通行密钥）接口
+// ---------------------------------------------------------------------------
+
+/// 提前检测当前 Host 是否可用作 WebAuthn rpId，供前端决定是否显示入口。
+async fn webauthn_capability_handler(headers: HeaderMap) -> Json<Value> {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let rp_id = host.split(':').next().unwrap_or("");
+    let usable = rp_id_usable(rp_id);
+    let credentials = list_credentials().map(|c| c.len()).unwrap_or(0);
+    Json(json!({
+        "rpId": rp_id,
+        "usable": usable,
+        "registered": credentials,
+        "reason": if usable { "" } else { "WebAuthn 需要 localhost 或 HTTPS 域名访问，局域网 IP + HTTP 不可用" },
+    }))
+}
+
+/// 注册第一步：生成 challenge，返回浏览器 create() 所需参数。
+async fn webauthn_register_begin_handler(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+) -> Response {
+    if !authorized(&state, &headers) {
+        return unauthorized();
+    }
+    let webauthn = match webauthn_for_request(&headers) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
+    let cfg = load_config().unwrap_or_default();
+    let user_id = format!("bili-dl-{}", cfg.web_username).into_bytes();
+    let builder = match webauthn.new_challenge_register_builder(&user_id, &cfg.web_username, &cfg.web_username) {
+        Ok(b) => b,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
+    let (challenge, reg_state) = match webauthn.generate_challenge_register(builder) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
+    let token = new_token();
+    if let Ok(mut states) = state.reg_states.lock() {
+        states.insert(token.clone(), (serde_json::to_value(&reg_state).unwrap_or(json!(null)), now_secs() + 300));
+    }
+    Json(json!({ "state": token, "challenge": challenge })).into_response()
+}
+
+/// 注册第二步：浏览器 create() 的结果交给 Rust 验证并持久化凭据。
+async fn webauthn_register_finish_handler(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Response {
+    if !authorized(&state, &headers) {
+        return unauthorized();
+    }
+    let Some(state_token) = payload.get("state").and_then(Value::as_str) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "缺少 ceremony state" }))).into_response();
+    };
+    let reg_state = match state.reg_states.lock().ok().and_then(|mut s| s.remove(state_token)) {
+        Some((value, exp)) if exp > now_secs() => match serde_json::from_value(value) {
+            Ok(v) => v,
+            Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+        },
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "注册会话已过期，请重试" }))).into_response(),
+    };
+    let webauthn = match webauthn_for_request(&headers) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
+    let credential_json = match payload.get("credential") {
+        Some(v) => v.clone(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "缺少凭据数据" }))).into_response(),
+    };
+    let credential: RegisterPublicKeyCredential = match serde_json::from_value(credential_json) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
+    let verified = match webauthn.register_credential(&credential, &reg_state, None) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("凭据验证失败：{e}") }))).into_response(),
+    };
+    match add_credential(verified, "通行密钥".into()) {
+        Ok(entry) => Json(json!({ "ok": true, "id": entry.id, "label": entry.label })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+/// 认证第一步：生成 challenge，允许使用任一已注册凭据（无用户名枚举）。
+async fn webauthn_login_begin_handler(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+) -> Response {
+    let credentials = match list_credentials() {
+        Ok(c) => c.into_iter().map(|e| e.credential).collect::<Vec<_>>(),
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
+    if credentials.is_empty() {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "尚未注册通行密钥" }))).into_response();
+    }
+    let webauthn = match webauthn_for_request(&headers) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
+    let builder = match webauthn.new_challenge_authenticate_builder(credentials, None) {
+        Ok(b) => b,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
+    let (challenge, auth_state) = match webauthn.generate_challenge_authenticate(builder) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
+    let token = new_token();
+    if let Ok(mut states) = state.auth_states.lock() {
+        states.insert(token.clone(), (serde_json::to_value(&auth_state).unwrap_or(json!(null)), now_secs() + 300));
+    }
+    Json(json!({ "state": token, "challenge": challenge })).into_response()
+}
+
+/// 认证第二步：验证断言签名，成功后签发 24 小时会话。
+async fn webauthn_login_finish_handler(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Response {
+    let Some(state_token) = payload.get("state").and_then(Value::as_str) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "缺少 ceremony state" }))).into_response();
+    };
+    let auth_state = match state.auth_states.lock().ok().and_then(|mut s| s.remove(state_token)) {
+        Some((value, exp)) if exp > now_secs() => match serde_json::from_value(value) {
+            Ok(v) => v,
+            Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+        },
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "登录会话已过期，请重试" }))).into_response(),
+    };
+    let webauthn = match webauthn_for_request(&headers) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
+    let credential_json = match payload.get("credential") {
+        Some(v) => v.clone(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "缺少凭据数据" }))).into_response(),
+    };
+    let credential: PublicKeyCredential = match serde_json::from_value(credential_json) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
+    let result = match webauthn.authenticate_credential(&credential, &auth_state) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": format!("通行密钥验证失败：{e}") }))).into_response(),
+    };
+    if let Err(e) = update_counter(
+        &base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, result.cred_id()),
+        result.counter(),
+    ) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response();
+    }
+    issue_session(&state)
+}
+
+/// 已注册凭据列表（供设置页展示与撤销）。
+async fn webauthn_credentials_handler(State(state): State<SharedState>, headers: HeaderMap) -> Response {
+    if !authorized(&state, &headers) {
+        return unauthorized();
+    }
+    match list_credentials() {
+        Ok(list) => Json(json!({ "credentials": list })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+/// 撤销指定凭据（令牌）。
+async fn webauthn_revoke_handler(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> Response {
+    if !authorized(&state, &headers) {
+        return unauthorized();
+    }
+    let Some(id) = payload.get("id").and_then(Value::as_str) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "缺少凭据 id" }))).into_response();
+    };
+    match revoke_credential(id) {
+        Ok(entry) => Json(json!({ "ok": true, "id": entry.id })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
 fn parse_range(value: &str) -> Option<(usize, usize)> {
     let value = value.strip_prefix("bytes=")?;
     let mut parts = value.splitn(2, '-');
@@ -855,6 +1113,13 @@ pub async fn serve(port: u16) -> Result<()> {
         .route("/api/setup", post(setup_handler))
         .route("/api/login", post(login_handler))
         .route("/api/logout", post(logout_handler))
+        .route("/api/webauthn/capability", get(webauthn_capability_handler))
+        .route("/api/webauthn/register/begin", post(webauthn_register_begin_handler))
+        .route("/api/webauthn/register/finish", post(webauthn_register_finish_handler))
+        .route("/api/webauthn/login/begin", post(webauthn_login_begin_handler))
+        .route("/api/webauthn/login/finish", post(webauthn_login_finish_handler))
+        .route("/api/webauthn/credentials", get(webauthn_credentials_handler))
+        .route("/api/webauthn/revoke", post(webauthn_revoke_handler))
         .route("/api/events", get(events_handler))
         .route("/api/invoke", post(invoke_handler))
         .route("/files/{*rel}", get(file_handler))
