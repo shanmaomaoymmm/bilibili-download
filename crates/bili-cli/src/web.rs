@@ -338,6 +338,13 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
                     dst.insert(k.clone(), v.clone());
                 }
             }
+            // Web 端外观偏好由浏览器 localStorage 负责，清理历史遗留字段，
+            // 避免同一份 config.json 同时存在两份相互覆盖的主题设置。
+            if let Some(obj) = merged.as_object_mut() {
+                for key in ["themeMode", "accentMode", "accentColor", "recentAccents"] {
+                    obj.remove(key);
+                }
+            }
             ensure_layout()?;
             std::fs::write(
                 crate::paths::config_file(),
@@ -367,7 +374,9 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
             let api = BiliApi::new(load_cookies())?;
             Ok(json!({ "items": inspect_items(&api, bvids).await }))
         }
-        "auth_status" => Ok(json!({ "state": get_login_state().await })),
+        // 与 Tauri 的 auth_status 命令保持同形：直接返回 LoginState。
+        // 之前多包一层 state，前端读到的是 undefined，导致已登录仍显示“未登录”。
+        "auth_status" => Ok(serde_json::to_value(get_login_state().await)?),
         "auth_qr_start" => {
             let ticket = create_qr_login().await?;
             Ok(json!({

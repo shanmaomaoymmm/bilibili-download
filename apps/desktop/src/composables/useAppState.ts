@@ -53,6 +53,54 @@ const customAccent = ref('#0f6cbd');
 const recentAccents = ref<string[]>([]);
 const systemDark = ref(false);
 const systemAccent = ref('#0f6cbd');
+
+/** Web 端外观偏好只存当前浏览器的 localStorage，与远程主机的 config.json 隔离。 */
+const APPEARANCE_STORAGE_KEY = 'bili-dl.appearance.v1';
+
+interface LocalAppearance {
+  themeMode?: ThemeMode;
+  accentMode?: AccentMode;
+  customAccent?: string;
+  recentAccents?: string[];
+}
+
+function readLocalAppearance(): LocalAppearance {
+  if (!IS_WEB) return {};
+  try {
+    const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed as LocalAppearance : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalAppearance(value: LocalAppearance) {
+  if (!IS_WEB) return;
+  try {
+    localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(value));
+  } catch {
+    // 隐私模式或存储配额不足时忽略：外观仍即时生效，只是不跨刷新保留。
+  }
+}
+
+function applyLocalAppearance(value: LocalAppearance) {
+  if (value.themeMode === 'system' || value.themeMode === 'dark' || value.themeMode === 'light') {
+    themeMode.value = value.themeMode;
+  }
+  if (value.accentMode === 'system' || value.accentMode === 'custom') {
+    accentMode.value = value.accentMode;
+  }
+  if (isHexColor(value.customAccent)) customAccent.value = value.customAccent.toLowerCase();
+  if (Array.isArray(value.recentAccents)) {
+    recentAccents.value = value.recentAccents.filter(isHexColor).slice(0, 4).map((c) => c.toLowerCase());
+  }
+}
+
+// 尽早应用，避免 Web 首屏先闪一下默认浅色/蓝色。
+if (IS_WEB) applyLocalAppearance(readLocalAppearance());
+
 const maximized = ref(false);
 const target = ref('');
 const kind = ref<DownloadKind>('video');
@@ -1273,20 +1321,18 @@ async function loadConfig() {
     if (typeof cfg.webUsername === 'string' && cfg.webUsername.trim()) webRemoteUsername.value = cfg.webUsername;
     webRemoteHasPassword.value = typeof cfg.webPasswordHash === 'string' && !!cfg.webPasswordHash;
 
-    // 外观偏好与 CLI 共用同一份 config.json；未知字段会被 core 原样保留。
-    if (cfg.themeMode === 'system' || cfg.themeMode === 'dark' || cfg.themeMode === 'light') {
-      themeMode.value = cfg.themeMode;
-    }
+    // 外观偏好：Web 存浏览器 localStorage，桌面端仍与 CLI 共用 config.json。
     if (IS_WEB) {
-      // Web 远程只支持手动蓝色主题色，避免依赖 Windows 强调色或本机取色器。
-      accentMode.value = 'custom';
-      customAccent.value = '#0f6cbd';
+      applyLocalAppearance(readLocalAppearance());
     } else {
+      if (cfg.themeMode === 'system' || cfg.themeMode === 'dark' || cfg.themeMode === 'light') {
+        themeMode.value = cfg.themeMode;
+      }
       if (cfg.accentMode === 'system' || cfg.accentMode === 'custom') accentMode.value = cfg.accentMode;
       if (isHexColor(cfg.accentColor)) customAccent.value = cfg.accentColor.toLowerCase();
-    }
-    if (Array.isArray(cfg.recentAccents)) {
-      recentAccents.value = cfg.recentAccents.filter(isHexColor).slice(0, 4).map((c: string) => c.toLowerCase());
+      if (Array.isArray(cfg.recentAccents)) {
+        recentAccents.value = cfg.recentAccents.filter(isHexColor).slice(0, 4).map((c: string) => c.toLowerCase());
+      }
     }
   } catch (e) {
     addLog('warn', `读取配置失败：${e}`);
@@ -1318,17 +1364,31 @@ async function saveSettings(options?: { silent?: boolean }) {
     multiPageDirTemplate: normalizeTemplate(multiPageDirTemplate.value, DEFAULT_MULTI_PAGE_DIR_TEMPLATE),
     collectionDirTemplate: normalizeTemplate(collectionDirTemplate.value, DEFAULT_COLLECTION_DIR_TEMPLATE),
     codec: codecOrder.value,
-    themeMode: themeMode.value,
-    accentMode: accentMode.value,
-    accentColor: customAccent.value,
-    recentAccents: [...recentAccents.value],
   };
+  if (IS_WEB) {
+    // 外观偏好不进入远程主机的 config.json，只存当前浏览器。
+    delete next.themeMode;
+    delete next.accentMode;
+    delete next.accentColor;
+    delete next.recentAccents;
+    writeLocalAppearance({
+      themeMode: themeMode.value,
+      accentMode: accentMode.value,
+      customAccent: customAccent.value,
+      recentAccents: [...recentAccents.value],
+    });
+  } else {
+    next.themeMode = themeMode.value;
+    next.accentMode = accentMode.value;
+    next.accentColor = customAccent.value;
+    next.recentAccents = [...recentAccents.value];
+  }
   try {
     await invoke('save_config', { value: next });
     configRaw.value = next;
     if (!silent) {
       notify('设置已保存');
-      addLog('success', '设置已写入 data/config.json');
+      addLog('success', IS_WEB ? '设置已保存，外观偏好存于当前浏览器' : '设置已写入 data/config.json');
     }
   } catch (e) {
     if (!silent) notify('保存失败');

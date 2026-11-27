@@ -256,7 +256,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 - **按钮 appearance** 实际取值为 `primary` / `outline` / `subtle` / `transparent`，**没有** `accent`。
 - **primary 按钮圆角**：官方 `size="small"` 用 `--borderRadiusSmall`（2px），默认尺寸用 `--borderRadiusMedium`（4px），视觉上方角感明显。为对齐 Win11 设置的 Fluent 2 风格，在全局样式里只对 `fluent-button[appearance='primary']` 覆盖 `--borderRadiusSmall/Medium/Large: 6px`；只改 host 上的 token，不动 shadow DOM，也不影响下拉/标签等其它控件。
 - **主题**：`setTheme(theme, node?)` 接受扁平对象，把每个 key 写成 `--<key>` CSS 变量（经 adoptedStyleSheets，能穿透 shadow DOM）。明暗主题对象用 `@fluentui/tokens` 的 `webLightTheme` / `webDarkTheme`；本项目在 `applyFluentTheme` 里覆盖 `colorBrand*` / `colorCompoundBrand*` 全部品牌 token。
-- **主题色**：外观主题默认「跟随系统」，下拉可改深色/浅色；主题色默认「自动」（读 Windows 强调色），此时不展示选色面板，切到「手动」才展开。色板为 9×6：以 Windows 11 官方调色板为底，把中性灰位替换成 Windows/Fluent 彩色，共 54 色，避免灰阶过多；浅色块上的对勾自动切深色。还可用原生取色器自定义。设置页不显示缓存上限、主题跟随说明、自动强调色说明和「Windows 颜色」标签。所有组件配色只引用 `--accent` / `--accent-hover` / `--accent-pressed` / `--accent-soft` / `--accent-ring` / `--accent-on` / `--accent-tint`，不得写死品牌蓝；选色板色会进入「最近使用的颜色」（最多 4 个）。外观改动即时生效并静默写 config，标题栏在跟随系统时用 `win.setTheme(null)` 交回系统。
+- **主题色**：外观主题默认「跟随系统」，下拉可改深色/浅色；主题色默认「自动」（读 Windows 强调色），此时不展示选色面板，切到「手动」才展开。色板为 9×6：以 Windows 11 官方调色板为底，把中性灰位替换成 Windows/Fluent 彩色，共 54 色，避免灰阶过多；浅色块上的对勾自动切深色。还可用原生取色器自定义。设置页不显示缓存上限、主题跟随说明、自动强调色说明和「Windows 颜色」标签。所有组件配色只引用 `--accent` / `--accent-hover` / `--accent-pressed` / `--accent-soft` / `--accent-ring` / `--accent-on` / `--accent-tint`，不得写死品牌蓝；选色板色会进入「最近使用的颜色」（最多 4 个）。外观改动即时生效并静默保存；桌面端写 `config.json`，Web 端写浏览器 `localStorage`（键 `bili-dl.appearance.v1`，服务端 `/api/invoke` 的 `save_config` 会剥离 `themeMode`/`accentMode`/`accentColor`/`recentAccents`，避免外观写入远程主机配置）。标题栏在跟随系统时用 `win.setTheme(null)` 交回系统。
 - **设置保存**：设置页没有「保存设置」按钮，所有改动（目录、清晰度、编码、并发、缓存、外观）通过 180ms 防抖自动写 `data/config.json`；载入配置期间抑制 watch，避免用默认值覆盖磁盘。
 - **缓存校验**：Tauri 命令 `max_download_cache_mb` 用 `sysinfo` 读系统物理内存并返回 20% 对应的 MB 上限，与 core 的 `MemoryDownloadCache` 一致。输入框 `:max` 绑定该值；超出 0..max 时显示「数值无效」且暂不写盘，不再静默钳制。CLI/运行时仍保留 core 的 20% 兜底钳制。
 - **text-input** 用 `current-value` 属性驱动，内部把 input 转成在 host 上派发的 `change`；没有 `input` 事件，故用 `FluentInput.vue` 适配。
@@ -298,7 +298,7 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 - 设置页新增「Web 远程」分区：桌面端可开关服务、改端口、改账户密码；Web 端只改账户密码。桌面端开关通过 `web_remote_start/stop` 启停同一个 CLI 的 `-s` 子进程，退出应用时一并清理。
 - **WebAuthn 通行密钥（无密码登录）**：`crates/bili-cli/src/webauthn.rs` 基于 `webauthn-rs-core`，注册/认证各两步（begin 生成 challenge 并存短期 state，finish 验证）。凭据（公钥 + 计数）存 `data/webauthn.json`，CLI/Web/Tauri 三端共用，因此 `bili-dl webauthn list|revoke` 与桌面设置页、Web 设置页都能撤销令牌。登录页 `WebGate` 在浏览器支持且已注册时显示通行密钥入口。`rpId`/`origin` 从请求 Host 与 `X-Forwarded-Proto` 推导，反向代理可走 HTTPS 域名。
   - 安全上下文限制：WebAuthn 要求 `localhost` 或 HTTPS；`http://<局域网IP>:2636` 下浏览器禁用 `navigator.credentials`，`/api/webauthn/capability` 返回 `usable:false`，前端隐藏入口并保留密码登录。手机免密登录需经 HTTPS 域名访问。
-- Web 端差异：下载目录用文本输入框（远程主机路径）；主题色固定为手动蓝色，隐藏自动/色板/取色器；任务队列「打开视频」改为 `/files/*` 浏览器播放（支持 Range），隐藏「打开文件夹」；`@media (max-width: 720px)` 将导航改为顶部横向条、内容与设置单列全宽。
+- Web 端差异：下载目录用文本输入框（远程主机路径）；外观主题与主题色开放完整下拉/色板/取色器，偏好存浏览器 localStorage 而非主机 config.json；任务队列「打开视频」改为 `/files/*` 浏览器播放（支持 Range），隐藏「打开文件夹」；`@media (max-width: 720px)` 将导航改为顶部横向条、内容与设置单列全宽。
 - 发布包把 `apps/desktop/dist` 作为 `web/` 一起放进 runtime，因此安装版和绿色版都能直接 `-s` 启动 Web 远程，无需 Node.js。
 
 ## 10. 已知边界

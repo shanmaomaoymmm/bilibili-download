@@ -81,10 +81,8 @@ async function revokePasskey(id: string) {
 }
 
 const colorPicker = ref<HTMLInputElement | null>(null);
-/** Web 远程只提供固定的手动蓝色，隐藏自动取色与色板。 */
-const accentOptions = IS_WEB
-  ? [{ value: 'custom' as const, label: '手动（蓝色）' }]
-  : ACCENT_MODE_OPTIONS;
+/** Web 端同样开放自动/手动与整块色板，偏好存浏览器 localStorage。 */
+const accentOptions = ACCENT_MODE_OPTIONS;
 
 function onThemeMode(v: string | number) { setThemeMode(v as ThemeMode); }
 function onAccentMode(v: string | number) { setAccentMode(v as AccentMode); }
@@ -97,7 +95,7 @@ function isLight(hex: string) {
   return (r * 299 + g * 587 + b * 114) / 1000 > 165;
 }
 
-/** 「查看颜色」用浏览器原生取色器，选完即时应用并写盘。 */
+/** 「查看颜色」用浏览器原生取色器，选完即时应用并保存（Web 存本地，桌面端写盘）。 */
 function openColorPicker() { colorPicker.value?.click(); }
 function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).value); }
 </script>
@@ -107,7 +105,7 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
     <div class="page-head">
       <div>
         <h1>设置</h1>
-        <p class="section-sub">这些选项与命令行共用同一份 data/config.json，修改后自动保存。</p>
+        <p class="section-sub">{{ IS_WEB ? '外观主题与主题色保存在当前浏览器本地存储，其余选项与远程主机共用 data/config.json。' : '这些选项与命令行共用同一份 data/config.json，修改后自动保存。' }}</p>
       </div>
     </div>
 
@@ -297,13 +295,13 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
               <div class="setting-row accent-row" :class="{ collapsed: accentMode !== 'custom' }">
                 <div><strong>主题色</strong></div>
                 <div class="setting-field">
-                  <FluentSelect :model-value="accentMode" :options="accentOptions" :disabled="IS_WEB" @update:model-value="onAccentMode" />
+                  <FluentSelect :model-value="accentMode" :options="accentOptions" @update:model-value="onAccentMode" />
                 </div>
               </div>
 
-              <!-- 仅在主题色选「手动」时展开；自动模式沿用 Windows 强调色，不需要面板。 -->
+              <!-- 仅在主题色选「手动」时展开；自动模式沿用系统强调色，不需要面板。 -->
               <Transition name="accent-collapse">
-                <div v-if="accentMode === 'custom' && !IS_WEB" class="accent-picker">
+                <div v-if="accentMode === 'custom'" class="accent-picker">
                   <div class="accent-picker-inner">
                     <div class="accent-picker-content">
                       <div v-if="recentAccents.length" class="color-group">

@@ -434,10 +434,24 @@ function batchRedownload() {
   .list-toolbar { flex-wrap: wrap; }
   .video-row {
     grid-template-columns: 20px 56px minmax(0, 1fr) auto;
+    // 第三行专放操作按钮：PC 端仍与状态标签同排，移动端移到进度条下方。
+    grid-template-rows: auto auto auto;
     column-gap: 8px;
+    padding: 8px;
   }
+  // 勾选框与封面贯穿三行，随卡片整体高度垂直居中。
+  .row-check, .video-cover { grid-row: 1 / span 3; }
   .video-cover { width: 56px; }
-  .row-actions { grid-column: 3 / -1; }
+  .badge { grid-column: 4; grid-row: 1; }
+  .progress-row { grid-column: 3 / -1; grid-row: 2; }
+  .row-actions {
+    grid-column: 3 / -1;
+    grid-row: 3;
+    justify-self: end;
+    margin-top: 2px;
+  }
+  // 失败行不显示进度条：按钮上移到第二行，避免留出空槽。
+  .video-row:not(:has(.progress-row)) .row-actions { grid-row: 2; }
 }
 
 </style>
