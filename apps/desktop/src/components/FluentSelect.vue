@@ -48,7 +48,7 @@ function onChange(e: Event) {
   <fluent-dropdown
     class="f-select"
     :value="current"
-    :disabled="disabled"
+    :disabled.prop="disabled"
     :placeholder="placeholder"
     @change="onChange"
   >
@@ -58,15 +58,84 @@ function onChange(e: Event) {
         :key="String(o.value)"
         :value="String(o.value)"
         :selected.prop="String(o.value) === current"
-      >{{ o.label }}</fluent-option>
+      >
+        <span slot="checked-indicator" class="option-indicator"></span>
+        {{ o.label }}
+      </fluent-option>
     </fluent-listbox>
   </fluent-dropdown>
 </template>
 
 <style scoped lang="scss">
+// 对齐 Win11 设置里的下拉框：收起时细边框无蓝色底线，
+// 展开时选中项用浅灰圆角高亮 + 左侧蓝色竖条，而不是默认对勾。
 .f-select {
   width: 100%;
   min-width: 0;
-  --fluent-dropdown-background-color: transparent;
+
+  --colorNeutralStroke1: var(--stroke-strong);
+  --colorNeutralStrokeAccessible: transparent;
+  --colorNeutralBackground1Hover: var(--hover);
+  --colorNeutralBackground1Pressed: var(--hover);
+  --colorNeutralForeground2Hover: var(--text);
+  --borderRadiusMedium: 8px;
+
+  // Win11 设置风格：聚焦/展开时不要 FAST 默认的粗黑焦点环和底部蓝线，
+  // 改成与控件同宽的内嵌细蓝边，与列表的浅灰高亮 + 蓝色竖条保持协调。
+  --colorStrokeFocus1: var(--accent);
+  --colorStrokeFocus2: transparent;
+  --colorCompoundBrandStroke: transparent;
+
+  fluent-listbox {
+    --spacingHorizontalXS: 6px;
+    --spacingHorizontalXXS: 4px;
+    --shadow16: 0 8px 24px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.08);
+
+    // Win11 行为：列表从按钮顶部开始、覆盖按钮本身，而不是贴在按钮下方。
+    // 官方用 anchor(outside)（控件下边缘外侧），这里改成 anchor(inside)（控件上边缘内侧）。
+    // 同时禁用 flip-block 回退，避免 Chromium 把列表翻到控件上方。
+    &[popover] {
+      inset-block-start: anchor(inside);
+      position-try-fallbacks: none;
+      transform-origin: top center;
+    }
+
+    // Win11 风格展开动画：轻微下滑 + 淡入，列表从按钮位置“长出来”。
+    &[popover]:popover-open {
+      animation: fluent-dropdown-in 130ms var(--curveDecelerateMid, cubic-bezier(0.1, 0.9, 0.2, 1));
+    }
+  }
+
+  fluent-option {
+    min-height: 32px;
+    padding: 6px 12px 6px 2px;
+    column-gap: 6px;
+    border-radius: 6px;
+
+    &[current-selected] {
+      background: var(--hover);
+      color: var(--text);
+    }
+  }
+
+  // 用官方 checked-indicator 槽位渲染 Win11 风格的蓝色竖条，覆盖默认对勾。
+  // 竖条紧贴选中项灰底左边缘（option 左 padding 仅 2px）。
+  .option-indicator {
+    width: 3px;
+    height: 18px;
+    aspect-ratio: auto;
+    flex: 0 0 3px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+
+  // FAST 默认用 :state(selected) 控制对勾可见性；这里按 current-selected 属性显式显示竖条。
+  fluent-option[current-selected] .option-indicator { visibility: visible; }
+}
+
+// Vue scoped 会给 keyframes 名加哈希后缀并同步改写 animation 引用，无需手动处理。
+@keyframes fluent-dropdown-in {
+  from { opacity: 0; transform: translateY(-6px) scaleY(0.96); }
+  to { opacity: 1; transform: translateY(0) scaleY(1); }
 }
 </style>

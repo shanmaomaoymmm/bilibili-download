@@ -5,6 +5,7 @@ import FluentIcon from '../FluentIcon.vue';
 
 const { listInfo, inspecting, reparseCurrent } = useAppState();
 const isUser = computed(() => listInfo.value?.source === 'user');
+const showOwner = computed(() => !isUser.value && !!listInfo.value?.owner);
 </script>
 
 <template>
@@ -12,22 +13,30 @@ const isUser = computed(() => listInfo.value?.source === 'user');
     <!-- UP 主：正方形头像；合集/系列：长方形封面 -->
     <div class="cover" :class="{ square: isUser }">
       <img v-if="listInfo.cover" :src="listInfo.cover" alt="封面" referrerpolicy="no-referrer" />
-      <FluentIcon v-else :name="isUser ? 'people' : 'collection'" :size="isUser ? 30 : 26" />
+      <FluentIcon
+        v-else
+        :name="isUser ? 'people' : listInfo.source === 'series' ? 'series' : 'collection'"
+        :size="isUser ? 30 : 26"
+      />
     </div>
     <div class="info-main">
       <h2>{{ listInfo.name }}</h2>
+      <div v-if="showOwner" class="owner tiny">UP 主：{{ listInfo.owner }}</div>
       <div class="tiny muted">
         <template v-if="isUser">
           UP 主 · {{ listInfo.items.length }} 个投稿
+        </template>
+        <template v-else-if="listInfo.source === 'series'">
+          视频列表 · {{ listInfo.items.length }} 个视频
         </template>
         <template v-else>
           合集 · {{ listInfo.items.length }} 个视频
         </template>
       </div>
     </div>
-    <fluent-button size="small" :disabled="inspecting" @click="reparseCurrent">
-      <FluentIcon slot="start" name="refresh" :size="14" /> {{ inspecting ? '解析中…' : '重新解析' }}
-    </fluent-button>
+    <button class="text-btn" :disabled="inspecting" @click="reparseCurrent">
+      {{ inspecting ? '解析中…' : '重新解析' }}
+    </button>
   </div>
 </template>
 
@@ -41,18 +50,18 @@ const isUser = computed(() => listInfo.value?.source === 'user');
   flex: none;
   border-radius: 8px;
   overflow: hidden;
-  background: linear-gradient(150deg, #d9ecff, #8fc4f5);
+  background: linear-gradient(150deg, var(--accent-soft), var(--accent-ring));
   display: grid;
   place-items: center;
-  color: #1760a6;
+  color: var(--accent);
 
   // UP 主头像：正方形
   &.square {
     width: 68px;
     height: 68px;
     border-radius: 10px;
-    background: linear-gradient(145deg, #7fd3ff, #1a6fc4);
-    color: white;
+    background: linear-gradient(145deg, var(--accent-hover), var(--accent));
+    color: var(--accent-on);
   }
 
   img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -67,6 +76,12 @@ const isUser = computed(() => listInfo.value?.source === 'user');
     font-size: 15px;
     font-weight: 600;
     line-height: 1.35;
+  }
+
+  .owner {
+    @include ellipsis;
+    margin: 0 0 2px;
+    color: var(--text-2);
   }
 }
 </style>

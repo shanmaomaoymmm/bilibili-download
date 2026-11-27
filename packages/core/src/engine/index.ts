@@ -20,6 +20,8 @@ export interface DownloadResult {
   ok: boolean;
   path: string;
   bytes: number;
+  /** 本次是否命中了断点续传 */
+  resumed?: boolean;
   error?: string;
 }
 

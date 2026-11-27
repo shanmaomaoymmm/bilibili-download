@@ -17,8 +17,9 @@ const props = withDefaults(
     disabled?: boolean;
     min?: number;
     max?: number;
+    ariaLabel?: string;
   }>(),
-  { type: 'text', placeholder: '', disabled: false },
+  { type: 'text', placeholder: '', disabled: false, ariaLabel: '' },
 );
 
 const emit = defineEmits<{
@@ -64,13 +65,16 @@ function emitValue(value: string) {
     :type="type"
     :current-value="current"
     :placeholder="placeholder"
-    :disabled="disabled"
+    :disabled.prop="disabled"
     :min="min"
     :max="max"
+    :aria-label="ariaLabel"
     @input="onInput"
     @change="onChange"
     @keydown.enter="emit('enter')"
-  />
+  >
+    <slot />
+  </fluent-text-input>
 </template>
 
 <style scoped lang="scss">

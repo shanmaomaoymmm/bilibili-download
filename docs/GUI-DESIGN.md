@@ -10,6 +10,8 @@
 - **GUI 独有的数据**：解析历史与下载队列存在本地 SQLite，**CLI 不读写**这两张表（历史对命令行意义不大）。
 - **状态仍落在项目目录**：配置、Cookie、状态、SQLite 都在 `data/`，不写 `%APPDATA__`；整个项目目录拷走即可用。
 - 视觉目标：Windows 11 Fluent / Mica，自定义标题栏、浅色/深色主题。
+- 应用标识：`productName = "Bilibili Downloader"`、`identifier = "com.bilidler.qisato"`；窗口标题与自定义标题栏品牌文字同为 `Bilibili Downloader`。
+- 应用图标：取自 `fluentui-emoji` 的 `flat/down-arrow.svg`（蓝色圆角方块 + 白色向下箭头），用 `tauri icon` 从该 SVG 生成全平台图标（PNG / ICO / ICNS / StoreLogo / Android / iOS）到 `src-tauri/icons/`；窗口左上角的品牌图标复用 `icons/64x64.png` 的副本 `src/assets/app-icon.png`，与系统图标保持一致。
 
 ## 2. 技术栈与目录
 
@@ -34,7 +36,7 @@ apps/desktop/
 │   └── components/
 │       ├── TitleBar.vue / NavPane.vue / QueuePage.vue
 │       ├── SettingsPage.vue / ToastMessage.vue / LoginDialog.vue
-│       ├── FluentIcon.vue
+│       ├── FluentIcon.vue           # 官方 Fluent System Icons 适配层
 │       └── download/
 │           ├── DownloadPage.vue    # 方式切换 + 两阶段路由
 │           ├── BvParsePanel.vue    # 解析前：输入框 + 全局历史
@@ -57,6 +59,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 ```
 
 - 下载类动作调用 `run_cli`，CLI 每输出一行由 Rust emit `cli-line`，前端 `handleCliLine` 转成日志/进度；子进程结束 emit `cli-done`。
+- CLI 在 `--json` 模式**附加**三类事件（终端模式静默，命令参数与类型判断不变）：`plan`（解析完成后，每个分 P 一项：`bvid/page/title/pic/file/relPath/owner/source/collectionName/collectionKind/index`，封面统一用视频主封面，并携带 UP 主、来源类型与相对下载根的路径）、`item`（单个分 P 完成：`bvid/page/file/status`）与 `progress-item`（单个分 P 下载进度：`bvid/page/file/percent/stage`）。GUI 据此把任务队列展开成「每个视频文件一行」，并逐行更新状态与进度条。
 - 解析、登录、历史/队列是**同步请求-响应式**命令，直接 `invoke` 拿返回值，不走事件流。
 - `run_cli` 在 Windows 用 `CREATE_NO_WINDOW` 启动，避免额外弹出控制台；同一时刻只允许一个子进程，新的启动会先 kill 旧的。取消走 `cancel_cli`，Rust 侧轮询 `try_wait` 而不是持锁阻塞。
 
@@ -69,13 +72,22 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 | `run_cli` | `args: string[]`, `run_id` | 启动 CLI `--json`，逐行 emit `cli-line`，结束 emit `cli-done` |
 | `cancel_cli` | — | 终止当前 CLI 子进程 |
 | `read_config` / `save_config` | `value?` | 读写 `data/config.json`；首次缺失时委托 CLI 生成默认配置，避免默认值漂移 |
+| `choose_download_dir` | — | 弹出系统文件夹选择框，返回选中的目录；取消返回 null，由前端写 config |
+| `max_download_cache_mb` | — | 用 `sysinfo` 读系统物理内存的 20%，返回下载缓存可填上限（MB），供设置页数字输入校验 |
+| `cache_cover` | `url: string` | 下载封面到项目 `data/cache/covers`（FNV-1a 命名），命中直接读缓存，返回 `data:image/jpeg;base64,...`；失败返回空串由前端回退原 URL。前端 `useImageCache` 做内存级去重 |
+| `open_video_file` | `dir`, `rel` | 用系统默认程序打开已下载视频：`dir` 为下载根目录，`rel` 为相对根路径（含集合子目录）；校验文件存在 |
+| `show_in_folder` | `dir`, `rel` | 在资源管理器中打开视频所在目录并选中文件（Windows `explorer /select,`、macOS `open -R`、Linux 打开父目录） |
+| `system_accent_color` | — | 读取 Windows 当前强调色（Explorer `AccentColorMenu`，DWM `AccentColor` 兜底），ABGR DWORD 转 `#RRGGBB`；非 Windows 返回 null |
 | `cli_path` | — | 返回 `packages/cli/dist/index.js` 路径（设置页展示） |
-| `inspect_video` | `target` | 同步调用 `info --json`，返回结构化解析结果（含封面原始 URL） |
+| `inspect_video` | `target`, `kind?` | 同步调用 `info --kind <选项卡类型> --json`，返回结构化解析结果（含封面原始 URL）；kind 为 video/user/season/series 之一，决定纯数字 ID 按 UID、season_id 还是 series_id 解释 |
 | `list_inspect_history` | `limit?` | 读取解析历史（按时间倒序） |
 | `push_inspect_history` | `HistoryRecord` | 写入/更新解析历史，按 `bvid` upsert，保留最近 50 条 |
-| `list_download_queue` | — | 读取下载队列 |
+| `list_download_queue` | — | 读取下载队列（含 args/dir/files） |
 | `upsert_download_queue` | `TaskRecord` | 按任务 id upsert 队列项 |
 | `clear_download_queue` | `keepIds: string[]` | 清空队列，保留仍在运行的任务 |
+| `delete_download_tasks` | `ids: string[]` | 按 id 批量删除队列项（单项/批量删除任务） |
+| `remove_task_files` | `paths: string[]` | 删除已下载成品文件（删除任务时可选，前端拼绝对路径） |
+| `clean_partial_files` | — | 清空 `data/tmp` 下所有未完成分片（删除任务时一律清理半截文件） |
 | `auth_status` | — | 调用 CLI `auth status`，返回登录态 |
 | `auth_qr_start` | — | 调用 CLI `auth qr-start`，返回 `key` / `url` / `qrDataUrl` |
 | `auth_qr_poll` | `key` | 调用 CLI `auth qr-poll`，返回 `pending` / `success` / `expired` |
@@ -99,25 +111,33 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 |---|---|
 | `input` | 用户输入的链接 / BV / UID / 合集链接 |
 | `title` / `owner` | 标题与作者 |
-| `bvid` | 唯一标识：视频为 BVID，用户为 `uid:<mid>`，合集为 `season:<id>` |
+| `bvid` | 唯一标识：视频为 BVID，用户为 `uid:<mid>`，合集为 `season:<id>`，视频列表为 `series:<id>` |
 | `at` | Unix 毫秒时间戳 |
-| `kind` | `video` / `user` / `season` |
+| `kind` | `video` / `user` / `season` / `series`（四类各占一个选项卡） |
 | `result` | 完整解析结果 `InspectResult` 的 JSON，供点击历史项时秒级恢复界面 |
 
 - 按 `bvid` upsert（同一目标再次解析会更新时间并置顶），SQL 侧只保留最近 50 条，界面展示 12 条。
+- `owner` 对**所有类型**都写入 UP 主昵称：视频取 `InspectVideo.owner`，合集 / 视频列表 / UP 主取 `InspectList.owner`。历史项副标题统一显示 `目标 · UP 主`。旧版本把列表类的 `owner` 写死为空，`loadHistory()` 会从 `result` 缓存兜底恢复，无需重新解析即可补齐。
 - 旧结构（缺 `result` 列）不做字段级迁移：`open_db` 用 `PRAGMA table_info` 检测后直接删表重建。旧记录没有缓存结果，留着也无法秒开，故一并清空。
 
 ### 6.2 `download_queue` —— 下载队列记录
 
 - 按任务 id upsert，与解析历史**分表**；演示任务不入库。
-- 「清空队列」调用 `clear_download_queue` 并保留仍在运行的任务。
+- 字段：`id` / `title` / `bvid` / `quality` / `codec` / `status` / `progress` / `detail`，以及任务控制用的 `args`（CLI 启动参数 JSON）、`dir`（下载根目录）、`files`（产物相对路径 JSON）、`items`（下载计划 JSON：每个视频文件一行，含 `bvid/page/title/pic/file/relPath/owner/source/collectionName/collectionKind/index/status`，供队列逐行展示封面与标识）。旧表缺 `args/dir/files/items` 时 `open_db` 用 `PRAGMA table_info` 检测后逐列 `ALTER TABLE` 补齐。
+- 状态：`running` / `queued` / `paused` / `done` / `failed`。暂停的任务保留 `args`，「继续」时用原参数重启 CLI 走断点续传，「重新下载」追加 `-f` 强制覆盖。
+- 「清空队列」调用 `clear_download_queue` 并保留仍在运行的任务；单项/批量删除走 `delete_download_tasks`，弹窗二次确认，可勾选「同时删除已下载文件」（默认不勾），无论是否勾选都会调 `clean_partial_files` 清理半截分片。
+- CLI 的 `done` 事件**附加** `files` / `dir` 字段（纯附加，不改命令参数与类型判断），GUI 据此在删除任务时定位已下载成品。
+- 任务队列**扁平化为每视频一行，不再按任务分组**：一个批量任务（如 UP 主 14 个视频）直接铺成 14 个独立行，每行显示该视频封面（走 `cache_cover` 本地缓存）、标题、**UP 主 · BV 号 · Pn** 与单项状态（排队/下载中/已下载/失败/暂停）；来自**合集 / 视频列表**时额外用强调色标签标注「合集 · 名称 / 视频列表 · 名称」（单视频与 UP 主空间不重复标注，UP 主已在行内显示）。分隔符 `·` 左右留 6px 间距。旧任务 `items` 缺 owner/relPath 时按任务标题与 `task.files` 文件名兜底。封面来源统一为视频主封面——**分 P 没有单独封面，所有分 P 共用主封面**（由 CLI 的 `plan` 事件用 `info.pic` 填充）。没有 `items` 的旧任务显示一行占位。
+- 每行标题下方有**细进度条 + 阶段/百分比文案**：core 在下载期间轮询分片 `.partN` 落盘字节，配合 CDN `Content-Range` 探测的总大小算出真实百分比（视频流 0~78%、音频流 78~96%、合成 96~99%、完成 100%），经 `progress-item` 事件逐行更新；失败行不显示进度条。进度百分比随 `items` 一起持久化到数据库，旧数据缺省为 0。不改 Rust、不改 CLI 命令逻辑，纯附加事件（终端模式静默）。
+- 已下载（`done`）行右侧额外提供「打开视频」（默认程序）与「打开视频所在目录」（资源管理器定位并选中），通过 `dir + relPath` 拼绝对路径。
+- 勾选粒度为**视频行**，批量暂停/继续/删除映射回各自所属任务（去重，一个 CLI 进程对应一个任务）；删除弹窗显示「N 个视频（属于 M 个下载任务）」。页头固定、列表区 `overflow-y:auto` 独立滚动，解决多行队列无法滚动的问题。
 
 前端不再用 `localStorage` 存历史 / 队列；`useAppState` 通过上面的命令读写，队列变更由 deep watch 持久化。
 
 ### 6.3 历史面板交互
 
-- 三类历史在**同一个全局面板**里一起显示，不随当前选项卡切换。
-- **没有筛选按钮**；每条记录的类型徽标（视频 / UP 主 / 合集）显示在时间上方。
+- 四类历史在**同一个全局面板**里一起显示，不随当前选项卡切换。
+- **没有筛选按钮**；每条记录的类型徽标（视频 / UP 主 / 合集 / 视频列表）显示在时间上方，副标题带 UP 主昵称。
 - 点击条目：按 `kind` 切到对应选项卡、回填输入框；先用 `result` 缓存**同步恢复**上次的解析结果与选择态（无空白等待），随后**后台静默重新解析**，数据返回后直接覆盖界面。缓存损坏或后台失败时保留缓存显示，不打断用户。快速连点由递增的 `inspectSeq` 保证只有最新请求能写入界面。
 
 ## 7. 三类解析交互
@@ -126,49 +146,75 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 
 视频 / UP 主 / 合集都走「**解析 → 选择 → 下载**」，不再有「UP 主/合集直接一键下载」：
 
-1. 解析前：三个选项卡共用 `BvParsePanel.vue`，切换时只改输入框标签与占位文案；下方是全局历史面板。
-2. 解析后：视频进入 `BvResultView.vue`（分 P 列表）；UP 主与合集进入 `ListResultView.vue`（投稿/视频列表 + 批量操作）。
+1. 解析前：三个选项卡共用 `BvParsePanel.vue`，切换时只改输入框标签与占位文案，并清空输入框；下方是全局历史面板。
+2. 解析后：视频进入 `BvResultView.vue`（分 P 列表）；UP 主与合集进入 `ListResultView.vue`（投稿/视频列表 + 批量操作）。列表项过多时只在 `.list-body` 内滚动，页面本身不滚动；`.page.download-page` 固定高度是这一约束的前提。卡片需要贴到内容区底边，同时阴影不能被裁切：`.page.download-page` 用 `overflow:clip` + `overflow-clip-margin:10px`（不产生滚动容器，阴影可溢出到 `.body` 的 12px 内边距里），不要用 `overflow:hidden` 或 `padding-bottom` 让卡片缩上去。右栏批量操作卡片把下载目录作为底部页脚，右栏只有一张卡片，底边与左栏列表卡片对齐；列表项选中态只由复选框表达，不再画蓝条。
+
+视图阶段由 `inspectStage`（`input` / `result`）显式决定，**不再用 `inspectResult` 是否为空推断**。因此「重新解析」只刷新数据：旧结果保持可见、按钮显示「解析中…」，失败也留在结果页重试；只有「返回」或切换选项卡才通过 `resetInspect()` 回到输入阶段，并递增 `inspectSeq` 作废在途请求。`resetInspect()` 同时清空输入框 `target`，避免上一次输入残留到下一种类型。
+
+解析前 ↔ 解析后由 `DownloadPage.vue` 的 `<Transition name="view" mode="out-in">` 切换：进入 180ms、退出 110ms，淡入 + 轻微上移（6px / -4px），用 Fluent 2 的 `--curveDecelerateMid` 曲线，与下拉动效共用一套语言；`mode="out-in"` 避免两个 `flex:1` 视图重叠抖动，三个分支各带 `key`，重新解析停在同一视图不触发动画。`prefers-reduced-motion` 下关闭动画。
+
+`inspectSource` 保存本次实际解析目标，与输入框 `target` 解耦：重新解析复用它，不改写输入框；列表批量下载也用它组装 CLI 参数，避免下载目标随输入框内容漂移。
 
 ### 7.2 解析数据（core）
 
-`InspectItem` 增加 `pic` / `duration` / `pages`，`InspectList` 增加 `cover` / `ownerMid`：
+`InspectItem` 增加 `pic` / `duration` / `pages`，`InspectList` 增加 `cover` / `ownerMid` / `owner`：
 
 - 列表解析时并发探测前 40 条视频的 `videoInfo`，拿准确时长、封面和各视频的分 P 列表。
-- UP 主信息卡用**正方形头像**（`card` 接口取 `face`）；合集信息卡用**长方形封面**（取第一条视频的横版 `pic`）。
+- UP 主信息卡用**正方形头像**（`card` 接口取 `face`）；合集/视频列表信息卡用**长方形封面**（取第一条视频的横版 `pic`）。
+- 合集/视频列表的 `meta` 不带 UP 昵称，因此通过 `card?mid=<ownerMid>` 取 `name` 并写入 `InspectList.owner`；失败时回退到列表项的 `owner`。封面右侧信息区显示 `UP 主：<昵称>`，与「合集 / 视频列表 · N 个视频」分行展示；UP 主页标题已经是昵称，不重复显示。
 - 列表项封面统一为横版缩略图。
 
 ### 7.3 列表项与分 P 下拉
 
 `ListItemCard.vue` 结构：`复选框 → 横版封面 → 序号 → 标题/时长/UP 主 → 操作行（清晰度 ▾、编码 ▾、可选「分 P ▾」、下载）`。
 
+- 列表项的选中态**只由左侧复选框表达**，不额外画蓝条。
+- 复选框到右侧封面间距 14px（`.item-top` 的 `gap`），整行 `align-items:center` 使复选框相对封面垂直居中。
+- 清晰度 / 编码 / 分 P 三个下拉用弹性宽度（`flex:1 1 110px; max-width:180px`）与 BV 分 P 页对齐：单 P 项两个下拉各撑到 180px，多 P 项三项按空间均分，分 P 标签不会被挤成只剩首字。
 - 多 P 视频在**编码下拉右侧**出现分 P 下拉（用原生 `details/summary` 实现），里面是复选框列表：第一项「选择全部」默认勾选。
+- 分 P 下拉视觉与 BV 下载页的 `FluentSelect` 对齐：触发控件外框 34px、`top:0` 覆盖按钮展开、白色背景 + 透明边框 + 8px 圆角 + 柔和阴影、选项 32px 高且 6px 圆角、选中项灰底高亮、130ms 下拉动画；选择器上同步 `checked` 类用于高亮。
+- 单项「下载」按钮与左侧下拉等高：列表项 `.item-download`、BV 分 P 页 `.page-download` 以及自制分 P 触发控件 `.page-summary` 都固定为 34px（`height` + `min-height`），覆盖官方 `size="small"` 的 24px，保持操作行垂直对齐。
 - 联动规则：勾选「选择全部」→ 所有分 P 勾选且该项左侧复选框自动勾选；取消「选择全部」→ 所有分 P 清空且该项左侧复选框取消勾选。**单 P 视频不显示该下拉**。
-- 状态模型：`listSelected`（按 index 勾选的项）+ `itemPages`（`Record<index, Set<page>>`）。
+- 状态模型：`listSelected`（按 index 勾选的项）+ `itemPages`（`Record<index, Set<page>>`）+ `itemQuality` / `itemCodec`（`Record<index, ...>`，单项清晰度与编码覆盖）。
+- 单项清晰度可选项由 `qualityOptionsForItem()` 合并该项全部分 P 的能力并去重；编码选「跟随批量」时不传单项编码，下载沿用批量栏的 `codecOrder`。单项下载用 `itemQuality` / `itemCodec` 组装 `-q` / `-dc`，与批量栏互不污染。
 
 分 P 选择最终拼成 CLI 原生的 `-p "1(1,2),3(2),5"` 语法（选中项 + 该项所选分 P），详见 [DESIGN.md](./DESIGN.md) 的 `-p 选择语法`，**无需新增下载命令**。
 
 ### 7.4 编码优先级拖拽
 
-批量栏三个编码块可水平拖动重排（`onCodecDragStart` / `onCodecDragOver` / `onCodecDrop` / `endCodecDrag`）。
+下载页批量栏与设置页「编码优先级」共用 `components/CodecSort.vue`，交互和视觉完全一致：
 
-早期实现在 `dragstart` 里没调用 `dataTransfer.setData()`，在 Tauri 的 WebView2 内核下拖拽不会启动。现在 `dragstart` 设置 `effectAllowed='move'` 与 `setData('text/plain', c)`，`dragover` 设置 `dropEffect='move'`，`drop` 从 dataTransfer 兜底读取来源编码。
+- 用 Pointer Events（pointerdown/move/up + 指针捕获），绕开 WebView2 下原生 HTML5 Drag & Drop 鼠标触发不稳定的问题；
+- 拾取后显示跟随指针的抬起浮层（1.04 倍 + 双层阴影），原位留虚线占位，目标缝隙显示 3px 品牌色插入线；
+- 松手才提交排序，用手动 FLIP + 200ms Fluent 减速曲线滑到新位置，并有短暂品牌色确认闪烁；
+- 聚焦卡片后按 ←/→ 可等价调整顺序；`prefers-reduced-motion` 下关闭动画。
 
-列表项里的清晰度 / 编码下拉目前为只读展示，单项下载跟随右侧批量栏参数（批量栏作为全局主控，避免单项与批量语义冲突）；分 P 下拉完全可交互。
+设置页拖动后写入 `config.json` 的 `codec` 数组，下载页的 `codecOrder` 与它同源；旧配置 `codec: 'avc'` 会补全为 `['avc', 'hevc', 'av1']` 作为优先级顺序。列表项里的清晰度 / 编码下拉与分 P 下拉都可交互；单项覆盖只作用于该条下载，批量栏仍是批量下载的主控。
 
 界面效果见 [screenshot-fluent.png](./screenshot-fluent.png)（视频解析后的分 P 选择与批量操作面板，含官方 Fluent 按钮、复选框、下拉与开关）。
 
 ## 8. 样式体系（SCSS + Fluent UI Web Components）
 
 交互控件改用微软官方的 **Fluent UI Web Components**（`@fluentui/web-components` + `@fluentui/tokens`），
-卡片 / 布局 / Mica 材质仍由 SCSS 负责。组件私有样式下沉到各自的 `<style scoped lang="scss">`：
+图标改用官方 **Fluent UI System Icons**（`@fluentui/svg-icons`，仓库 `microsoft/fluentui-system-icons`）。「视频列表」用 `video_clip_multiple_20_regular`（叠放的视频片段 + 播放三角），映射名为 `series`，与「合集」的 `stack`（`collection`）和「任务队列」的 `list`（`queue`）区分；选项卡、历史徽标与封面兜底图标共用该映射。
+左侧导航用 **Fluent Emoji** Color 风格（`fluentui-emoji` npm 包，仓库 `microsoft/fluentui-emoji`，`modern/` 即 Color），
+按需 `?raw` 导入、SVG 留在 node_modules 不进仓库。卡片 / 布局 / Mica 材质仍由 SCSS 负责。组件私有样式下沉到各自的 `<style scoped lang="scss">`：
+
+**排版遵循 Fluent 2 / Win11 规范**（见 `_tokens.scss`、`fluent.ts` 的 `fontFamilyBase`）：
+- 字体族：正文与小字用 **Segoe UI Variable Text**（`--font`，小字号光学轴更清晰）；标题与行号 / 统计等大数字用 **Segoe UI Variable Display**（`--font-display`）。Fluent 控件通过 `setTheme` 的 `fontFamilyBase` 使用 Text 家族，与 CSS 侧一致。
+- 字重：只用 **400 常规 / 600 半粗体**（Fluent 2 的 ramp 仅 400/600；700 Bold 只用于 68px Hero，本项目无此场景，故全部收敛为 600）。
+- 数字字形：计数、序号、时长、进度等数据用 `font-variant-numeric: tabular-nums` 等宽对齐。
+- 等宽字体：`$font-mono` 为 Cascadia Code，只用于**标识符**（BV 号 / UID / 列表 ID）。人名（历史记录里的 UP 主昵称）和文件路径（下载目录）属于自然语言，必须用正文 Segoe UI Variable Text，不套 `.mono`，否则中文回退后字形与数字割裂。路径里的数字用 `tabular-nums` 保持对齐即可。
 
 | 文件 | 内容 |
 |---|---|
-| `fluent.ts` | 按需注册所用 `fluent-*` 组件；`applyFluentTheme(dark)` 用 `setTheme` 下发主题 |
+| `fluent.ts` | 按需注册所用 `fluent-*` 组件；`resolveAccent()` 从基础色推导整套强调色，`applyAccentVars()` 写 CSS 变量，`applyFluentTheme()` 用 `setTheme` 下发主题与全部品牌 token |
 | `_tokens.scss` | 主题 CSS 变量 + Sass 变量 / mixin（`ellipsis`、`card-surface`） |
 | `fluent.scss` | 重置、字体、卡片 / 标题 / 徽标 / 工具类（控件样式已移除，交给官方组件） |
 | `layout.scss` | 页面骨架与跨组件布局（page / workspace / col / card-head / 任务条目 / path-card） |
 | `FluentInput.vue` / `FluentSelect.vue` | 把官方控件的事件模型适配成 Vue `v-model` 的薄封装 |
+| `FluentIcon.vue` / `icons/fluentIcons.ts` | 官方 SVG 图标适配层：按名字取 `@fluentui/svg-icons` 的 SVG（`?raw` 按需导入），按 `size` 缩放并继承 `currentColor`；手写拟物图标已弃用 |
+| `FluentEmoji.vue` / `icons/fluentEmoji.ts` | Fluent Emoji（Color 风格）适配层：按名字取 `fluentui-emoji/icons/modern/` 的彩色 SVG（`?raw` 按需导入），按 `size` 缩放；自带配色，不继承 `currentColor` |
 
 ### 8.1 以实际代码为准（微软文档有误，务必按此实现）
 
@@ -180,13 +226,17 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
   - textarea 是 `fluent-textarea`（`textarea.options.js`），不是 JSDoc 里的 `fluent-text-area`。
   - 本项目模板实际用到：`fluent-button`、`fluent-toggle-button`、`fluent-checkbox`、`fluent-switch`、`fluent-text-input`、`fluent-dropdown` + `fluent-listbox` + `fluent-option`、`fluent-tablist` + `fluent-tab`。
 - **按钮 appearance** 实际取值为 `primary` / `outline` / `subtle` / `transparent`，**没有** `accent`。
-- **主题**：`setTheme(theme, node?)` 接受扁平对象，把每个 key 写成 `--<key>` CSS 变量（经 adoptedStyleSheets，能穿透 shadow DOM）。明暗主题对象用 `@fluentui/tokens` 的 `webLightTheme` / `webDarkTheme`；本项目在 `applyFluentTheme` 里覆盖几个品牌色。
+- **primary 按钮圆角**：官方 `size="small"` 用 `--borderRadiusSmall`（2px），默认尺寸用 `--borderRadiusMedium`（4px），视觉上方角感明显。为对齐 Win11 设置的 Fluent 2 风格，在全局样式里只对 `fluent-button[appearance='primary']` 覆盖 `--borderRadiusSmall/Medium/Large: 6px`；只改 host 上的 token，不动 shadow DOM，也不影响下拉/标签等其它控件。
+- **主题**：`setTheme(theme, node?)` 接受扁平对象，把每个 key 写成 `--<key>` CSS 变量（经 adoptedStyleSheets，能穿透 shadow DOM）。明暗主题对象用 `@fluentui/tokens` 的 `webLightTheme` / `webDarkTheme`；本项目在 `applyFluentTheme` 里覆盖 `colorBrand*` / `colorCompoundBrand*` 全部品牌 token。
+- **主题色**：外观主题默认「跟随系统」，下拉可改深色/浅色；主题色默认「自动」（读 Windows 强调色），此时不展示选色面板，切到「手动」才展开。色板为 9×6：以 Windows 11 官方调色板为底，把中性灰位替换成 Windows/Fluent 彩色，共 54 色，避免灰阶过多；浅色块上的对勾自动切深色。还可用原生取色器自定义。设置页不显示缓存上限、主题跟随说明、自动强调色说明和「Windows 颜色」标签。所有组件配色只引用 `--accent` / `--accent-hover` / `--accent-pressed` / `--accent-soft` / `--accent-ring` / `--accent-on` / `--accent-tint`，不得写死品牌蓝；选色板色会进入「最近使用的颜色」（最多 4 个）。外观改动即时生效并静默写 config，标题栏在跟随系统时用 `win.setTheme(null)` 交回系统。
+- **设置保存**：设置页没有「保存设置」按钮，所有改动（目录、清晰度、编码、并发、缓存、外观）通过 180ms 防抖自动写 `data/config.json`；载入配置期间抑制 watch，避免用默认值覆盖磁盘。
+- **缓存校验**：Tauri 命令 `max_download_cache_mb` 用 `sysinfo` 读系统物理内存并返回 20% 对应的 MB 上限，与 core 的 `MemoryDownloadCache` 一致。输入框 `:max` 绑定该值；超出 0..max 时显示「数值无效」且暂不写盘，不再静默钳制。CLI/运行时仍保留 core 的 20% 兜底钳制。
 - **text-input** 用 `current-value` 属性驱动，内部把 input 转成在 host 上派发的 `change`；没有 `input` 事件，故用 `FluentInput.vue` 适配。
 - **dropdown** 的 `value` 取选中 option 的 `value`，选中变化派发 `change`；用 `FluentSelect.vue` 适配 `v-model`。两个必须注意的点（源码 `dropdown.base.js` / `listbox.js`）：
   1. 下拉的默认 slot 只接受一个 `<fluent-listbox>`（`slotchangeHandler` 用 `assignedElements().find(isListbox)`），因此 options 必须包在 `fluent-listbox` 里，且 `listbox.js` 要单独注册；直接把 option 放到 dropdown 下不会建立 listbox，`selectedOptions` 恒为空。
   2. 控件显示文本来自 `selectedOptions`（被选中 option 的 `text`），而 `:value` 写到 host 上只映射到 `initialValue`（button 型下拉不读取它）；必须在匹配的 `<fluent-option>` 上绑定 `:selected.prop="..."`，控件才会显示当前值，否则一片空白。
 - **tablist** 用 `activeid` 同步选中项，`change` 事件载荷为 `activetab`。
-- **布尔属性**（checkbox/switch 的 `checked`、toggle-button 的 `pressed`）在 Vue 里用 `.prop` 绑定（`:checked.prop="..."`），保证用户交互后状态能正确回写。
+- **布尔属性**（checkbox/switch 的 `checked`、toggle-button 的 `pressed`、button/text-input/dropdown 的 `disabled` 等）在 Vue 里统一用 `.prop` 绑定（`:checked.prop="..."`、`:disabled.prop="..."`）。除了保证用户交互后状态正确回写，还有一个必须避开的坑：Vue 3.5 的 `isSpecialBooleanAttr` 不含 `disabled`，自定义元素上写 `:disabled="false"` 会变成 `disabled="false"` 属性，而 Fluent/FAST 的布尔属性按“属性存在即为 true”解析，结果按钮和输入框启动即灰化（此时按钮文字仍是“解析”而不是“解析中…”，可据此判断是绑定问题而非 `inspecting` 状态问题）。
 - **Vite** 需配置 `template.compilerOptions.isCustomElement = (tag) => tag.startsWith('fluent-')`，否则 Vue 会把 `fluent-*` 当未注册组件处理。
 
 明暗切换在 `toggleTheme()` 里同时更新 `data-theme`（Mica 卡片）、`applyFluentTheme`（官方控件）与窗口 `win.setTheme`。
@@ -210,6 +260,8 @@ pnpm --filter @bili/desktop tauri dev # 开发模式
 
 ## 10. 已知边界
 
-- 列表项的清晰度 / 编码下拉为只读（见 7.4）。
+- 列表项清晰度只列该项分 P 实际支持的档位；编码选「跟随批量」时按批量栏顺序执行。
 - `QuickDownload.vue` 与 `startDownload` 保留但不再由 `DownloadPage` 渲染（三类统一走解析式）。
 - 合集链接若 B 站接口对游客态返回 `-404`（需登录或已失效），属既有接口行为；其封面 / 时长 / 分 P 填充逻辑与 UP 主分支共用，已通过 UP 主解析实测覆盖。
+- 解析类型以选项卡为准：`info --kind video|user|season|series`，四个选项卡与四个 CLI 子命令一一对应，不再靠链接或数字大小猜；链接只提取对应 ID，错配或没结果提示「没找到」。Tauri 侧仍只有一个 `inspect_video` 命令，kind 原样透传给 CLI。
+- **season 与 series 不可合并**：实测 season_id 与 series_id 数值空间重合（`1701588` 同时是两个不同用户的有效合集/列表 ID），底层也是两个互不兼容的 API。core 保持 `resolveSeason()` / `resolveSeries()` 两个独立函数，CLI 保持 `season` / `series` 两个独立子命令，GUI 提供「合集」与「视频列表」两个独立选项卡；任何自动试接口或合并入口都会静默下载到错误集合。曾因裸 `/lists/<id>` 被误判为 user 导致「合集解析出来是 UP 主投稿」，现已从根上改为显式类型。Tauri 运行时调用 `packages/cli/dist/index.js`，改 core/CLI 源码后必须 `pnpm build` 重编产物才会生效。

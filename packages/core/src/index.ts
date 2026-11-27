@@ -3,7 +3,7 @@ import { loadConfig, saveConfig } from './config';
 import { ensureLayout } from './paths';
 import { BiliApi } from './bili/api';
 import { authenticate, loadCookies } from './auth';
-import { resolve, InputKind, detectKind } from './resolver';
+import { resolve, InputKind } from './resolver';
 import { runDownload, DownloadOutcome } from './scheduler';
 import { downloadDir } from './config';
 import { parseQuality } from './quality';
@@ -23,6 +23,8 @@ export type { InputKind } from './resolver';
 export { resolve, fetchUserProfile } from './resolver';
 
 export interface RunOptions {
+  /** 强制按该类型解释输入（GUI 选项卡 -> info --kind）；不填才自动识别。 */
+  kind?: InputKind;
   dir?: string;
   concurrency?: number;
   /** 清晰度档位字符串（360/480/720/1080/1080+/4k）或旧数字 qn；不填=自动最高。 */
@@ -80,7 +82,7 @@ export async function run(
     case 'info': {
       if (inputs.length === 0) throw new Error('请提供输入: info <视频链接|BV号|用户空间|合集>');
       const api = new BiliApi(loadCookies());
-      const result = await inspect(inputs[0], api, options.maxPages || 100);
+      const result = await inspect(inputs[0], api, options.maxPages || 100, options.kind);
       reporter.data({ type: 'info', result });
       return { auth: { state: { isLogin: false }, mode: 'guest' } };
     }
@@ -126,10 +128,11 @@ export async function run(
 
       const api = new BiliApi(loadCookies());
       const refs = [];
+      // 用户已通过子命令选择类型，不能再用 detectKind 覆盖：UID 与两种列表 ID 都是纯数字且重合。
+      const kind = command as InputKind;
       for (const input of inputs) {
-        const kind = detectKind(input);
         reporter.log(`解析 ${kind}: ${input}`);
-        const list = await resolve(input, api, options.maxPages || 100);
+        const list = await resolve(input, api, options.maxPages || 100, kind);
         refs.push(...list);
       }
       if (refs.length === 0) throw new Error('没有解析到任何视频');

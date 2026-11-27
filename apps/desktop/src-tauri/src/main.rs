@@ -10,6 +10,7 @@ use std::{
     thread,
     time::Duration,
 };
+use sysinfo::System;
 use tauri::{Emitter, State};
 
 type SharedChild = Arc<Mutex<Option<Child>>>;
@@ -64,6 +65,18 @@ struct TaskRecord {
     status: String,
     progress: i64,
     detail: String,
+    /// 启动参数（JSON 数组字符串），供 GUI「继续 / 重新下载」复用
+    #[serde(default)]
+    args: String,
+    /// 下载根目录（绝对路径）
+    #[serde(default)]
+    dir: String,
+    /// 产出的 mp4 相对路径（JSON 数组字符串）
+    #[serde(default)]
+    files: String,
+    /// 下载计划：每个视频文件一行（JSON 数组字符串），供队列逐行展示封面
+    #[serde(default)]
+    items: String,
     #[serde(default)]
     demo: bool,
 }
@@ -228,6 +241,132 @@ fn save_config(value: serde_json::Value) -> Result<(), String> {
     std::fs::write(path, format!("{text}\n")).map_err(|e| format!("保存配置失败：{e}"))
 }
 
+/// 打开系统原生「选择文件夹」对话框，返回用户选中的目录；取消返回 None。
+/// GUI 的下载目录卡片与设置页共用它，选中后再由前端 save_config 落盘。
+#[tauri::command]
+fn choose_download_dir() -> Result<Option<String>, String> {
+    Ok(rfd::FileDialog::new()
+        .pick_folder()
+        .map(|p| p.to_string_lossy().into_owned()))
+}
+
+/// 下载缓存的可填上限（MB）：与 core 的 MemoryDownloadCache 一致，取系统物理内存的 20%。
+/// 前端用它给数字输入框设 max，超限即提示「数值无效」，不再静默钳制。
+#[tauri::command]
+fn max_download_cache_mb() -> u64 {
+    let mut sys = System::new();
+    sys.refresh_memory();
+    ((sys.total_memory() as f64 * 0.2) / (1024.0 * 1024.0)).floor() as u64
+}
+
+/// 封面图本地缓存：队列每个视频一行都要显示封面，B 站 CDN 有防盗链且离线不可用，
+/// 因此下载后落到项目 data/cache/covers，返回 data URL 给前端直接渲染。
+/// 缓存命中时纯 Rust 读文件（零子进程）；未命中才起 node（项目已依赖）带 Referer 下载。
+#[tauri::command]
+fn cache_cover(url: String) -> Result<String, String> {
+    if url.trim().is_empty() {
+        return Ok(String::new());
+    }
+    let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
+    let dir = root.join("data").join("cache").join("covers");
+    let file = dir.join(format!("{:016x}.img", hash_url(&url)));
+
+    if !file.is_file() {
+        // node 只负责下载并落盘；命中判断与 base64 编码都在 Rust 侧，避免频繁起进程。
+        let script = r#"
+const fs = require('fs'), path = require('path');
+const [url, file] = process.argv.slice(2);
+(async () => {
+  try {
+    if (fs.existsSync(file) && fs.statSync(file).size > 0) process.exit(0);
+    const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.bilibili.com/' } });
+    if (!r.ok) process.exit(2);
+    const b = Buffer.from(await r.arrayBuffer());
+    if (b.length < 64) process.exit(3);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, b);
+    process.exit(0);
+  } catch (e) { process.stderr.write(String(e)); process.exit(4); }
+})();
+"#;
+        let mut cmd = Command::new("node");
+        cmd.arg("-e").arg(script).arg(&url).arg(&file)
+            .stdout(Stdio::null()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        match cmd.output() {
+            Ok(out) if out.status.success() => {}
+            Ok(_) => return Ok(String::new()), // 下载失败时回退：前端直接用原 URL
+            Err(_) => return Ok(String::new()),
+        }
+    }
+
+    let bytes = std::fs::read(&file).map_err(|e| format!("读取封面缓存失败：{e}"))?;
+    Ok(format!("data:image/jpeg;base64,{}", base64_encode(&bytes)))
+}
+
+/// FNV-1a 64 位：给封面 URL 生成稳定缓存文件名，标准库即可实现。
+fn hash_url(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    h
+}
+
+/// 轻量 base64 编码，避免为一个封面缓存引入额外 crate。
+fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+/// 读取 Windows 当前强调色，供 GUI「主题色：自动」使用。
+/// Windows 把颜色存成 DWORD 的 ABGR，转成前端需要的 #RRGGBB。
+/// 优先取「个性化 → 颜色」里用户选的 AccentColorMenu，DWM 的 AccentColor 兜底。
+#[tauri::command]
+fn system_accent_color() -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let read_abgr = |path: &str, name: &str| -> Option<u32> {
+            hkcu.open_subkey(path).ok()?.get_value::<u32, _>(name).ok()
+        };
+        let raw = read_abgr(
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
+            "AccentColorMenu",
+        )
+        .or_else(|| read_abgr(r"Software\Microsoft\Windows\DWM", "AccentColor"));
+        Ok(raw.map(|v| {
+            let r = v & 0xff;
+            let g = (v >> 8) & 0xff;
+            let b = (v >> 16) & 0xff;
+            format!("#{r:02x}{g:02x}{b:02x}")
+        }))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(None)
+    }
+}
+
 #[tauri::command]
 fn cli_path() -> Result<String, String> {
     let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
@@ -235,16 +374,18 @@ fn cli_path() -> Result<String, String> {
 }
 
 /// 解析视频信息：同步调用 CLI 的 info --json，返回结构化结果（含封面原始 URL）。
+/// kind 来自 GUI 选项卡（video/user/season/series），决定纯数字 ID 按 UID 还是列表 ID 解释。
 #[tauri::command]
-fn inspect_video(target: String) -> Result<serde_json::Value, String> {
+fn inspect_video(target: String, kind: Option<String>) -> Result<serde_json::Value, String> {
     let root = project_root().ok_or_else(|| "找不到项目根目录，请先构建 CLI".to_string())?;
     let cli = root.join("packages").join("cli").join("dist").join("index.js");
 
     let mut cmd = Command::new("node");
-    cmd.arg(&cli)
-        .arg("info")
-        .arg(&target)
-        .arg("--json")
+    cmd.arg(&cli).arg("info").arg(&target);
+    if let Some(kind) = kind {
+        cmd.arg("--kind").arg(kind);
+    }
+    cmd.arg("--json")
         .current_dir(&root)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -325,6 +466,10 @@ fn open_db() -> Result<Connection, String> {
              status TEXT NOT NULL,
              progress INTEGER NOT NULL,
              detail TEXT NOT NULL,
+             args TEXT NOT NULL DEFAULT '[]',
+             dir TEXT NOT NULL DEFAULT '',
+             files TEXT NOT NULL DEFAULT '[]',
+             items TEXT NOT NULL DEFAULT '[]',
              created_at INTEGER NOT NULL,
              updated_at INTEGER NOT NULL
          );
@@ -365,6 +510,28 @@ fn open_db() -> Result<Connection, String> {
              CREATE INDEX idx_inspect_history_at ON inspect_history(at DESC);",
         )
         .map_err(|e| format!("重建 inspect_history 失败：{e}"))?;
+    }
+    // download_queue 旧表没有 args/dir/files 三列，逐列补齐（任务控制与删除文件需要）。
+    for (col, decl) in [
+        ("args", "TEXT NOT NULL DEFAULT '[]'"),
+        ("dir", "TEXT NOT NULL DEFAULT ''"),
+        ("files", "TEXT NOT NULL DEFAULT '[]'"),
+        ("items", "TEXT NOT NULL DEFAULT '[]'"),
+    ] {
+        let exists = conn
+            .prepare("PRAGMA table_info(download_queue)")
+            .and_then(|mut s| {
+                let rows = s.query_map([], |row| Ok(row.get::<_, String>(1)?))?;
+                Ok(rows.flatten().any(|name| name == col))
+            })
+            .unwrap_or(false);
+        if !exists {
+            conn.execute(
+                &format!("ALTER TABLE download_queue ADD COLUMN {col} {decl}"),
+                [],
+            )
+            .map_err(|e| format!("迁移 download_queue.{} 失败：{e}", col))?;
+        }
     }
     Ok(conn)
 }
@@ -419,7 +586,7 @@ fn list_download_queue() -> Result<Vec<TaskRecord>, String> {
     let conn = open_db()?;
     let mut stmt = conn
         .prepare(
-            "SELECT id, title, bvid, quality, codec, status, progress, detail
+            "SELECT id, title, bvid, quality, codec, status, progress, detail, args, dir, files, items
              FROM download_queue ORDER BY created_at DESC",
         )
         .map_err(|e| e.to_string())?;
@@ -434,6 +601,10 @@ fn list_download_queue() -> Result<Vec<TaskRecord>, String> {
                 status: row.get(5)?,
                 progress: row.get(6)?,
                 detail: row.get(7)?,
+                args: row.get(8)?,
+                dir: row.get(9)?,
+                files: row.get(10)?,
+                items: row.get(11)?,
                 demo: false,
             })
         })
@@ -450,15 +621,16 @@ fn upsert_download_queue(task: TaskRecord) -> Result<(), String> {
     let now = now_ms();
     conn.execute(
         "INSERT INTO download_queue
-             (id, title, bvid, quality, codec, status, progress, detail, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+             (id, title, bvid, quality, codec, status, progress, detail, args, dir, files, items, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)
          ON CONFLICT(id) DO UPDATE SET
              title = excluded.title, bvid = excluded.bvid, quality = excluded.quality,
              codec = excluded.codec, status = excluded.status, progress = excluded.progress,
-             detail = excluded.detail, updated_at = excluded.updated_at",
+             detail = excluded.detail, args = excluded.args, dir = excluded.dir, files = excluded.files,
+             items = excluded.items, updated_at = excluded.updated_at",
         params![
             task.id, task.title, task.bvid, task.quality, task.codec, task.status,
-            task.progress, task.detail, now,
+            task.progress, task.detail, task.args, task.dir, task.files, task.items, now,
         ],
     )
     .map_err(|e| format!("保存队列记录失败：{e}"))?;
@@ -478,6 +650,53 @@ fn clear_download_queue(keep_ids: Vec<String>) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// 按 id 批量删除队列记录（任务队列单项/批量删除用）。
+#[tauri::command]
+fn delete_download_tasks(ids: Vec<String>) -> Result<usize, String> {
+    if ids.is_empty() { return Ok(0); }
+    let conn = open_db()?;
+    let marks = vec!["?"; ids.len()].join(", ");
+    let sql = format!("DELETE FROM download_queue WHERE id IN ({marks})");
+    let n = conn.execute(&sql, params_from_iter(ids.iter().map(String::as_str)))
+        .map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
+/// 删除指定路径的文件（删除任务时可选删除已下载成品）。
+/// 前端负责拼接绝对路径并过滤：这里只删真实存在的普通文件，忽略目录与不存在项。
+#[tauri::command]
+fn remove_task_files(paths: Vec<String>) -> Result<usize, String> {
+    let mut removed = 0usize;
+    for p in paths {
+        let path = std::path::Path::new(&p);
+        if path.is_file() {
+            if std::fs::remove_file(path).is_ok() { removed += 1; }
+        }
+    }
+    Ok(removed)
+}
+
+/// 清理所有未完成的分片工作目录（删除任务时调用：半截子文件一律不保留）。
+/// 仅在无任务运行时由前端调用，避免误删正在下载的分片。
+#[tauri::command]
+fn clean_partial_files() -> Result<usize, String> {
+    let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
+    let tmp = root.join("data").join("tmp");
+    if !tmp.exists() { return Ok(0); }
+    let mut removed = 0usize;
+    for entry in std::fs::read_dir(&tmp).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let p = entry.path();
+        if p.is_dir() {
+            if std::fs::remove_dir_all(&p).is_ok() { removed += 1; }
+        } else if p.is_file() {
+            let _ = std::fs::remove_file(&p);
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 // ---------------------------------------------------------------------------
@@ -595,6 +814,87 @@ fn open_user_space(mid: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// 用系统默认程序打开已下载的视频文件。
+/// dir 为下载根目录（绝对路径），rel 为相对根目录的文件路径。
+#[tauri::command]
+fn open_video_file(dir: String, rel: String) -> Result<(), String> {
+    let base = PathBuf::from(&dir);
+    let full = if std::path::Path::new(&rel).is_absolute() {
+        PathBuf::from(&rel)
+    } else {
+        base.join(&rel)
+    };
+    if !full.is_file() {
+        return Err(format!("视频文件不存在：{}", full.to_string_lossy()));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        Command::new("explorer")
+            .arg(&full)
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| format!("打开视频失败：{e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&full)
+            .spawn()
+            .map_err(|e| format!("打开视频失败：{e}"))?;
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(&full)
+            .spawn()
+            .map_err(|e| format!("打开视频失败：{e}"))?;
+    }
+    Ok(())
+}
+
+/// 在系统文件管理器中打开视频所在目录，并尽量选中该文件。
+#[tauri::command]
+fn show_in_folder(dir: String, rel: String) -> Result<(), String> {
+    let base = PathBuf::from(&dir);
+    let full = if std::path::Path::new(&rel).is_absolute() {
+        PathBuf::from(&rel)
+    } else {
+        base.join(&rel)
+    };
+    if !full.exists() {
+        return Err(format!("文件不存在：{}", full.to_string_lossy()));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // explorer /select, 会在资源管理器中定位并选中该文件。
+        let select = format!("/select,{}", full.to_string_lossy());
+        Command::new("explorer")
+            .arg(&select)
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| format!("打开目录失败：{e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg("-R")
+            .arg(&full)
+            .spawn()
+            .map_err(|e| format!("打开目录失败：{e}"))?;
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let parent = full.parent().unwrap_or(std::path::Path::new("."));
+        Command::new("xdg-open")
+            .arg(parent)
+            .spawn()
+            .map_err(|e| format!("打开目录失败：{e}"))?;
+    }
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
@@ -603,6 +903,10 @@ fn main() {
             cancel_cli,
             read_config,
             save_config,
+            choose_download_dir,
+            max_download_cache_mb,
+            cache_cover,
+            system_accent_color,
             cli_path,
             inspect_video,
             list_inspect_history,
@@ -610,10 +914,15 @@ fn main() {
             list_download_queue,
             upsert_download_queue,
             clear_download_queue,
+            delete_download_tasks,
+            remove_task_files,
+            clean_partial_files,
             auth_status,
             auth_qr_start,
             auth_qr_poll,
-            open_user_space
+            open_user_space,
+            open_video_file,
+            show_in_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

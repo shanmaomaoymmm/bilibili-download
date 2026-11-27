@@ -19,9 +19,9 @@ const pageCount = computed(() => videoInfo.value?.pages.length ?? 0);
         {{ videoInfo.owner }} · <span class="mono">{{ videoInfo.bvid }}</span> · {{ pageCount }} 个分 P
       </div>
     </div>
-    <fluent-button size="small" :disabled="inspecting" @click="reparseCurrent">
-      <FluentIcon slot="start" name="refresh" :size="14" /> {{ inspecting ? '解析中…' : '重新解析' }}
-    </fluent-button>
+    <button class="text-btn" :disabled="inspecting" @click="reparseCurrent">
+      {{ inspecting ? '解析中…' : '重新解析' }}
+    </button>
   </div>
 </template>
 
@@ -35,10 +35,10 @@ const pageCount = computed(() => videoInfo.value?.pages.length ?? 0);
   flex: none;
   border-radius: 8px;
   overflow: hidden;
-  background: linear-gradient(150deg, #d9ecff, #8fc4f5);
+  background: linear-gradient(150deg, var(--accent-soft), var(--accent-ring));
   display: grid;
   place-items: center;
-  color: #1760a6;
+  color: var(--accent);
 
   img { width: 100%; height: 100%; object-fit: cover; display: block; }
 }

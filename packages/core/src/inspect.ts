@@ -1,6 +1,6 @@
 /** 视频解析（不下载）：输出可供 GUI 渲染的元信息与分 P 探测结果。 */
 import { BiliApi, type PageInspection } from './bili/api';
-import { detectKind, extractBvid, resolve, fetchUserProfile } from './resolver';
+import { detectKind, extractBvid, resolve, fetchUserProfile, type InputKind } from './resolver';
 import type { CollectionMeta } from './types';
 
 export interface InspectVideo {
@@ -36,6 +36,8 @@ export interface InspectList {
   cover: string;
   /** 集合所属 UP 主 mid（用于「访问主页」）。 */
   ownerMid: number;
+  /** 集合所属 UP 主昵称（封面右侧展示）。 */
+  owner: string;
   items: InspectItem[];
 }
 
@@ -68,13 +70,21 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
   return out;
 }
 
-/** 解析输入：视频返回分 P 详情；UP 主/合集/系列返回视频列表。 */
-export async function inspect(input: string, api: BiliApi, maxPages = 100): Promise<InspectResult> {
-  const kind = detectKind(input);
+/**
+ * 解析输入：视频返回分 P 详情；UP 主/合集/系列返回视频列表。
+ * forcedKind 由 GUI 选项卡经 `info --kind` 传入；不传时才自动识别（CLI 兼容）。
+ */
+export async function inspect(
+  input: string,
+  api: BiliApi,
+  maxPages = 100,
+  forcedKind?: InputKind,
+): Promise<InspectResult> {
+  const kind = forcedKind || detectKind(input);
 
   if (kind === 'video') {
     const bvid = extractBvid(input);
-    if (!bvid) throw new Error(`无法从输入提取 BV 号: ${input}`);
+    if (!bvid) throw new Error('没找到');
     const info = await api.videoInfo(bvid);
     const pages = await mapLimit(info.pages, 4, async (p) => {
       try {
@@ -99,7 +109,8 @@ export async function inspect(input: string, api: BiliApi, maxPages = 100): Prom
   }
 
   if (kind === 'user' || kind === 'season' || kind === 'series') {
-    const refs = await resolve(input, api, maxPages);
+    const refs = await resolve(input, api, maxPages, kind);
+    if (refs.length === 0) throw new Error('没找到');
     // 每个视频的封面/时长已由列表接口给出；分 P 数需逐个探测 videoInfo（只读 view 接口，很轻）。
     // 仅探测前若干条，避免大集合一次发出过多请求。
     const probeCount = Math.min(refs.length, LIST_PAGE_PROBE_LIMIT);
@@ -137,15 +148,18 @@ export async function inspect(input: string, api: BiliApi, maxPages = 100): Prom
     });
 
     // UP 主取正方形头像；合集/系列用第一条视频的横版封面兜底。
-    let cover = '';
+    // 昵称优先取 card 接口（合集/列表接口的 meta 不带 up 主昵称），失败时回退到视频里的 owner。
+    let cover = kind === 'user' ? '' : items[0]?.pic || '';
     let listName = refs[0]?.collection?.name || (kind === 'user' ? '用户投稿' : kind === 'season' ? '合集' : '系列');
+    let listOwner = items[0]?.owner || '';
     const ownerMid = refs[0]?.ownerMid || 0;
-    if (kind === 'user' && ownerMid) {
+    if (ownerMid) {
       const profile = await fetchUserProfile(api, ownerMid);
-      cover = profile.face || '';
-      if (profile.name) listName = profile.name;
-    } else {
-      cover = items[0]?.pic || '';
+      if (profile.name) listOwner = profile.name;
+      if (kind === 'user') {
+        cover = profile.face || '';
+        if (profile.name) listName = profile.name;
+      }
     }
 
     return {
@@ -154,9 +168,10 @@ export async function inspect(input: string, api: BiliApi, maxPages = 100): Prom
       name: listName,
       cover,
       ownerMid,
+      owner: listOwner,
       items,
     };
   }
 
-  throw new Error(`无法识别的输入: ${input}`);
+  throw new Error('没找到');
 }

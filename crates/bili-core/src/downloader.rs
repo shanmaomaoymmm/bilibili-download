@@ -1,8 +1,8 @@
 use anyhow::{anyhow, Context, Result};
 use futures::future::try_join_all;
 use futures::StreamExt;
-use reqwest::header::{HeaderMap, HeaderValue, CONTENT_LENGTH, RANGE, USER_AGENT};
-use reqwest::Client;
+use reqwest::header::{HeaderMap, HeaderValue, CONTENT_LENGTH, CONTENT_RANGE, RANGE, USER_AGENT};
+use reqwest::{Client, StatusCode};
 use serde::Serialize;
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -21,7 +21,7 @@ pub struct DownloadOptions {
     /// 分片数
     pub parts: usize,
     pub max_retries: u32,
-    /// 断点续传：存在 .part 时续传
+    /// 断点续传：存在 .partN 时从已下载字节继续，而非从头覆盖
     pub resume: bool,
 }
 
@@ -64,7 +64,7 @@ async fn probe_size(client: &Client, opts: &DownloadOptions) -> Result<u64> {
     let resp = client.get(&opts.url).headers(headers).send().await?;
     let total = resp
         .headers()
-        .get(reqwest::header::CONTENT_RANGE)
+        .get(CONTENT_RANGE)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.split('/').nth(1))
         .and_then(|s| s.parse::<u64>().ok())
@@ -75,36 +75,95 @@ async fn probe_size(client: &Client, opts: &DownloadOptions) -> Result<u64> {
 /// 双缓冲单块大小：一块写入磁盘时另一块继续接收网络数据，避免整分片驻留内存。
 const BUF_SIZE: usize = 1024 * 1024;
 
-/// 下载单个分片到 .partN 文件。
+/// 解析 Content-Range: "bytes 100-199/500" → (start, end, total)
+fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
+    let body = value.strip_prefix("bytes ")?;
+    let (range, total) = body.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    Some((start.parse().ok()?, end.parse().ok()?, total.parse().ok()?))
+}
+
+/// 读取已有分片的字节数（断点位置）。
+fn existing_part_size(part_file: &str) -> u64 {
+    std::fs::metadata(part_file).map(|m| m.len()).unwrap_or(0)
+}
+
+/// 下载单个分片到 .partN 文件，支持从断点续传。
+///
+/// 借鉴 JiJiDownCore：分片文件本身就是状态。续传时 `stat` 已落盘字节数，
+/// 用 `Range: bytes=<start+completed>-<end>` 请求剩余区间，append 写入。
+/// 服务端忽略 Range（返回 200 而非 206）时清空分片从头下载，避免拼接错位。
 async fn download_part(
     client: Client,
     opts: DownloadOptions,
-    _index: usize,
+    index: usize,
     start: u64,
     end: u64,
     part_file: String,
     counter: Arc<AtomicU64>,
-) -> Result<()> {
-    let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_str(&opts.user_agent)?);
-    headers.insert("Referer", HeaderValue::from_str(&opts.referer)?);
-    if !opts.cookie.is_empty() {
-        headers.insert("Cookie", HeaderValue::from_str(&opts.cookie)?);
+) -> Result<bool> {
+    let expected = end - start + 1;
+    let mut completed = if opts.resume { existing_part_size(&part_file) } else { 0 };
+    // 分片已完整：直接跳过（避免重复请求）。
+    if completed >= expected {
+        counter.fetch_add(completed, Ordering::Relaxed);
+        return Ok(completed > 0);
     }
-    headers.insert(RANGE, HeaderValue::from_str(&format!("bytes={}-{}", start, end))?);
+    // 已落盘字节超过预期（源变更/脏文件）：丢弃重下。
+    if completed > expected {
+        let _ = std::fs::remove_file(&part_file);
+        completed = 0;
+    }
 
     let mut last_err = None;
     for attempt in 0..=opts.max_retries {
-        match client.get(&opts.url).headers(headers.clone()).send().await {
-            Ok(resp) if resp.status().is_success() || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT => {
-                // 流式下载：front 收数据，填满后与 back 交换；写 back 时 front 继续收，
-                // 两块缓冲区轮流落盘，内存占用恒定为约 2 × BUF_SIZE。
+        let from = start + completed;
+        let mut headers = HeaderMap::new();
+        headers.insert(USER_AGENT, HeaderValue::from_str(&opts.user_agent)?);
+        headers.insert("Referer", HeaderValue::from_str(&opts.referer)?);
+        if !opts.cookie.is_empty() {
+            headers.insert("Cookie", HeaderValue::from_str(&opts.cookie)?);
+        }
+        headers.insert(RANGE, HeaderValue::from_str(&format!("bytes={}-{}", from, end))?);
+
+        match client.get(&opts.url).headers(headers).send().await {
+            Ok(resp) if resp.status() == StatusCode::PARTIAL_CONTENT => {
+                // 校验 CDN 返回的区间与请求一致，防止错位拼接（借鉴 JiJiDownCore 的 Content-Range 强校验）。
+                let range_ok = resp
+                    .headers()
+                    .get(CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(parse_content_range)
+                    .map(|(s, e, _)| s == from && e == end)
+                    .unwrap_or(false);
+                if !range_ok {
+                    last_err = Some(anyhow!("分片 {} Content-Range 与请求不符（请求 {}-{}）", index, from, end));
+                    // 源可能忽略 Range 或被 CDN 改写：清空分片，下次从 0 重下整段。
+                    if opts.resume {
+                        let _ = std::fs::remove_file(&part_file);
+                        completed = 0;
+                    }
+                    continue;
+                }
+
                 let mut file = OpenOptions::new()
                     .create(true)
                     .write(true)
-                    .truncate(true)
+                    // 续传用 append 追加，确保新数据接在已完成字节之后；write(true) 供新建时使用。
+                    .append(true)
                     .open(&part_file)?;
-                file.seek(SeekFrom::Start(0))?;
+                // append 模式下写入总在文件末尾。分片文件存的是「该分片内」的数据，
+                // 因此文件长度应等于分片内已下载字节 completed（= from - start），
+                // 而不是绝对起点 from。分片被删后 completed=0，文件末尾也应为 0。
+                let actual = file.seek(SeekFrom::End(0))?;
+                if actual != completed {
+                    last_err = Some(anyhow!(
+                        "分片 {} 断点不一致：期望 {}，实际 {}", index, completed, actual
+                    ));
+                    drop(file);
+                    continue;
+                }
+
                 let mut stream = resp.bytes_stream();
                 let mut front = Vec::with_capacity(BUF_SIZE);
                 let mut back = Vec::with_capacity(BUF_SIZE);
@@ -126,14 +185,80 @@ async fn download_part(
                         Err(e) => { stream_err = Some(anyhow!("读取流失败: {}", e)); break; }
                     }
                 }
-                if let Some(e) = stream_err { last_err = Some(e); continue; }
+                if let Some(e) = stream_err {
+                    last_err = Some(e);
+                    // 保留已落盘的分片，下次从新断点续传。
+                    completed = existing_part_size(&part_file);
+                    drop(file);
+                    continue;
+                }
                 if !front.is_empty() {
                     file.write_all(&front)?;
                     total += front.len() as u64;
                 }
                 file.flush()?;
+                drop(file);
+
+                let now = existing_part_size(&part_file);
+                if now < expected {
+                    // 服务端提前结束：记录为失败，保留分片继续重试。
+                    last_err = Some(anyhow!("分片 {} 数据不完整：{}/{}", index, now, expected));
+                    completed = now;
+                    continue;
+                }
                 counter.fetch_add(total, Ordering::Relaxed);
-                return Ok(());
+                return Ok(completed > 0);
+            }
+            Ok(resp) if resp.status() == StatusCode::OK => {
+                // 服务端忽略了 Range：清空分片从头下载整段，避免拼出错误文件。
+                if opts.resume {
+                    let _ = std::fs::remove_file(&part_file);
+                }
+                let mut file = OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .open(&part_file)?;
+                let mut stream = resp.bytes_stream();
+                let mut front = Vec::with_capacity(BUF_SIZE);
+                let mut back = Vec::with_capacity(BUF_SIZE);
+                let mut total = 0u64;
+                let mut stream_err = None;
+                while let Some(chunk) = stream.next().await {
+                    match chunk {
+                        Ok(chunk) => {
+                            if front.len() + chunk.len() > BUF_SIZE {
+                                std::mem::swap(&mut front, &mut back);
+                                back.extend_from_slice(&chunk);
+                                file.write_all(&back)?;
+                                total += back.len() as u64;
+                                back.clear();
+                            } else {
+                                front.extend_from_slice(&chunk);
+                            }
+                        }
+                        Err(e) => { stream_err = Some(anyhow!("读取流失败: {}", e)); break; }
+                    }
+                }
+                if let Some(e) = stream_err {
+                    last_err = Some(e);
+                    completed = existing_part_size(&part_file);
+                    continue;
+                }
+                if !front.is_empty() {
+                    file.write_all(&front)?;
+                    total += front.len() as u64;
+                }
+                file.flush()?;
+                drop(file);
+                let now = existing_part_size(&part_file);
+                if now < expected {
+                    last_err = Some(anyhow!("分片 {} 数据不完整：{}/{}", index, now, expected));
+                    completed = now;
+                    continue;
+                }
+                counter.fetch_add(total, Ordering::Relaxed);
+                return Ok(false);
             }
             Ok(resp) => last_err = Some(anyhow!("HTTP {}: {}", resp.status(), opts.url)),
             Err(e) => last_err = Some(anyhow!("请求失败: {}", e)),
@@ -183,20 +308,47 @@ pub async fn download(opts: DownloadOptions) -> Result<DownloadStats> {
         }));
     }
     let results = try_join_all(handles).await.map_err(|e| anyhow!("分片任务调度失败: {}", e))?;
+    let mut resumed = false;
     for r in results {
-        r.map_err(|e| anyhow!("分片下载失败: {}", e))?;
+        resumed |= r.map_err(|e| anyhow!("分片下载失败: {}", e))?;
     }
 
-    // 合并分片
-    let mut out = File::create(dest)?;
+    // 合并分片前逐个校验大小，避免把半截分片拼成损坏文件。
+    for (i, &(s, e)) in ranges.iter().enumerate() {
+        let part_file = format!("{}.part{}", opts.dest, i);
+        let size = std::fs::metadata(&part_file)
+            .with_context(|| format!("分片 {} 不存在", i))?
+            .len();
+        let expected = e - s + 1;
+        if size != expected {
+            return Err(anyhow!("分片 {} 大小不符：期望 {}，实际 {}", i, expected, size));
+        }
+    }
+
+    // 合并分片到临时文件，再原子 rename，避免半截成品。
+    let temp = format!("{}.merging", opts.dest);
+    {
+        let mut out = File::create(&temp)?;
+        for i in 0..ranges.len() {
+            let part_file = format!("{}.part{}", opts.dest, i);
+            let mut pf = File::open(&part_file)?;
+            std::io::copy(&mut pf, &mut out)?;
+        }
+        out.flush()?;
+    }
+    let merged = std::fs::metadata(&temp)?.len();
+    if merged != total {
+        let _ = std::fs::remove_file(&temp);
+        return Err(anyhow!("合并后大小不符：期望 {}，实际 {}", total, merged));
+    }
+    std::fs::rename(&temp, dest)?;
+
+    // 合并成功后删除分片，保留失败任务的分片供下次续传。
     for i in 0..ranges.len() {
         let part_file = format!("{}.part{}", opts.dest, i);
-        let mut pf = File::open(&part_file)?;
-        std::io::copy(&mut pf, &mut out)?;
         let _ = std::fs::remove_file(&part_file);
     }
-    out.flush()?;
 
     let bytes = std::fs::metadata(&opts.dest)?.len();
-    Ok(DownloadStats { bytes, parts: ranges.len(), resumed: false })
+    Ok(DownloadStats { bytes, parts: ranges.len(), resumed })
 }

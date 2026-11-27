@@ -27,7 +27,6 @@ const { tasks, nav, activeCount, doneCount, overall, concurrency, cacheMB } = us
           <div class="task-meta tiny muted">{{ task.quality }} · {{ task.codec }} · {{ task.detail }}</div>
           <div class="progress"><div class="progress-fill" :style="{ width: task.progress + '%' }"></div></div>
         </div>
-        <span v-if="task.demo" class="demo-tag tiny">示例</span>
       </div>
     </div>
   </div>
@@ -45,7 +44,6 @@ const { tasks, nav, activeCount, doneCount, overall, concurrency, cacheMB } = us
   flex-direction: column;
   gap: 2px;
 }
-.stat-num { font-size: 19px; font-weight: 600; letter-spacing: -0.3px; }
+.stat-num { font-size: 19px; font-weight: 600; letter-spacing: -0.3px; font-variant-numeric: tabular-nums; }
 .task-list { padding: 0 10px 12px; display: flex; flex-direction: column; gap: 4px; }
-.demo-tag { color: var(--text-3); border: 1px solid var(--stroke); border-radius: 5px; padding: 1px 5px; flex: none; }
 </style>

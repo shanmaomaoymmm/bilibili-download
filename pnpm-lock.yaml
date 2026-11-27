@@ -194,6 +194,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@fluentui/svg-icons':
+        specifier: ^1.1.347
+        version: 1.1.347
       '@fluentui/tokens':
         specifier: 1.0.0-alpha.25
         version: 1.0.0-alpha.25
@@ -206,6 +209,9 @@ importers:
       '@microsoft/focusgroup-polyfill':
         specifier: ^1.6.0
         version: 1.6.0
+      fluentui-emoji:
+        specifier: ^1.3.0
+        version: 1.3.0
       vue:
         specifier: ^3.5.13
         version: 3.5.46(typescript@5.9.3)
@@ -431,6 +437,9 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@fluentui/svg-icons@1.1.347':
+    resolution: {integrity: sha512-PnSrUSMa46PUIYtGoKLRrsWvfe5NtDRb4plCoAdggVGyimT36rqOiNWSa3tsAtWY2rS+Z2XD43sjqAZYgMREJg==}
 
   '@fluentui/tokens@1.0.0-alpha.25':
     resolution: {integrity: sha512-4CiBaJELy/aJV0Gjkw9kZwd4fmUnm5jyvYrTbngHmT31vCMcSZ9gcm1yzJUc5/QtIZ4rEXctXJ4cXE+EQxQxZw==}
@@ -880,6 +889,9 @@ packages:
     resolution: {integrity: sha512-PpOwAdQ/YlXQ2vj8a3h8IipDuYRi3wceVQQGYWxNINccq40Anw7BlsEXCMbt1Zt+OLA6Fq9suIpIWD0OsnISlw==}
     engines: {node: '>=8'}
 
+  fluentui-emoji@1.3.0:
+    resolution: {integrity: sha512-JTXXwqIie2rWTgOkIJDJxr0WtwTz2WU4kdOq8buLVThYwQ264aFR2jdTyuon2oEbLqqGMT64zI4btyn1saB2xw==}
+
   fsevents@2.3.3:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
@@ -1175,6 +1187,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.25.12':
     optional: true
+
+  '@fluentui/svg-icons@1.1.347': {}
 
   '@fluentui/tokens@1.0.0-alpha.25':
     dependencies:
@@ -1535,6 +1549,8 @@ snapshots:
     dependencies:
       locate-path: 5.0.0
       path-exists: 4.0.0
+
+  fluentui-emoji@1.3.0: {}
 
   fsevents@2.3.3:
     optional: true

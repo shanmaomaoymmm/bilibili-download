@@ -69,7 +69,9 @@ const codecOpts = [
   position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  // 复选框与右侧编号之间留 16px（原 12px + 4px）；复选框用 margin-top
+  // 相对行号（高约 24px）垂直居中，而不是贴着行顶。
+  gap: 16px;
   padding: 14px 0;
   border-bottom: 1px solid var(--stroke);
 
@@ -85,10 +87,12 @@ const codecOpts = [
     background: var(--accent);
   }
 }
-.page-check { margin: 2px 0 0; flex: none; }
+// 行号高约 24px、复选框高 16px，上边距 4px 使两者中线对齐。
+.page-check { margin: 4px 0 0; flex: none; }
 .page-no {
+  font-family: var(--font-display);
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--accent);
   line-height: 1.1;
   min-width: 28px;
@@ -110,9 +114,10 @@ const codecOpts = [
   min-width: 96px;
   max-width: 180px;
 }
-.page-download { margin-left: auto; flex: none; height: 30px; }
+// 与左侧两个 FluentSelect 实际外框等高（34px）。
+.page-download { margin-left: auto; flex: none; height: 34px; min-height: 34px; }
 
-@media (max-width: 1100px) {
+@media (max-width: 900px) {
   .select-sm { max-width: none; }
 }
 </style>

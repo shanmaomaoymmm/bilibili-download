@@ -7,21 +7,29 @@ import FluentInput from '../FluentInput.vue';
 const { kind, target, inspecting, doInspect, history, useHistory, formatTime } = useAppState();
 
 const inputLabel = computed(() =>
-  kind.value === 'user' ? 'UP 主空间链接或 UID' : kind.value === 'season' ? '合集链接' : '视频链接或 BV 号'
+  kind.value === 'user'
+    ? 'UP 主空间链接或 UID'
+    : kind.value === 'season'
+      ? '合集链接或 season_id'
+      : kind.value === 'series'
+        ? '视频列表链接或 series_id'
+        : '视频链接或 BV 号'
 );
 const inputPlaceholder = computed(() =>
   kind.value === 'user'
-    ? 'https://space.bilibili.com/946974 或 UID'
+    ? '粘贴链接或输入 UID'
     : kind.value === 'season'
-      ? 'https://space.bilibili.com/xxx/lists/yyy?type=season'
-      : 'BV1AoHhzwEjA 或 https://www.bilibili.com/video/...'
+      ? '粘贴链接或输入 season_id'
+      : kind.value === 'series'
+        ? '粘贴链接或输入 series_id'
+        : '粘贴链接或输入 BV 号'
 );
 
 function kindLabel(k: string): string {
-  return k === 'user' ? 'UP主' : k === 'season' ? '合集' : '视频';
+  return k === 'user' ? 'UP主' : k === 'season' ? '合集' : k === 'series' ? '视频列表' : '视频';
 }
 function kindIcon(k: string): string {
-  return k === 'user' ? 'people' : k === 'season' ? 'collection' : 'film';
+  return k === 'user' ? 'people' : k === 'series' ? 'series' : k === 'season' ? 'collection' : 'film';
 }
 </script>
 
@@ -30,14 +38,27 @@ function kindIcon(k: string): string {
     <div class="hero-body">
           <label class="input-label">{{ inputLabel }}</label>
           <div class="parse-row">
-            <div class="input-large">
-              <FluentInput v-model="target" :placeholder="inputPlaceholder" @enter="doInspect" />
+            <div class="input-shell">
+              <FluentInput v-model="target" :aria-label="inputLabel" :placeholder="inputPlaceholder" @enter="doInspect">
+                <FluentIcon slot="start" name="link" :size="16" />
+                <fluent-button
+                  v-if="target"
+                  slot="end"
+                  class="input-clear"
+                  appearance="subtle"
+                  size="small"
+                  aria-label="清空输入"
+                  title="清空"
+                  @click="target = ''"
+                >
+                  <FluentIcon name="close" :size="14" />
+                </fluent-button>
+              </FluentInput>
             </div>
-            <fluent-button appearance="subtle" size="small" @click="target = ''">清空</fluent-button>
+            <fluent-button class="parse-btn" appearance="primary" :disabled.prop="inspecting" @click="doInspect">
+              <FluentIcon slot="start" name="search" :size="16" /> {{ inspecting ? '解析中…' : '解析' }}
+            </fluent-button>
           </div>
-          <fluent-button class="parse-btn" appearance="primary" :disabled="inspecting" @click="doInspect">
-            <FluentIcon slot="start" name="search" :size="16" /> {{ inspecting ? '解析中…' : '解析' }}
-          </fluent-button>
 
       <!-- 历史记录并入解析面板，无独立卡片 -->
       <div class="history-inline">
@@ -51,7 +72,7 @@ function kindIcon(k: string): string {
             <FluentIcon :name="kindIcon(h.kind)" :size="16" />
             <div class="history-main">
               <div class="task-title">{{ h.title }}</div>
-              <div class="tiny muted mono">{{ h.kind === 'video' ? h.bvid : h.input.slice(0, 40) }}{{ h.owner ? ` · ${h.owner}` : '' }}</div>
+              <div class="tiny muted history-sub"><span class="mono">{{ h.kind === 'video' ? h.bvid : h.input.slice(0, 40) }}</span><span v-if="h.owner">{{ ` · ${h.owner}` }}</span></div>
             </div>
             <div class="history-meta">
               <span class="history-kind" :class="`kind-${h.kind}`">{{ kindLabel(h.kind) }}</span>
@@ -67,10 +88,35 @@ function kindIcon(k: string): string {
 <style scoped lang="scss">
 .parse-row {
   display: flex;
+  align-items: center;
   gap: 12px;
 
-  .input-large { flex: 1; min-width: 0; display: flex; }
-  fluent-button { flex: none; align-self: center; }
+  .input-shell {
+    flex: 1;
+    min-width: 0;
+    height: 48px;
+
+    :deep(.f-input) {
+      display: block;
+      width: 100%;
+      max-width: none;
+      height: 48px;
+    }
+
+    :deep(fluent-text-input::part(root)) { height: 48px; }
+    // f2d 聚焦时把 border-bottom 从 1px 改成 0，内容盒高度变化会让 start/end 图标下移 0.5px。
+    // 保留 1px 透明底边，视觉不变但布局稳定。
+    :deep(fluent-text-input:focus-within::part(root)) { border-bottom: 1px solid transparent; }
+    :deep(svg) { pointer-events: none; }
+  }
+
+  .input-clear {
+    width: 34px;
+    height: 34px;
+    min-width: 0;
+    padding: 0;
+    color: var(--text-3);
+  }
 }
 .parse-btn { height: 48px; flex: none; }
 .history-inline {
@@ -98,6 +144,13 @@ function kindIcon(k: string): string {
   &:hover { background: var(--hover); border-radius: 8px; }
 }
 .history-main { flex: 1; min-width: 0; }
+// ID / BVID 用等宽便于辨认，UP 主昵称是自然语言，沿用正文 Segoe UI Variable Text，
+// 避免中文落在 Cascadia Code 上回退后与数字字形割裂。
+.history-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .history-meta {
   flex: none;
   display: flex;
@@ -115,6 +168,7 @@ function kindIcon(k: string): string {
   &.kind-video { background: var(--accent-soft); color: var(--accent); }
   &.kind-user { background: rgba(127, 119, 221, 0.14); color: #8b83e8; }
   &.kind-season { background: rgba(29, 158, 117, 0.14); color: #1d9e75; }
+  &.kind-series { background: rgba(201, 123, 29, 0.14); color: #c97b1d; }
 }
 .history-time { flex: none; }
 </style>

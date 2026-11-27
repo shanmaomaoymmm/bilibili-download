@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import { BiliApi, VideoInfo, PlayUrlInfo } from '../bili/api';
-import { cookieHeader, UA } from '../bili/client';
+import { cookieHeader, UA, request } from '../bili/client';
 import { Config, Reporter, TaskState, VideoRef } from '../types';
 import { TMP_DIR, STATE_FILE, ensureLayout } from '../paths';
 import { renderName, renderCollectionDir, renderMultiPageDir } from './naming';
@@ -70,6 +70,9 @@ export interface DownloadOutcome {
   ok: number;
   skipped: number;
   failed: number;
+  /** 下载根目录（绝对路径），供 GUI 定位已下载文件。 */
+  dir: string;
+  /** 本次运行产出的 mp4 相对 dir 的路径。 */
   files: string[];
 }
 
@@ -78,10 +81,12 @@ const activeJobs = new Set<{ work: string; tempTarget: string }>();
 let cancelled = false;
 let signalRegistered = false;
 
-/** 同步删除未完成任务的工作目录与临时成品；信号处理器和异常路径共用。 */
+/**
+ * 收到 Ctrl+C 时的同步清理：只删合成到一半的临时成品，保留 work 目录里的分片。
+ * 分片是断点续传的状态载体，留着下次才能从断点接着下（JiJiDownCore 同款思路）。
+ */
 export function cleanupInterrupted(): void {
   for (const job of activeJobs) {
-    try { fs.rmSync(job.work, { recursive: true, force: true }); } catch { /* ignore */ }
     try { fs.rmSync(job.tempTarget, { force: true }); } catch { /* ignore */ }
   }
   activeJobs.clear();
@@ -98,11 +103,19 @@ function ensureSignalHandler(reporter: Reporter): void {
   });
 }
 
-/** 清理上次异常退出遗留在项目临时目录中的分片和中间文件。 */
+/**
+ * 清理遗留的空工作目录。含分片的目录是断点续传的状态，必须保留；
+ * 只删掉目录下没有任何 .partN 文件的空壳，避免无限堆积。
+ */
 export function cleanStaleTemp(): void {
   if (!fs.existsSync(TMP_DIR)) return;
   for (const name of fs.readdirSync(TMP_DIR)) {
-    try { fs.rmSync(path.join(TMP_DIR, name), { recursive: true, force: true }); } catch { /* ignore */ }
+    const dir = path.join(TMP_DIR, name);
+    try {
+      if (!fs.statSync(dir).isDirectory()) continue;
+      const hasParts = fs.readdirSync(dir).some((f) => /\.part\d+$/.test(f));
+      if (!hasParts) fs.rmSync(dir, { recursive: true, force: true });
+    } catch { /* ignore */ }
   }
 }
 
@@ -113,6 +126,73 @@ function finalizeOutput(temp: string, target: string): void {
 }
 
 /** 下载单个分 P。 */
+/**
+ * 探测流的总字节数。
+ * 注意：DASH 模式下 playUrl 的 videoSize/audioSize 是带宽(bandwidth, bps)而非文件字节，
+ * 直接当大小用会导致进度瞬间到 100%，所以一律通过 CDN 的 Content-Range 拿真实大小。
+ * 探测失败时退回估算值（bandwidth × duration / 8），再失败返回 0（前端只显示阶段文案）。
+ */
+async function probeStreamSize(
+  url: string,
+  referer: string,
+  cookie: string,
+  fallbackBytes = 0
+): Promise<number> {
+  try {
+    const res = await request(url, {
+      method: 'GET',
+      headers: {
+        Range: 'bytes=0-0',
+        Referer: referer,
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+      retries: 1,
+      timeoutMs: 12000,
+    });
+    const cr = res.headers.get('content-range') || '';
+    const total = Number(cr.split('/')[1]);
+    if (Number.isFinite(total) && total > 0) return total;
+    const len = Number(res.headers.get('content-length'));
+    if (Number.isFinite(len) && len > 0) return len;
+  } catch { /* 探测失败：用估算值兜底 */ }
+  return fallbackBytes > 0 ? Math.floor(fallbackBytes) : 0;
+}
+
+/**
+ * 轮询 work 目录下 dest 的分片（video.m4s.partN）大小之和，换算成阶段内百分比。
+ * 分片边下边 append 写盘，因此能反映真实进度；缓存命中时直接写完 dest，轮询立即结束。
+ */
+function watchPartProgress(
+  dest: string,
+  total: number,
+  base: number,
+  span: number,
+  report: (percent: number) => void
+): () => void {
+  const dir = path.dirname(dest);
+  const name = path.basename(dest);
+  let last = -1;
+  const timer = setInterval(() => {
+    try {
+      let bytes = 0;
+      for (const f of fs.readdirSync(dir)) {
+        if (f.startsWith(`${name}.part`) && /\.part\d+$/.test(f)) {
+          bytes += fs.statSync(path.join(dir, f)).size;
+        }
+      }
+      if (!bytes) return; // 尚未落盘完成首批块
+      // total<=0（探测失败/缓存命中）：阶段内给一个爬升但不封顶的估计，最多到阶段上限。
+      const ratio = total > 0 ? Math.min(1, bytes / total) : Math.min(1, bytes / (bytes + 8 * 1024 * 1024));
+      const pct = Math.max(0, Math.min(100, Math.round(base + ratio * span)));
+      if (pct !== last) {
+        last = pct;
+        report(pct);
+      }
+    } catch { /* 目录尚未建立等：忽略 */ }
+  }, 400);
+  return () => clearInterval(timer);
+}
+
 async function downloadPage(
   api: BiliApi,
   cfg: Config,
@@ -125,7 +205,7 @@ async function downloadPage(
   downdir: string,
   force: boolean,
   cache: MemoryDownloadCache,
-  onDone: (label: string) => void
+  onDone: (label: string, status: 'done' | 'failed' | 'skipped') => void
 ): Promise<'ok' | 'skipped' | 'failed'> {
   // key 带上目标目录，避免不同集合/多 P 分组中相同 bvid 互相覆盖
   const group = path.relative(downdir, targetDir) || '_root';
@@ -144,7 +224,7 @@ async function downloadPage(
     state.status = 'done';
     saveState(states);
     reporter.log(`跳过已存在: ${path.basename(target)}`, 'success');
-    onDone(path.basename(target));
+    onDone(path.basename(target), 'skipped');
     return 'skipped';
   }
 
@@ -191,6 +271,14 @@ async function downloadPage(
 
     const native = loadNative();
     fs.mkdirSync(work, { recursive: true });
+    // 强制下载时清掉旧分片，确保从头重新下载而不是续传旧数据。
+    if (force) {
+      for (const f of fs.readdirSync(work)) {
+        if (/\.part\d+$/.test(f)) {
+          try { fs.rmSync(path.join(work, f), { force: true }); } catch { /* ignore */ }
+        }
+      }
+    }
     activeJobs.add(job);
     const cookies = cookieHeader(loadCookies());
     const referer = `https://www.bilibili.com/video/${ref.bvid}/`;
@@ -224,6 +312,7 @@ async function downloadPage(
           maxRetries: 3,
         });
         if (r.ok) {
+          if (r.resumed) reporter.log(`${label}从断点续传完成: ${path.basename(dest)}`, 'success');
           // 缓存整个流：先按已知大小腾空间，再读入内存，避免临时超限
           if (cache.enabled) {
             try {
@@ -243,19 +332,53 @@ async function downloadPage(
       throw new Error(`${label}下载失败（已尝试 ${urls.length} 个 CDN）: ${lastErr.slice(0, 200)}`);
     };
 
+    // 进度上报：视频流 0~78%，音频流 78~96%，合成 96~99%，完成置 100%。
+    // 单流（无音频）视频占 0~96%。
+    const fileName = path.basename(target);
+    const duration = info.pages.find((p) => p.page === page)?.duration || 0;
+    const reportProgress = (percent: number, stage: 'video' | 'audio' | 'merge') => {
+      reporter.progressItem?.({
+        bvid: ref.bvid, page, file: fileName, percent, stage,
+      });
+    };
+    const hasAudio = play.dash && !!play.audioUrl;
+
     const videoDest = path.join(work, 'video.m4s');
-    await downloadWithBackup([play.videoUrl, ...(play.videoBackups || [])], videoDest, '视频流');
+    const videoUrls = [play.videoUrl, ...(play.videoBackups || [])].filter(Boolean) as string[];
+    const videoTotal = await probeStreamSize(
+      videoUrls[0] || '', referer, cookies.Cookie || '',
+      (play.videoSize || 0) * duration / 8
+    );
+    const stopVideo = watchPartProgress(videoDest, videoTotal, 0, hasAudio ? 78 : 96, (p) => reportProgress(p, 'video'));
+    try {
+      await downloadWithBackup(videoUrls, videoDest, '视频流');
+    } finally {
+      stopVideo();
+    }
+    reportProgress(hasAudio ? 78 : 96, 'video');
 
     let finalSource = videoDest;
-    if (play.dash && play.audioUrl) {
+    if (hasAudio && play.audioUrl) {
       const audioDest = path.join(work, 'audio.m4s');
-      await downloadWithBackup([play.audioUrl, ...(play.audioBackups || [])], audioDest, '音频流');
+      const audioUrls = [play.audioUrl, ...(play.audioBackups || [])].filter(Boolean) as string[];
+      const audioTotal = await probeStreamSize(
+        audioUrls[0] || '', referer, cookies.Cookie || '',
+        (play.audioSize || 0) * duration / 8
+      );
+      const stopAudio = watchPartProgress(audioDest, audioTotal, 78, 18, (p) => reportProgress(p, 'audio'));
+      try {
+        await downloadWithBackup(audioUrls, audioDest, '音频流');
+      } finally {
+        stopAudio();
+      }
+      reportProgress(96, 'audio');
 
       state.status = 'merging';
       state.quality = actualQn;
       state.codec = play.codec;
       saveState(states);
       reporter.log(`合成: ${path.basename(target)}`, 'info');
+      reportProgress(98, 'merge');
       const merged = await native.muxAv({
         video: videoDest,
         audio: audioDest,
@@ -282,7 +405,7 @@ async function downloadPage(
     state.codec = play.codec;
     state.updatedAt = Date.now();
     saveState(states);
-    onDone(path.basename(target));
+    onDone(path.basename(target), 'done');
     return 'ok';
   } catch (e: any) {
     state.status = 'failed';
@@ -290,11 +413,12 @@ async function downloadPage(
     state.updatedAt = Date.now();
     saveState(states);
     reporter.log(`失败 ${path.basename(target)}: ${state.error}`, 'error');
-    onDone(path.basename(target));
+    onDone(path.basename(target), 'failed');
     return 'failed';
   } finally {
     activeJobs.delete(job);
-    try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* ignore */ }
+    // work 目录里的分片是断点状态：成功路径已删除，失败/取消时保留供下次续传。
+    // 这里只删合成到一半的临时成品，避免把它误认成完整文件。
     try { fs.rmSync(tempTarget, { force: true }); } catch { /* ignore */ }
   }
 }
@@ -344,7 +468,7 @@ export async function runDownload(
     }
     reporter.log('目录分组：');
     for (const [g, n] of groups) reporter.log(`  [目录] ${g}  (${n} 个)`);
-    return { total: activeRefs.length, ok: 0, skipped: 0, failed: 0, files: [] };
+    return { total: activeRefs.length, ok: 0, skipped: 0, failed: 0, dir: path.resolve(downdir), files: [] };
   }
 
   const cache = new MemoryDownloadCache(cfg.downloadCacheMB);
@@ -363,7 +487,7 @@ export async function runDownload(
     reporter.log('内存下载缓存已关闭', 'info');
   }
 
-  const outcome: DownloadOutcome = { total: 0, ok: 0, skipped: 0, failed: 0, files: [] };
+  const outcome: DownloadOutcome = { total: 0, ok: 0, skipped: 0, failed: 0, dir: path.resolve(downdir), files: [] };
 
   // 先解析每个视频的详情与分 P
   const tasks: Array<{ ref: VideoRef; info: VideoInfo; pages: number[]; targetDir: string }> = [];
@@ -427,6 +551,30 @@ export async function runDownload(
     for (const p of t.pages) queue.push({ ref: t.ref, info: t.info, page: p, targetDir: t.targetDir });
   }
 
+  // 附加事件：把真实下载计划推给 GUI，任务队列据此展开成「每个视频文件一行」。
+  // 封面统一用主封面 info.pic（分 P 没有单独封面），终端 Reporter 不实现 plan，故 CLI 输出不变。
+  reporter.plan?.(
+    queue.map((j) => {
+      const part = j.info.pages.find((p) => p.page === j.page)?.part;
+      const title = j.info.pages.length > 1 && part && part !== j.info.title
+        ? `${j.info.title} · ${part}` : j.info.title;
+      const relPath = path.relative(downdir, path.join(j.targetDir, renderName(cfg, j.info, j.page)));
+      return {
+        bvid: j.ref.bvid,
+        page: j.page,
+        title,
+        pic: j.info.pic || j.ref.pic || '',
+        file: path.basename(relPath),
+        relPath,
+        owner: j.info.owner || j.ref.owner || '',
+        source: j.ref.source || 'video',
+        collectionName: j.ref.collection?.name || '',
+        collectionKind: j.ref.collection?.kind || '',
+        index: j.ref.index || 0,
+      };
+    })
+  );
+
   let cursor = 0;
   let completed = 0;
   const worker = async () => {
@@ -436,7 +584,10 @@ export async function runDownload(
         api, cfg, reporter, job.ref, job.info, job.page, job.targetDir, states, downdir,
         opts.force || false,
         cache,
-        (label) => reporter.progress(++completed, queue.length, label)
+        (label, status) => {
+          reporter.progress(++completed, queue.length, label);
+          reporter.item?.({ bvid: job.ref.bvid, page: job.page, file: label, status });
+        }
       );
       if (r === 'ok') outcome.ok++;
       else if (r === 'skipped') outcome.skipped++;

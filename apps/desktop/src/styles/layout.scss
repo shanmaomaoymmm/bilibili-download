@@ -7,6 +7,16 @@
   flex-direction: column;
   min-height: 100%;
   animation: fade-in 0.22s ease both;
+
+  // 下载页内部的列表需要自身滚动：父级必须有确定高度，否则 flex:1 + overflow:auto 不会生效。
+  // overflow:hidden 会裁掉卡片阴影；overflow:clip 不产生滚动容器，配合 clip-margin
+  // 让卡片贴到内容区底边，同时给阴影留出可见的溢出空间。
+  &.download-page {
+    height: 100%;
+    min-height: 0;
+    overflow: clip;
+    overflow-clip-margin: 10px;
+  }
 }
 
 @keyframes fade-in {
@@ -88,9 +98,9 @@
   border-radius: 9px;
   display: grid;
   place-items: center;
-  background: linear-gradient(150deg, #d9ecff, #8fc4f5);
-  color: #1760a6;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 2px 7px rgba(20, 80, 140, 0.18);
+  background: linear-gradient(150deg, var(--accent-soft), var(--accent-ring));
+  color: var(--accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 7px var(--accent-soft);
 
   &.done { background: linear-gradient(150deg, #d9f7e2, #93d8a8); color: #176c35; }
   &.failed { background: linear-gradient(150deg, #ffe0e4, #f4a3ad); color: #a02032; }
@@ -110,14 +120,14 @@
 .progress-fill {
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #2b88e8, #0f6cbd);
+  background: linear-gradient(90deg, var(--accent-hover), var(--accent));
   transition: width 0.25s ease;
 }
 
 .empty-state { padding: 60px 20px; text-align: center; }
 
 // 响应式：窄窗口单列堆叠，侧栏回到自然高度（取消 flex 拉伸）
-@media (max-width: 1100px) {
+@media (max-width: 900px) {
   .workspace { grid-template-columns: 1fr; }
   .col.side { display: flex; flex-direction: column; }
 }

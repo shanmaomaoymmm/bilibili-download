@@ -21,7 +21,11 @@ program
   .option('-f, --force', '强制重新下载并覆盖已存在的文件（旧低画质文件可用此重新下载）')
   .option('--guest', '跳过登录提示，以游客模式运行')
   .option('--json', '输出 NDJSON（供 GUI 消费）')
-  .option('--max-pages <n>', '用户空间最多翻页数', parseInt);
+  .option('--max-pages <n>', '用户空间最多翻页数', parseInt)
+  .addOption(
+    new Option('--kind <type>', 'info 命令按指定类型解释输入：video/user/season/series；GUI 按选项卡传入')
+      .choices(['video', 'user', 'season', 'series']),
+  );
 
 function makeRun(command: string) {
   return async (inputs: string[], opts: any) => {
@@ -51,9 +55,16 @@ function makeRun(command: string) {
         guest: opts.guest,
         maxPages: opts.maxPages,
       };
-      await run(command, inputs, options, reporter);
+      const result = await run(command, inputs, options, reporter);
       if (opts.json) {
-        process.stdout.write(JSON.stringify({ type: 'done', command }) + '\n');
+        // 附加产物文件清单与目录，供 GUI 做「删除任务时可选删除文件」；
+        // 纯附加字段，不改变任何命令的参数、类型判断或输出语义。
+        const done: Record<string, unknown> = { type: 'done', command };
+        if (result.outcome) {
+          done.files = result.outcome.files;
+          done.dir = result.outcome.dir;
+        }
+        process.stdout.write(JSON.stringify(done) + '\n');
       }
     } catch (e: any) {
       const msg = e?.message || String(e);
@@ -76,12 +87,12 @@ program
 
 program
   .command('season <targets...>')
-  .description('按合集链接或 season_id 下载')
+  .description('按合集链接或 season_id 下载（与 series 的 ID 会重合，必须显式选命令）')
   .action(makeRun('season'));
 
 program
   .command('series <targets...>')
-  .description('按播放列表链接或 series_id 下载')
+  .description('按视频列表链接或 series_id 下载（与 season 的 ID 会重合，必须显式选命令）')
   .action(makeRun('series'));
 
 program
@@ -91,7 +102,7 @@ program
     const opts = { ...program.opts() };
     const reporter = new TerminalReporter(!!opts.json);
     try {
-      await run('info', [target], { maxPages: opts.maxPages }, reporter);
+      await run('info', [target], { maxPages: opts.maxPages, kind: opts.kind }, reporter);
       if (opts.json) {
         process.stdout.write(JSON.stringify({ type: 'done', command: 'info' }) + '\n');
       }

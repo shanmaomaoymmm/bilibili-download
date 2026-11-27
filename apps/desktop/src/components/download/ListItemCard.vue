@@ -8,8 +8,8 @@ import FluentSelect from '../FluentSelect.vue';
 const props = defineProps<{ item: InspectItem }>();
 
 const {
-  listSelected, itemPages, toggleListItem, isItemAllPages, toggleItemAllPages,
-  toggleItemPage, batchQuality, codecOrder, fmtDuration, startItemDownload, running,
+  listSelected, itemPages, itemQuality, itemCodec, toggleListItem, isItemAllPages, toggleItemAllPages,
+  toggleItemPage, qualityOptionsForItem, qualityLabelFor, fmtDuration, startItemDownload, running,
 } = useAppState();
 
 const picked = computed(() => listSelected.value.has(props.item.index));
@@ -21,12 +21,17 @@ const pageLabel = computed(() => {
   const n = selectedPagesForItem.value.size;
   return n === props.item.pages.length ? '全部分 P' : `${n} 个分 P`;
 });
-// 单项下载时按当前编码顺序；页内编码下拉留作占位（跟随批量）。
-const itemCodec = computed(() => codecOrder.value[0] || 'avc');
+const qualityOpts = computed(() =>
+  qualityOptionsForItem(props.item).map((q) => ({ value: q, label: qualityLabelFor(q) })),
+);
+const codecOpts = [
+  { value: '', label: '跟随批量' },
+  ...CODEC_OPTIONS.map((c) => ({ value: c.value, label: c.label })),
+];
 </script>
 
 <template>
-  <div class="list-item" :class="{ picked }">
+  <div class="list-item">
     <div class="item-top">
       <fluent-checkbox
         class="item-check"
@@ -50,10 +55,10 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
 
     <div class="item-controls">
       <div class="select-sm">
-        <FluentSelect :model-value="batchQuality" :options="[{ value: 'auto', label: '自动最高' }]" disabled />
+        <FluentSelect v-model="itemQuality[item.index]" :options="qualityOpts" />
       </div>
       <div class="select-sm">
-        <FluentSelect :model-value="itemCodec" :options="CODEC_OPTIONS.map((c) => ({ value: c.value, label: c.label }))" disabled />
+        <FluentSelect v-model="itemCodec[item.index]" :options="codecOpts" />
       </div>
 
       <!-- 多 P 视频：编码下拉右侧的分 P 多选下拉 -->
@@ -63,7 +68,7 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
           <FluentIcon name="chevron" :size="11" />
         </summary>
         <div class="page-popover">
-          <label class="page-option all-option">
+          <label class="page-option all-option" :class="{ checked: allPicked }">
             <fluent-checkbox
               :checked.prop="allPicked"
               @change="toggleItemAllPages(item.index)"
@@ -75,6 +80,7 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
             v-for="p in item.pages"
             :key="p.page"
             class="page-option"
+            :class="{ checked: selectedPagesForItem.has(p.page) }"
           >
             <fluent-checkbox
               :checked.prop="selectedPagesForItem.has(p.page)"
@@ -90,7 +96,7 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
         class="item-download"
         size="small"
         appearance="primary"
-        :disabled="running || !picked || selectedPagesForItem.size === 0"
+        :disabled.prop="running || !picked || selectedPagesForItem.size === 0"
         @click="startItemDownload(item.index)"
       >
         <FluentIcon slot="start" name="download" :size="14" /> 下载
@@ -108,21 +114,14 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
   border-bottom: 1px solid var(--stroke);
 
   &:last-child { border-bottom: 0; }
-  &.picked::before {
-    content: "";
-    position: absolute;
-    left: -16px;
-    top: 12px;
-    bottom: 12px;
-    width: 3px;
-    border-radius: 0 2px 2px 0;
-    background: var(--accent);
-  }
+  // 选中态只由左侧多选框表达，不再额外画蓝条。
 }
 .item-top {
   display: flex;
   align-items: center;
-  gap: 10px;
+  // 复选框与右侧封面之间留 14px（原 10px + 4px）；整行 align-items:center
+  // 已让复选框相对封面垂直居中。
+  gap: 14px;
 }
 .item-check {
   flex: none;
@@ -133,16 +132,17 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
   flex: none;
   border-radius: 5px;
   overflow: hidden;
-  background: linear-gradient(150deg, #d9ecff, #8fc4f5);
+  background: linear-gradient(150deg, var(--accent-soft), var(--accent-ring));
   display: grid;
   place-items: center;
-  color: #1760a6;
+  color: var(--accent);
 
   img { width: 100%; height: 100%; object-fit: cover; display: block; }
 }
 .item-no {
-  font-size: 17px;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
   color: var(--accent);
   min-width: 20px;
   text-align: center;
@@ -165,62 +165,89 @@ const itemCodec = computed(() => codecOrder.value[0] || 'avc');
   margin: 10px 0 0 26px;
   flex-wrap: wrap;
 }
+// 与 BV 分 P 页一致：弹性宽度、上限 180px。单 P 项（两个下拉）能撑到接近
+// BV 的 180px；多 P 项（三个下拉 + 下载按钮）按空间均分，也不会把分 P 标签
+// 挤成只剩一个字母。
 .select-sm {
-  flex: 0 1 104px;
-  min-width: 88px;
+  flex: 1 1 110px;
+  min-width: 96px;
+  max-width: 180px;
 }
-.item-download { margin-left: auto; flex: none; }
+// 与左侧 FluentSelect 实际外框等高（34px），避免小按钮显得矮一截。
+.item-download { margin-left: auto; flex: none; height: 34px; min-height: 34px; }
 
-// 分 P 多选下拉
+// 分 P 多选下拉：与 BV 下载页的 FluentSelect（Win11 设置风格）保持一致
 .page-menu {
   position: relative;
-  flex: 0 1 110px;
+  flex: 1 1 110px;
   min-width: 96px;
+  max-width: 180px;
 
   .page-summary {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    box-sizing: border-box;
+    height: 34px;
+    padding: 0 10px;
     list-style: none;
     cursor: pointer;
     user-select: none;
+    background: var(--field);
+    border: 1px solid var(--stroke-strong);
+    border-radius: 8px;
+    font-size: 12px;
 
     &::-webkit-details-marker { display: none; }
+    &:hover { background: var(--hover); }
     span { @include ellipsis; }
   }
 }
 .page-popover {
   position: absolute;
   z-index: 20;
-  top: calc(100% + 4px);
+  // Win11：列表从触发控件顶部展开，覆盖按钮本身，而不是贴在下方。
+  top: 0;
   left: 0;
   min-width: 210px;
   max-height: 260px;
   overflow: auto;
-  padding: 6px 4px;
+  padding: 4px;
   background: var(--card-strong);
-  border: 1px solid var(--stroke-strong);
+  border: 1px solid transparent;
   border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.08);
+  transform-origin: top center;
+}
+.page-menu[open] .page-popover {
+  animation: page-menu-in 130ms var(--curveDecelerateMid, cubic-bezier(0.1, 0.9, 0.2, 1));
 }
 .page-option {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 8px;
-  border-radius: 5px;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 12px 6px 3px;
+  border-radius: 6px;
   cursor: pointer;
   font-size: 12px;
 
   &:hover { background: var(--hover); }
+  &.checked { background: var(--hover); color: var(--text); }
   fluent-checkbox { flex: none; }
   .page-opt-label { @include ellipsis; flex: 1; }
   .page-opt-dur { flex: none; }
   &.all-option { font-weight: 600; }
 }
-.page-divider { height: 1px; background: var(--stroke); margin: 4px 6px; }
+.page-divider { height: 1px; background: var(--stroke); margin: 4px 8px; }
 
-@media (max-width: 1100px) {
-  .select-sm { flex-basis: 120px; }
+@keyframes page-menu-in {
+  from { opacity: 0; transform: translateY(-6px) scaleY(0.96); }
+  to { opacity: 1; transform: translateY(0) scaleY(1); }
+}
+
+@media (max-width: 900px) {
+  .select-sm, .page-menu { max-width: none; }
 }
 </style>

@@ -58,6 +58,15 @@ input, select { outline: none; }
 // 交互控件已改用 @fluentui/web-components，样式由组件自身 + setTheme 的 design token 提供。
 // 这里只保留仍在使用的通用工具类与卡片样式。
 
+// Fluent 2 / Win11 设置里的 primary 按钮是 6px 圆角。官方 size="small" 默认取
+// --borderRadiusSmall(2px)，默认尺寸取 --borderRadiusMedium(4px)，看起来近乎方角；
+// 只在 host 上覆盖圆角 token，不改组件内部结构，也不影响其它控件。
+fluent-button[appearance='primary'] {
+  --borderRadiusSmall: 6px;
+  --borderRadiusMedium: 6px;
+  --borderRadiusLarge: 6px;
+}
+
 .badge {
   display: inline-flex;
   align-items: center;
@@ -78,3 +87,20 @@ input, select { outline: none; }
 .muted { color: var(--text-2); }
 .tiny { font-size: 11.5px; }
 .mono { font-family: $font-mono; }
+
+// 纯文字按钮：返回 / 重新解析这类操作用原生 button，字号与正文一致，悬停变蓝。
+.text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+  white-space: nowrap;
+  transition: background-color 0.12s ease, color 0.12s ease;
+
+  &:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+  &:active:not(:disabled) { background: var(--accent-soft); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+}

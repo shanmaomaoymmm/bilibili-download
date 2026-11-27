@@ -1,20 +1,18 @@
 <script setup lang="ts">
+import appIcon from '../assets/app-icon.png';
 import { useAppState } from '../composables/useAppState';
 import FluentIcon from './FluentIcon.vue';
 
-const { dark, toggleTheme, windowAction } = useAppState();
+const { windowAction } = useAppState();
 </script>
 
 <template>
   <header class="titlebar" data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
-      <FluentIcon name="app" :size="22" />
-      <span class="brand-name" data-tauri-drag-region>B 站下载器</span>
+      <img class="brand-icon" :src="appIcon" alt="" draggable="false" />
+      <span class="brand-name" data-tauri-drag-region>Bilibili Downloader</span>
     </div>
     <div class="window-actions">
-      <button class="chrome-btn" title="浅色 / 深色" @click="toggleTheme">
-        <FluentIcon :name="dark ? 'sun' : 'moon'" :size="15" />
-      </button>
       <button class="chrome-btn" title="最小化" @click="windowAction('min')">
         <FluentIcon name="minimize" :size="14" />
       </button>
@@ -40,6 +38,7 @@ const { dark, toggleTheme, windowAction } = useAppState();
 }
 
 .brand { display: flex; align-items: center; gap: 9px; }
+.brand-icon { width: 22px; height: 22px; flex: none; display: block; user-select: none; }
 .brand-name { font-size: 13px; font-weight: 600; letter-spacing: 0.2px; }
 .window-actions { margin-left: auto; display: flex; align-items: center; }
 .chrome-btn {

@@ -34,7 +34,7 @@ GUI ─┘         ├─ resolver  四类输入解析
                               └─ FFmpeg 合成
 ```
 
-`Reporter` 接口（`log` / `progress` / `ask` / `qrcode`）是 CLI 与 GUI 的解耦点：CLI 打到终端，GUI 把 JSON 事件转发到前端弹窗/进度条。
+`Reporter` 接口（`log` / `progress` / `ask` / `qrcode`，以及可选的 `plan` / `item` / `progressItem` 附加事件）是 CLI 与 GUI 的解耦点：CLI 打到终端，GUI 把 JSON 事件转发到前端弹窗/进度条。这些可选方法终端 Reporter 不实现，因此普通 CLI 输出完全不变；GUI 的 NDJSON 模式据此输出下载计划（每个分 P 的 bvid/page/title/pic/file/relPath/owner/source/collectionName/collectionKind/index）、单项完成状态与单项字节进度（`progress-item`：percent/stage）。前端任务队列按此扁平化为「每个视频一行」，标注 UP 主、BV 号、Pn 与合集/视频列表来源，并显示逐行下载进度条。进度由 core 层轮询分片落盘字节 + CDN 探测总大小算出（不改 Rust 内核），分阶段加权：视频流 0~78%、音频流 78~96%、合成 96~99%。
 
 ## 4. 四类输入
 
@@ -44,6 +44,14 @@ GUI ─┘         ├─ resolver  四类输入解析
 | 用户空间 / UID | `x/space/wbi/arc/search` | **必须 WBI** | ✅ 14 个 BV |
 | 合集 season | `x/polymer/web-space/seasons_archives_list` | 否 | ✅ 13 个 BV |
 | 系列 series | `x/series/archives`（纯 ID 用 `x/series/series` 反查 mid） | 否 | ✅ 10 个 BV |
+
+**输入类型由调用方显式决定，不按数字猜测**：GUI 有四个选项卡（`info --kind video|user|season|series`），CLI 有四个子命令（`video`/`user`/`season`/`series`），一一对应。UID、season_id、series_id 都是纯数字且取值重合，靠输入内容猜类型会串台。链接只负责提取对应 ID：user 取 `space.bilibili.com/<mid>`，season/series 取 `/lists/<id>`，video 取 BV 号；格式与所选类型不匹配、或接口返回空结果，统一报「没找到」。
+
+**season 与 series 不可合并**：底层是两个互不兼容的 API（`seasons_archives_list` 只认 season_id，`x/series/archives` + `x/series/series` 只认 series_id），各自独立的 `resolveSeason()` / `resolveSeries()`，CLI 也是独立子命令，没有任何“统一入口”或按接口试错的分支。
+
+**实测：season_id 与 series_id 数值空间重合**：`1701588` 同时是 mid=96575424 的合集「马戏团说游戏」和 mid=119739368 的视频列表「南京师范大学」；`1591573`、`1591575` 也是双有效且分属不同用户。因此纯数字的含义只能由选项卡/子命令决定：合集 tab / `season` 按 season_id，视频列表 tab / `series` 按 series_id。两个选项卡的链接也可以带 `?type=season` / `?type=series` 明确格式，格式不匹配直接报「没找到」，绝不静默切到另一个接口。
+
+`detectKind()` 仅作为不传类型时的兼容回退，其顺序为：BV 号 → `/lists/<id>` → `type=` → space → 裸 UID；`/lists/<id>` 必须先于 space 判断，避免裸合集链接被当成 UP 主。
 
 ## 5. WBI 签名
 
@@ -75,7 +83,8 @@ GUI ─┘         ├─ resolver  四类输入解析
 3. 视频/音频流分别下载到 `data/tmp/{bvid}_p{N}/`，分片并发 + `maxRetries`；每片用双缓冲（1MB×2）边收边写，一块落盘时另一块继续接收，不再整片驻留内存
 4. **CDN 轮换**：主 URL 403 时依次尝试 `backupUrl`（实测某视频主 CDN 稳定 403，备用 CDN 成功）
 5. FFmpeg stream copy 合成到 `目标.part.mp4`，成功后原子重命名为正式文件，避免半截成品
-6. Ctrl+C 同步清理工作目录与 `.part` 文件；下次启动清空 `data/tmp` 中上次残留的分片
+6. **断点续传**：分片文件 `.partN` 本身就是状态载体。续传时 `stat` 已落盘字节，用 `Range: bytes=<start+completed>-<end>` 请求剩余区间并 append 写入；校验响应 `Content-Range` 与请求一致，服务端忽略 Range（返回 200）则清空分片从头下。合并前逐片校验大小，合并后校验总大小，再原子重命名。借鉴 JiJiDownCore（`JiJiDownCore-win64.exe` / Go `pkg/jdm`）的分片状态思路。
+7. Ctrl+C / 失败时只删合成到一半的临时成品，**保留 work 目录里的分片**供下次续传；下次启动只清理 `data/tmp` 中不含分片的空目录。`-f` 强制下载时先清空旧分片。
 7. 完成后清理临时目录，状态写入 `data/state.json`
 
 ## 8. 关键实现发现（踩坑记录）
@@ -194,6 +203,8 @@ bili-dl config [key] [value]
 4. 编译 TypeScript（core → cli）。
 
 `pnpm build:cli:fast`（`--no-native`）跳过 Rust 编译与 `.node` 清理，仅重编 TS，适合只改业务逻辑时快速迭代。
+
+`packages/*/dist` 与 `.node` 都不入库：从其他电脑同步了 `packages/*/src` 的改动后，必须先重编，否则 Tauri 调用的仍是旧 CLI。登录态查询与扫码相关命令（`auth status` / `auth qr-start` / `auth qr-poll`）只存在于新源码中，产物过期时会表现为「CLI 已登录但界面显示未登录」以及「扫码弹窗二维码失败」。
 
 ## 12. 测试
 

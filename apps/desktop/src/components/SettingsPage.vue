@@ -1,73 +1,185 @@
 <script setup lang="ts">
-import { CODEC_OPTIONS, QUALITY_OPTIONS, useAppState } from '../composables/useAppState';
+import { ref } from 'vue';
+import {
+  ACCENT_MODE_OPTIONS,
+  ACCENT_PALETTE,
+  DIR_TEMPLATE_HINT,
+  NAMING_TEMPLATE_HINT,
+  QUALITY_OPTIONS,
+  THEME_OPTIONS,
+} from '../constants';
+import { useAppState } from '../composables/useAppState';
+import type { AccentMode, ThemeMode } from '../types';
+import CodecSort from './CodecSort.vue';
 import FluentIcon from './FluentIcon.vue';
 import FluentInput from './FluentInput.vue';
 import FluentSelect from './FluentSelect.vue';
 
 const {
-  downloadDir, quality, codecPriority, concurrency, cacheMB,
-  dark, toggleCodec, toggleTheme, saveSettings,
+  downloadDir, namingTemplate, multiPageDirTemplate, collectionDirTemplate,
+  quality, codecOrder, concurrency, cacheMB, maxCacheMB, cacheInvalid,
+  themeMode, accentMode, customAccent, recentAccents, effectiveAccent,
+  changeDownloadDir,
+  setThemeMode, setAccentMode, chooseAccent,
 } = useAppState();
+
+const colorPicker = ref<HTMLInputElement | null>(null);
+
+function onThemeMode(v: string | number) { setThemeMode(v as ThemeMode); }
+function onAccentMode(v: string | number) { setAccentMode(v as AccentMode); }
+
+/** 浅色块上的对勾改用深色，避免白勾在亮黄/亮绿上看不清。 */
+function isLight(hex: string) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 165;
+}
+
+/** 「查看颜色」用浏览器原生取色器，选完即时应用并写盘。 */
+function openColorPicker() { colorPicker.value?.click(); }
+function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).value); }
 </script>
 
 <template>
-  <section class="page">
+  <section class="page settings-page">
     <div class="page-head">
       <div>
         <h1>设置</h1>
-        <p class="section-sub">这些选项与命令行共用同一份 data/config.json。</p>
+        <p class="section-sub">这些选项与命令行共用同一份 data/config.json，修改后自动保存。</p>
       </div>
-      <fluent-button appearance="primary" @click="saveSettings"><FluentIcon slot="start" name="check" :size="15" /> 保存设置</fluent-button>
     </div>
 
-    <div class="settings-grid">
-      <div class="card settings-card">
-        <h2 class="section-title">下载</h2>
-        <div class="setting-row">
-          <div><strong>下载目录</strong><div class="tiny muted">成品 MP4 的保存位置</div></div>
-          <div class="setting-field"><FluentInput v-model="downloadDir" /></div>
-        </div>
-        <div class="setting-row">
-          <div><strong>默认清晰度</strong><div class="tiny muted">缺档时自动升一级，帧率取最高</div></div>
-          <div class="setting-field">
-            <FluentSelect v-model="quality" :options="QUALITY_OPTIONS" />
-          </div>
-        </div>
-        <div class="setting-row">
-          <div><strong>编码优先级</strong><div class="tiny muted">从左到右尝试，AVC 始终兜底</div></div>
-          <div class="chip-row">
-            <fluent-toggle-button
-              v-for="c in CODEC_OPTIONS"
-              :key="c.value"
-              size="small"
-              appearance="outline"
-              :pressed.prop="codecPriority.includes(c.value)"
-              @click="toggleCodec(c.value)"
-            >{{ c.label }}</fluent-toggle-button>
-          </div>
-        </div>
-        <div class="setting-row">
-          <div><strong>并发数</strong><div class="tiny muted">同时下载的分 P 数量</div></div>
-          <div class="setting-field short"><FluentInput v-model="concurrency" type="number" :min="1" :max="32" /></div>
-        </div>
-      </div>
+    <!-- 整页一个大卡片，滚动发生在卡片内部；卡片自身阴影不受滚动容器裁切。 -->
+    <div class="card settings-shell">
+      <div class="settings-scroll">
+        <!-- 两列独立排布：右侧主题色面板展开只撑高右列，不会把左下的「文件名格式」分区一起往下推。 -->
+        <div class="settings-columns">
+          <div class="settings-column">
+            <div class="settings-section subtle-card">
+              <h2 class="section-title">下载</h2>
+              <div class="setting-row">
+                <div><strong>下载目录</strong><div class="tiny muted">点击选择成品 MP4 的保存位置</div></div>
+                <button class="path-field" title="点击更改下载目录" @click="changeDownloadDir">
+                  <FluentIcon name="folder" :size="15" />
+                  <span class="path-text">{{ downloadDir }}</span>
+                  <FluentIcon name="chevron" :size="13" />
+                </button>
+              </div>
+              <div class="setting-row">
+                <div><strong>默认清晰度</strong><div class="tiny muted">缺档时自动升一级，帧率取最高</div></div>
+                <div class="setting-field">
+                  <FluentSelect v-model="quality" :options="QUALITY_OPTIONS" />
+                </div>
+              </div>
+              <div class="setting-row">
+                <div><strong>编码优先级</strong><div class="tiny muted">从左到右尝试，AVC 始终兜底</div></div>
+                <div class="setting-field"><CodecSort v-model="codecOrder" /></div>
+              </div>
+              <div class="setting-row">
+                <div><strong>并发数</strong><div class="tiny muted">同时下载的分 P 数量</div></div>
+                <div class="setting-field short"><FluentInput v-model="concurrency" type="number" :min="1" :max="32" /></div>
+              </div>
+            </div>
 
-      <div class="card settings-card">
-        <h2 class="section-title">性能与外观</h2>
-        <div class="setting-row">
-          <div><strong>内存下载缓存</strong><div class="tiny muted">上限自动钳制为系统内存的 20%</div></div>
-          <div class="setting-field short"><FluentInput v-model="cacheMB" type="number" :min="0" /></div>
-        </div>
-        <div class="setting-row">
-          <div><strong>外观主题</strong><div class="tiny muted">切换界面的浅色与深色</div></div>
-          <fluent-button size="small" @click="toggleTheme">
-            <FluentIcon slot="start" :name="dark ? 'sun' : 'moon'" :size="14" /> {{ dark ? '浅色' : '深色' }}
-          </fluent-button>
-        </div>
-        <div class="divider"></div>
-        <div class="tip subtle-card">
-          <FluentIcon name="info" :size="18" />
-          <span class="tiny muted">缓存只在进程内复用相同 CDN 流；写盘采用双缓冲流式写入，不会等缓存占满才落盘。</span>
+            <div class="settings-section subtle-card">
+              <h2 class="section-title">文件名格式</h2>
+              <div class="setting-row column">
+                <div><strong>成品文件名</strong><div class="tiny muted">可用变量：{{ NAMING_TEMPLATE_HINT }}</div></div>
+                <div class="setting-field wide"><FluentInput v-model="namingTemplate" type="text" /></div>
+              </div>
+              <div class="setting-row column">
+                <div><strong>多 P 视频文件夹</strong><div class="tiny muted">可用变量：{{ DIR_TEMPLATE_HINT }}</div></div>
+                <div class="setting-field wide"><FluentInput v-model="multiPageDirTemplate" type="text" /></div>
+              </div>
+              <div class="setting-row column">
+                <div><strong>合集 / UP 主文件夹</strong><div class="tiny muted">可用变量：{{ DIR_TEMPLATE_HINT }}</div></div>
+                <div class="setting-field wide"><FluentInput v-model="collectionDirTemplate" type="text" /></div>
+              </div>
+              <div class="tip subtle-card">
+                <FluentIcon name="info" :size="18" />
+                <span class="tiny muted">留空将恢复默认。文件名无需手写 .mp4；非法字符会被自动替换，过长自动截断。修改后自动保存，仅对新下载生效。</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-column">
+            <div class="settings-section subtle-card">
+              <h2 class="section-title">性能与外观</h2>
+              <div class="setting-row">
+                <div><strong>内存下载缓存</strong></div>
+                <div class="setting-field short">
+                  <FluentInput v-model="cacheMB" type="number" :min="0" :max="maxCacheMB" />
+                  <div v-if="cacheInvalid" class="invalid-text">数值无效</div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div><strong>外观主题</strong></div>
+                <div class="setting-field">
+                  <FluentSelect :model-value="themeMode" :options="THEME_OPTIONS" @update:model-value="onThemeMode" />
+                </div>
+              </div>
+
+              <div class="setting-row accent-row" :class="{ collapsed: accentMode !== 'custom' }">
+                <div><strong>主题色</strong></div>
+                <div class="setting-field">
+                  <FluentSelect :model-value="accentMode" :options="ACCENT_MODE_OPTIONS" @update:model-value="onAccentMode" />
+                </div>
+              </div>
+
+              <!-- 仅在主题色选「手动」时展开；自动模式沿用 Windows 强调色，不需要面板。 -->
+              <Transition name="accent-collapse">
+                <div v-if="accentMode === 'custom'" class="accent-picker">
+                  <div class="accent-picker-inner">
+                    <div class="accent-picker-content">
+                      <div v-if="recentAccents.length" class="color-group">
+                        <div class="group-label">最近使用的颜色</div>
+                        <div class="color-grid recent">
+                          <button
+                            v-for="c in recentAccents"
+                            :key="c"
+                            class="color-swatch"
+                            :class="{ selected: accentMode === 'custom' && customAccent === c, 'dark-check': isLight(c) }"
+                            :style="{ background: c }"
+                            :title="c"
+                            @click="chooseAccent(c)"
+                          >
+                            <FluentIcon v-if="accentMode === 'custom' && customAccent === c" name="check" :size="14" />
+                          </button>
+                        </div>
+                      </div>
+                      <div class="color-group">
+                        <div class="color-grid">
+                          <button
+                            v-for="c in ACCENT_PALETTE"
+                            :key="c"
+                            class="color-swatch"
+                            :class="{ selected: accentMode === 'custom' && customAccent === c, 'dark-check': isLight(c) }"
+                            :style="{ background: c }"
+                            :title="c"
+                            @click="chooseAccent(c)"
+                          >
+                            <FluentIcon v-if="accentMode === 'custom' && customAccent === c" name="check" :size="14" />
+                          </button>
+                        </div>
+                      </div>
+                      <div class="custom-row">
+                        <div><strong>自定义颜色</strong><div class="tiny muted">当前 {{ effectiveAccent.toUpperCase() }}</div></div>
+                        <fluent-button class="color-button" appearance="outline" @click="openColorPicker">查看颜色</fluent-button>
+                        <input ref="colorPicker" class="native-color" type="color" :value="customAccent" @input="onColorInput" />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </Transition>
+
+              <div class="divider"></div>
+              <div class="tip subtle-card">
+                <FluentIcon name="info" :size="18" />
+                <span class="tiny muted">缓存只在进程内复用相同 CDN 流；写盘采用双缓冲流式写入，不会等缓存占满才落盘。</span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -75,18 +187,58 @@ const {
 </template>
 
 <style scoped lang="scss">
-.settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.settings-card {
-  padding: 20px 22px;
+// 设置页固定高度：页头不动，整页一个大卡片占满剩余空间，滚动发生在卡片内部。
+// 大卡片自身阴影不参与滚动裁切，内部分区用无阴影的 subtle-card，彻底避开阴影被裁的问题。
+.settings-page {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 
-  h2 { margin-bottom: 8px; }
+  .page-head { flex: none; }
+}
+.settings-shell {
+  flex: 1;
+  min-height: 0;
+  // 底部不留额外 margin：与左侧导航栏底部对齐（同属 .body 的 flex 子项）。
+  margin: 0 4px;
+  display: flex;
+  overflow: hidden; // 裁切内部滚动内容到圆角内，不影响卡片自身阴影
+}
+.settings-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 24px 32px;
+}
+
+// 两列独立 flex：右列展开不影响左列高度，避免「文件名格式」分区被下压。
+.settings-columns {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.settings-column {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.settings-section {
+  // 大卡片内保持亮面，提示块用 --card-weak 形成层次；无阴影，滚动裁切不影响观感。
+  background: var(--card);
+  padding: 16px 18px;
+
+  h2 { margin-bottom: 6px; }
 }
 .setting-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 18px;
-  padding: 13px 0;
+  padding: 9px 0;
   border-bottom: 1px solid var(--stroke);
 
   &:last-child { border-bottom: 0; }
@@ -98,9 +250,128 @@ const {
 
   &.short { width: 110px; }
 }
-.tip { margin-top: 14px; padding: 12px; display: flex; gap: 10px; align-items: flex-start; }
+.invalid-text {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--error);
+}
+.path-field {
+  width: 230px;
+  height: 34px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--stroke-strong);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--text);
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
 
-@media (max-width: 1100px) {
-  .settings-grid { grid-template-columns: 1fr; }
+  &:hover { border-color: var(--accent); background: var(--hover); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .path-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.accent-row {
+  // 覆盖 .setting-row 的下边框：展开后紧接选色面板，折叠后紧接提示卡片，
+  // 两种状态下这根线都是多余的（与其他分区最后一行「无下边框」保持一致）。
+  border-bottom: 0;
+  padding-bottom: 6px;
+  transition: padding-bottom 200ms var(--curveDecelerateMid, cubic-bezier(0.1, 0.9, 0.2, 1));
+}
+.accent-row.collapsed { padding-bottom: 9px; }
+
+/* 手动选色面板：用 grid 行高从 0fr → 1fr 做真实的高度折叠，不写死 max-height。 */
+.accent-picker {
+  display: grid;
+  grid-template-rows: 1fr;
+  overflow: hidden;
+  transform-origin: top;
+}
+.accent-picker-inner { min-height: 0; overflow: hidden; }
+// 左右留 6px：选中色块的 outline 向外扩 4px，避免被 picker 的 overflow:hidden 切掉。
+.accent-picker-content { padding: 4px 6px 12px; }
+.accent-collapse-enter-active,
+.accent-collapse-leave-active {
+  transition: grid-template-rows 200ms var(--curveDecelerateMid, cubic-bezier(0.1, 0.9, 0.2, 1)),
+    opacity 160ms ease,
+    transform 200ms var(--curveDecelerateMid, cubic-bezier(0.1, 0.9, 0.2, 1));
+}
+.accent-collapse-enter-from,
+.accent-collapse-leave-to { grid-template-rows: 0fr; opacity: 0; transform: translateY(-4px); }
+.accent-collapse-enter-to,
+.accent-collapse-leave-from { grid-template-rows: 1fr; opacity: 1; transform: translateY(0); }
+.color-group + .color-group { margin-top: 10px; }
+.group-label { font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
+.color-grid {
+  display: grid;
+  grid-template-columns: repeat(9, 28px);
+  gap: 5px;
+
+  &.recent { grid-template-columns: repeat(4, 28px); }
+}
+.color-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+
+  :deep(svg) { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.45)); }
+  &.dark-check {
+    color: #1b1b1b;
+    :deep(svg) { filter: drop-shadow(0 1px 1px rgba(255, 255, 255, 0.5)); }
+  }
+  &:hover { transform: translateY(-1px); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18); }
+  &.selected { box-shadow: 0 0 0 2px var(--card-strong), 0 0 0 4px var(--accent); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+.custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--stroke);
+
+  strong { font-size: 13px; font-weight: 600; }
+}
+.color-button {
+  width: 230px;
+  flex: none;
+  --borderRadiusMedium: 8px;
+}
+.native-color {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.tip { margin-top: 10px; padding: 10px; display: flex; gap: 10px; align-items: flex-start; }
+
+@media (prefers-reduced-motion: reduce) {
+  .accent-row { transition: none; }
+  .accent-collapse-enter-active,
+  .accent-collapse-leave-active { transition: none; }
+}
+
+@media (max-width: 900px) {
+  .settings-columns { flex-direction: column; }
+  .settings-column { width: 100%; }
 }
 </style>

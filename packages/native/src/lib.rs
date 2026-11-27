@@ -22,6 +22,8 @@ pub struct JsDownloadResult {
     pub ok: bool,
     pub path: String,
     pub bytes: f64,
+    /// 本次是否命中了断点续传（至少一个分片有已下载数据）
+    pub resumed: bool,
     pub error: Option<String>,
 }
 
@@ -57,12 +59,14 @@ pub async fn download_file(req: JsDownloadRequest) -> Result<JsDownloadResult> {
             ok: true,
             path: req.dest,
             bytes: stats.bytes as f64,
+            resumed: stats.resumed,
             error: None,
         }),
         Err(e) => Ok(JsDownloadResult {
             ok: false,
             path: req.dest,
             bytes: 0.0,
+            resumed: false,
             error: Some(format!("{:#}", e)),
         }),
     }

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { QUALITY_OPTIONS, useAppState } from '../../composables/useAppState';
+import CodecSort from '../CodecSort.vue';
 import FluentIcon from '../FluentIcon.vue';
 import FluentSelect from '../FluentSelect.vue';
 
 const {
-  batchQuality, codecOrder, dragCodec, force, running, downloadDir,
-  onCodecDragStart, onCodecDragOver, onCodecDrop, endCodecDrag,
+  batchQuality, codecOrder, force, running, downloadDir, changeDownloadDir,
   startBatchDownload, startListBatchDownload, stopDownload, effectiveSelected,
   listInfo, listSelected,
 } = useAppState();
@@ -29,24 +29,8 @@ const handleStart = () => (isList() ? startListBatchDownload() : startBatchDownl
       <label class="input-label">清晰度</label>
       <FluentSelect v-model="batchQuality" :options="QUALITY_OPTIONS" />
 
-      <label class="input-label">编码优先级 <span class="tiny muted">左右拖动，越靠前越优先</span></label>
-      <div class="codec-sort">
-        <div
-          v-for="(c, i) in codecOrder"
-          :key="c"
-          class="codec-sort-item"
-          :class="{ dragging: dragCodec === c }"
-          draggable="true"
-          @dragstart="onCodecDragStart(c, $event)"
-          @dragover="onCodecDragOver"
-          @drop="onCodecDrop(c, $event)"
-          @dragend="endCodecDrag"
-        >
-          <span class="sort-index">{{ i + 1 }}</span>
-          <span class="sort-label">{{ c.toUpperCase() }}</span>
-          <FluentIcon name="drag" :size="12" />
-        </div>
-      </div>
+      <label class="input-label">编码优先级</label>
+      <CodecSort v-model="codecOrder" />
 
       <label class="toggle-line batch-force">
         <fluent-switch :checked.prop="force" @change="force = ($event.target as HTMLInputElement).checked"></fluent-switch>
@@ -55,23 +39,32 @@ const handleStart = () => (isList() ? startListBatchDownload() : startBatchDownl
 
       <div class="batch-actions">
         <fluent-button v-if="running" @click="stopDownload"><FluentIcon slot="start" name="stop" :size="14" /> 停止</fluent-button>
-        <fluent-button appearance="primary" :disabled="running || selectedCount() === 0" @click="handleStart">
+        <fluent-button appearance="primary" :disabled.prop="running || selectedCount() === 0" @click="handleStart">
           <FluentIcon slot="start" name="download" :size="16" /> 开始下载（{{ selectedCount() }} {{ unitLabel() }}）
         </fluent-button>
       </div>
     </div>
-  </div>
 
-  <div class="card path-card">
-    <FluentIcon name="folder" :size="20" />
-    <div>
-      <div class="tiny muted">下载目录</div>
-      <div class="mono tiny">{{ downloadDir }}</div>
-    </div>
+    <!-- 并入批量卡片底部，使右栏只有一张卡片且与左栏卡片底边对齐；点击弹出系统文件夹选择框 -->
+    <button class="path-card path-block" type="button" title="点击更改下载目录" @click="changeDownloadDir">
+      <FluentIcon name="folder" :size="20" />
+      <div class="path-text">
+        <div class="tiny muted">下载目录 <span class="path-hint">（点击更改）</span></div>
+        <div class="tiny path-value">{{ downloadDir }}</div>
+      </div>
+      <FluentIcon class="path-chevron" name="chevron" :size="14" />
+    </button>
   </div>
 </template>
 
 <style scoped lang="scss">
+.batch-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .batch-body {
   padding: 0 20px 20px;
   flex: 1;
@@ -84,53 +77,46 @@ const handleStart = () => (isList() ? startListBatchDownload() : startBatchDownl
     &:first-child { margin-top: 0; }
   }
 }
-.codec-sort { display: flex; gap: 8px; }
-.codec-sort-item {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 40px;
-  border: 1px solid var(--stroke-strong);
-  border-radius: 8px;
-  background: var(--field);
-  cursor: grab;
-  user-select: none;
-  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+.batch-force { margin-top: 16px; }
+.path-block {
+  flex: none;
+  border-top: 1px solid var(--stroke);
 
-  &:hover { border-color: var(--accent); }
-  &.dragging {
-    opacity: 0.5;
-    cursor: grabbing;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+  // 路径是自然语言文本，沿用正文 Segoe UI Variable Text（不用等宽字体）；
+  // 仅数字保持等宽对齐，长路径省略显示避免撑破卡片。
+  // 改成 button 后重置浏览器默认按钮样式，保留卡片原有视觉与布局。
+  &.path-card {
+    width: 100%;
+    text-align: left;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    transition: background 120ms var(--curveDecelerateMid, ease);
+
+    &:hover { background: var(--hover); }
+    &:active { background: var(--pressed, var(--hover)); }
+  }
+  .path-text { flex: 1; min-width: 0; }
+  .path-hint { color: var(--text-3); }
+  .path-chevron { flex: none; color: var(--text-3); }
+  .path-value {
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
-.sort-index {
-  width: 17px;
-  height: 17px;
-  border-radius: 5px;
-  display: grid;
-  place-items: center;
-  font-size: 10px;
-  font-weight: 700;
-  color: white;
-  background: var(--accent);
-  flex: none;
-}
-.sort-label { font-size: 12px; font-weight: 600; }
-.batch-force { margin-top: 16px; }
 .batch-actions {
   display: flex;
   flex-direction: column;
   gap: 8px;
   margin-top: auto;
-  padding-top: 16px;
+  padding-top: 40px;
 
   fluent-button { width: 100%; }
 }
 
-@media (max-width: 1100px) {
-  .batch-actions { margin-top: 16px; }
+@media (max-width: 900px) {
+  .batch-actions { margin-top: 20px; padding-top: 0; }
 }
 </style>

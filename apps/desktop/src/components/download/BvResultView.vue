@@ -30,13 +30,16 @@ const { videoInfo } = useAppState();
   min-height: 0;
 }
 .result-side {
+  height: 100%;
   min-height: 0;
 
-  .batch-card { flex: 1; display: flex; flex-direction: column; }
+  .batch-card { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .path-card { flex: none; }
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 900px) {
   .result-grid { grid-template-columns: 1fr; }
+  .result-side { height: auto; }
   .result-side .batch-card { flex: none; }
 }
 </style>

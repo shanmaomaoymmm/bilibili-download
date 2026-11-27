@@ -9,6 +9,9 @@
   --accent: #0f6cbd;
   --accent-hover: #115ea3;
   --accent-soft: rgba(15, 108, 189, 0.10);
+  --accent-ring: rgba(15, 108, 189, 0.20);
+  --accent-on: #ffffff;
+  --accent-tint: #e8f1fb;
   --card: rgba(255, 255, 255, 0.67);
   --card-strong: rgba(255, 255, 255, 0.90);
   --card-weak: rgba(255, 255, 255, 0.46);
@@ -21,7 +24,10 @@
   --warn: #b7791f;
   --error: #c4314b;
   --radius: 12px;
-  --font: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  // Fluent 2 排版：正文/小字用 Variable Text（小字号光学轴更清晰），
+  // 标题/大数字用 Variable Display（Big 光学轴）。字重只用 400/600。
+  --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
 }
 
 :root[data-theme="dark"] {
@@ -32,6 +38,9 @@
   --accent: #4cc2ff;
   --accent-hover: #74d0ff;
   --accent-soft: rgba(76, 194, 255, 0.14);
+  --accent-ring: rgba(76, 194, 255, 0.30);
+  --accent-on: #1b1b1f;
+  --accent-tint: #203745;
   --card: rgba(32, 33, 38, 0.60);
   --card-strong: rgba(45, 46, 52, 0.86);
   --card-weak: rgba(38, 39, 44, 0.38);

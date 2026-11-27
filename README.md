@@ -9,6 +9,8 @@
 pnpm install
 pnpm build:cli
 #   仅改了 TS、想跳过 Rust 编译时用：pnpm build:cli:fast
+#   注意：packages/*/dist 不入库，改过 packages/*/src 后必须重编，
+#   否则 Tauri 仍调用旧产物，会表现为「CLI 已登录但界面未登录 / 二维码失败」。
 
 # 2. 下载
 node packages/cli/dist/index.js video BV17AKg6CEYH
@@ -35,7 +37,7 @@ pnpm --filter @bili/desktop dev
 桌面端与 CLI 共用 `data/config.json` 和 `data/state.json`，支持：
 
 - Windows 11 原生 Mica 云母材质、自定义标题栏、浅色/深色主题切换
-- 交互控件使用微软官方 Fluent UI Web Components（按钮、复选框、开关、下拉、选项卡等），主题随明暗切换同步（实现细节与文档避坑见 `docs/GUI-DESIGN.md` 第 8 节）
+- 交互控件使用微软官方 Fluent UI Web Components（按钮、复选框、开关、下拉、选项卡等），图标使用官方 Fluent UI System Icons（`@fluentui/svg-icons`），左侧导航用 Fluent Emoji Color 风格（`fluentui-emoji`），主题随明暗切换同步（实现细节与文档避坑见 `docs/GUI-DESIGN.md` 第 8 节）
 - 视频 / UP 主 / 合集三种任务类型，均走「解析 → 选择 → 下载」；清晰度档位与 AVC→HEVC→AV1 编码优先级（可拖拽排序）
 - 解析后按列表勾选视频，多 P 视频支持分 P 多选（对应 CLI 的 `-p "1(1,2),3(2)"` 语法）
 - 左上角显示当前登录用户头像/昵称，点击可跳转 B 站主页；未登录点击弹出扫码登录窗口（与 CLI 共用登录流程）
@@ -125,6 +127,8 @@ node packages/cli/dist/index.js config codec hevc avc
 
 运行时上限 = `min(配置值, 系统物理内存 × 20%)`。配置过大时日志会告警并自动锁定在 20%，不会写回配置文件。单个流大于上限时不缓存。
 
+图形界面的「内存下载缓存」输入框以系统内存 20% 为可填最大值，超限会提示「数值无效」且不写盘；设置项修改后自动保存，无需点保存按钮。
+
 ```bash
 node packages/cli/dist/index.js config downloadCacheMB 512
 node packages/cli/dist/index.js config downloadCacheMB 0   # 关闭
@@ -146,7 +150,7 @@ node packages/cli/dist/index.js config downloadCacheMB 0   # 关闭
 
 语义随命令变化：
 
-- `season` / `series` / `user`：序号是**视频在列表中的位置**，括号是该视频的分 P。例：下载合集第 4、5、6 个视频 `-p 4-6`；下载第 4 个视频全部分 P + 第 5 个视频的第 2 P `-p 4,5(2)`。
+- `season` / `series` / `user`：序号是**视频在列表中的位置**，括号是该视频的分 P。例：下载合集第 4、5、6 个视频 `-p 4-6`；下载第 4 个视频全部分 P + 第 5 个视频的第 2 P `-p 4,5(2)`。season 与 series 的 ID 会重合，必须按对应命令/选项卡选择，不能混用。
 - `video`（单 BV）：序号是**分 P 号**。例：下载第 4、5、6 P `-p 4-6`。
 - 不加 `-p`：默认全下（合集下全部视频、多 P 视频下全部分 P）。
 

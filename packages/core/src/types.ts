@@ -6,6 +6,15 @@ export interface Reporter {
   /** 输出结构化数据（解析结果）。GUI 的 NDJSON 模式直接转发给前端。 */
   data(payload: Record<string, unknown>): void;
   progress(current: number, total: number, label?: string): void;
+  /**
+   * 附加：下载计划清单（每个分 P 一行），供 GUI 任务队列逐行展示封面与状态。
+   * 终端模式的 Reporter 不实现此方法，因此 CLI 输出不受影响。
+   */
+  plan?(items: DownloadPlanItem[]): void;
+  /** 附加：单个分 P 的完成状态，供 GUI 更新队列对应行。 */
+  item?(ev: DownloadItemEvent): void;
+  /** 附加：单个分 P 下载过程中的字节进度，供 GUI 队列行显示进度条。终端模式不实现。 */
+  progressItem?(ev: DownloadProgressEvent): void;
   /** 需要用户选择时调用；CLI 读 stdin，GUI 弹窗。返回选择的序号(1-based)或文本。 */
   ask(question: string, options: string[]): Promise<number>;
   /** 展示二维码内容（终端 ASCII 或 GUI 图片 URL）。 */
@@ -85,6 +94,48 @@ export interface VideoRef {
   collection?: CollectionMeta;
   /** 在集合中的序号（1-based）；单 BV 为 1。用于 -p 按序号筛选。 */
   index?: number;
+}
+
+/** 下载计划中的单个文件（= 一个分 P = 队列中的一行）。 */
+export interface DownloadPlanItem {
+  bvid: string;
+  page: number;
+  title: string;
+  /** 视频主封面 URL（分 P 共用主封面）。 */
+  pic: string;
+  /** 最终落盘文件名。 */
+  file: string;
+  /** 相对下载根目录的完整路径（含集合子目录），供 GUI 打开视频/所在目录。 */
+  relPath: string;
+  /** UP 主昵称，供队列逐行标识。 */
+  owner: string;
+  /** 本次下载入口类型：单视频 / UP 主 / 合集 / 视频列表。 */
+  source: 'video' | 'user' | 'season' | 'series';
+  /** 集合名称（UP 主昵称 / 合集名 / 视频列表名）；单视频为空。 */
+  collectionName: string;
+  /** 集合类型，与 collectionName 对应；单视频为空。 */
+  collectionKind: 'user' | 'season' | 'series' | '';
+  /** 在集合中的序号（1-based）；单视频为 0。 */
+  index: number;
+}
+
+/** 单个分 P 的完成状态事件。 */
+export interface DownloadItemEvent {
+  bvid: string;
+  page: number;
+  file: string;
+  status: 'done' | 'failed' | 'skipped';
+}
+
+/** 单个分 P 下载过程中的字节进度事件（0-100）。 */
+export interface DownloadProgressEvent {
+  bvid: string;
+  page: number;
+  file: string;
+  /** 0-100 的整数百分比。 */
+  percent: number;
+  /** 当前阶段，供进度条文案使用。 */
+  stage: 'video' | 'audio' | 'merge';
 }
 
 /** 下载任务状态。 */

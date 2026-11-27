@@ -14,14 +14,43 @@ function extractId(input: string, pattern: RegExp): number | null {
   return m ? parseInt(m[1], 10) : null;
 }
 
+/** 只从 space 链接里取 mid，不把纯数字当成 mid（纯数字的含义由调用方类型决定）。 */
+function extractSpaceMid(input: string): number | null {
+  return extractId(input.trim(), /space\.bilibili\.com\/(\d+)/i);
+}
+
+/** UP 主 ID：space 链接取 mid；纯数字按 UID。/lists/ 链接属于错配，返回 null。 */
+function extractUserId(input: string): number | null {
+  const s = input.trim();
+  if (/\/lists\//i.test(s)) return null;
+  return extractSpaceMid(s) ?? (/^\d+$/.test(s) ? parseInt(s, 10) : null);
+}
+
+/** 合集/系列 ID：/lists/<id> 取 id；纯数字按列表 ID。 */
+function extractListId(input: string): number | null {
+  const s = input.trim();
+  return extractId(s, /\/lists\/(\d+)/i) ?? (/^\d+$/.test(s) ? parseInt(s, 10) : null);
+}
+
 export type InputKind = 'video' | 'user' | 'season' | 'series' | 'unknown';
 
-/** 识别输入类型。 */
+/**
+ * 自动识别输入类型（仅供未显式指定类型的兼容场景使用）。
+ * GUI 解析和 CLI 下载一律以选项卡/子命令为准，不能靠数字大小猜类型。
+ */
 export function detectKind(input: string): InputKind {
   const s = input.trim();
   if (extractBvid(s)) return 'video';
-  if (/type=season/i.test(s) || /\/lists\/\d+\?type=season/i.test(s)) return 'season';
-  if (/type=series/i.test(s) || /\/lists\/\d+\?type=series/i.test(s)) return 'series';
+
+  // 合集（season）与系列（series）共用 space.bilibili.com/<mid>/lists/<id> 路径，
+  // 靠 ?type= 区分。必须先于下面的 space/<mid> → user 规则判断，否则不带 type
+  // 的裸 /lists/<id> 链接会因 URL 中含 space/<mid> 被误判为 UP 主，拉回整个投稿列表。
+  if (/\/lists\/\d+/i.test(s)) {
+    if (/type=series/i.test(s)) return 'series';
+    return 'season'; // type=season 或裸链接都按合集
+  }
+  if (/type=season/i.test(s)) return 'season';
+  if (/type=series/i.test(s)) return 'series';
   if (/space\.bilibili\.com\/\d+/i.test(s)) return 'user';
   if (/^\d+$/.test(s)) return 'user'; // 裸数字按 UID
   return 'unknown';
@@ -29,8 +58,8 @@ export function detectKind(input: string): InputKind {
 
 /** 用户空间：x/space/wbi/arc/search（必须 WBI 签名）。 */
 async function resolveUser(api: BiliApi, input: string, maxPages = 100): Promise<VideoRef[]> {
-  const mid = extractId(input, /space\.bilibili\.com\/(\d+)/i) ?? parseInt(input, 10);
-  if (!Number.isFinite(mid)) throw new Error(`无法解析用户 UID: ${input}`);
+  const mid = extractUserId(input);
+  if (mid === null) throw new Error('没找到');
 
   // 来自浏览器 CDP 捕获的真实参数模板
   const WBI_BASE: Record<string, string | number> = {
@@ -94,40 +123,49 @@ export async function fetchUserProfile(api: BiliApi, mid: number): Promise<{ fac
   }
 }
 
-/** 合集：x/polymer/web-space/seasons_archives_list（实测直连可用）。 */
+/** 合集：x/polymer/web-space/seasons_archives_list（只认 season_id，与 series 不可互换）。 */
 async function resolveSeason(api: BiliApi, input: string): Promise<VideoRef[]> {
-  const mid = extractId(input, /space\.bilibili\.com\/(\d+)/i);
-  const seasonId = extractId(input, /\/lists\/(\d+)/i);
-  if (!seasonId) throw new Error(`无法解析合集 ID: ${input}`);
+  const midFromLink = extractSpaceMid(input);
+  const seasonId = extractListId(input);
+  if (seasonId === null) throw new Error('没找到');
 
   const out: VideoRef[] = [];
   let seasonName = '';
+  let ownerMid = midFromLink || 0;
   let page = 1;
   while (true) {
+    // 实测该接口可只靠 season_id 返回数据；meta.mid 比链接里的 mid 更权威。
     const url =
       `https://api.bilibili.com/x/polymer/web-space/seasons_archives_list` +
-      `?mid=${mid || 0}&season_id=${seasonId}&page_num=${page}&page_size=30`;
+      `?season_id=${seasonId}&page_num=${page}&page_size=30`;
     const r = await getJson(url, {
-      headers: { Referer: `https://space.bilibili.com/${mid || 0}` },
+      headers: { Referer: `https://space.bilibili.com/${ownerMid || seasonId}` },
       retries: 3,
     });
-    if (r.code !== 0 || !r.data) throw new Error(`合集解析失败: ${r.code} ${r.message}`);
+    if (r.code !== 0 || !r.data) {
+      if (r.code === -404 || !r.data) throw new Error('没找到');
+      throw new Error(`合集解析失败: ${r.code} ${r.message}`);
+    }
+    ownerMid = r.data.meta?.mid || ownerMid;
     if (!seasonName) seasonName = r.data.meta?.name || r.data.meta?.title || '';
     const archives = r.data.archives || [];
+    if (page === 1 && archives.length === 0) throw new Error('没找到');
     for (const a of archives) {
       out.push({
         bvid: a.bvid,
         aid: a.aid,
         title: a.title,
         owner: a.owner?.name || '',
-        ownerMid: mid || a.owner?.mid || 0,
+        ownerMid: ownerMid || a.owner?.mid || 0,
         pic: a.pic || '',
         duration: Number(a.duration) || 0,
         source: 'season',
       });
     }
     const pageInfo = r.data.page || {};
-    if (archives.length === 0 || page >= (pageInfo.total_page || 1)) break;
+    const totalPages = pageInfo.total_page ||
+      (pageInfo.total && pageInfo.page_size ? Math.ceil(pageInfo.total / pageInfo.page_size) : 1);
+    if (archives.length === 0 || page >= totalPages) break;
     page++;
   }
   const collection = {
@@ -138,20 +176,21 @@ async function resolveSeason(api: BiliApi, input: string): Promise<VideoRef[]> {
   return out.map((r, i) => ({ ...r, collection, index: i + 1 }));
 }
 
-/** 系列/播放列表：x/series/archives（实测直连可用）。 */
+/** 视频列表：x/series/series 反查 mid + x/series/archives（只认 series_id，与 season 不可互换）。 */
 async function resolveSeries(api: BiliApi, input: string): Promise<VideoRef[]> {
-  const mid = extractId(input, /space\.bilibili\.com\/(\d+)/i);
-  const seriesId = extractId(input, /\/lists\/(\d+)/i);
-  if (!seriesId) throw new Error(`无法解析系列 ID: ${input}`);
+  const midFromLink = extractSpaceMid(input);
+  const seriesId = extractListId(input);
+  if (seriesId === null) throw new Error('没找到');
 
-  // 先取 series meta：既用于反查 mid，也用于目录命名
+  // 先取 series meta：既用于反查 mid，也用于目录命名。纯数字 ID 也走这条路径。
   const metaRes = await getJson(`https://api.bilibili.com/x/series/series?series_id=${seriesId}`, {
     headers: { Referer: 'https://www.bilibili.com/' },
     retries: 2,
   });
-  const realMid = mid || metaRes.data?.meta?.mid || null;
-  if (!realMid) throw new Error(`无法确定系列所属用户 mid: ${input}`);
-  const seriesName = metaRes.data?.meta?.name || String(seriesId);
+  if (metaRes.code !== 0 || !metaRes.data) throw new Error('没找到');
+  const realMid = midFromLink || metaRes.data.meta?.mid || null;
+  if (!realMid) throw new Error('没找到');
+  const seriesName = metaRes.data.meta?.name || String(seriesId);
 
   const out: VideoRef[] = [];
   let pn = 1;
@@ -162,8 +201,12 @@ async function resolveSeries(api: BiliApi, input: string): Promise<VideoRef[]> {
       headers: { Referer: `https://space.bilibili.com/${realMid}` },
       retries: 3,
     });
-    if (r.code !== 0 || !r.data) throw new Error(`系列解析失败: ${r.code} ${r.message}`);
+    if (r.code !== 0 || !r.data) {
+      if (r.code === -400 || r.code === -404 || !r.data) throw new Error('没找到');
+      throw new Error(`系列解析失败: ${r.code} ${r.message}`);
+    }
     const archives = r.data.archives || [];
+    if (pn === 1 && archives.length === 0) throw new Error('没找到');
     for (const a of archives) {
       out.push({
         bvid: a.bvid,
@@ -186,12 +229,24 @@ async function resolveSeries(api: BiliApi, input: string): Promise<VideoRef[]> {
   return out.map((r, i) => ({ ...r, collection, index: i + 1 }));
 }
 
-/** 统一解析入口。 */
-export async function resolve(input: string, api: BiliApi, maxPages = 100): Promise<VideoRef[]> {
-  const kind = detectKind(input);
+/**
+ * 统一解析入口。
+ * forcedKind 由 GUI 选项卡 / CLI 子命令显式传入；不传时保留 detectKind 兼容回退。
+ * 纯数字 ID 的含义完全由 forcedKind 决定：user → UID，season → season_id，series → series_id。
+ * season 与 series 的 ID 空间实测重合（1701588 等同时是两个不同用户的合法 ID），
+ * 因此两者绝不合并、也不按接口试错；类型必须由调用方明确指定。
+ */
+export async function resolve(
+  input: string,
+  api: BiliApi,
+  maxPages = 100,
+  forcedKind?: InputKind,
+): Promise<VideoRef[]> {
+  const kind = forcedKind || detectKind(input);
   switch (kind) {
     case 'video': {
-      const bvid = extractBvid(input)!;
+      const bvid = extractBvid(input);
+      if (!bvid) throw new Error('没找到');
       // 支持 ?p=N 指定分 P
       const pMatch = input.match(/[?&]p=(\d+)/);
       const ref: VideoRef = { bvid, source: 'video' };
@@ -205,6 +260,6 @@ export async function resolve(input: string, api: BiliApi, maxPages = 100): Prom
     case 'series':
       return resolveSeries(api, input);
     default:
-      throw new Error(`无法识别的输入: ${input}`);
+      throw new Error('没找到');
   }
 }

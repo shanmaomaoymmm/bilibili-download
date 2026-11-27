@@ -1,5 +1,5 @@
 import * as readline from 'node:readline';
-import type { Reporter } from '@bili/core';
+import type { Reporter, DownloadPlanItem, DownloadItemEvent, DownloadProgressEvent } from '@bili/core';
 import { coverDisplay, type InspectResult } from '@bili/core';
 
 /** 人类可读终端输出。 */
@@ -47,6 +47,21 @@ export class TerminalReporter implements Reporter {
     }
     process.stdout.write(`\r  [${current}/${total}] ${label || ''}   `);
     if (current >= total) process.stdout.write('\n');
+  }
+
+  /** 附加事件：下载计划清单。仅在 GUI 的 NDJSON 模式输出，终端模式静默。 */
+  plan(items: DownloadPlanItem[]): void {
+    if (this.jsonMode) process.stdout.write(JSON.stringify({ type: 'plan', items }) + '\n');
+  }
+
+  /** 附加事件：单个分 P 完成。仅在 GUI 的 NDJSON 模式输出，终端模式静默。 */
+  item(ev: DownloadItemEvent): void {
+    if (this.jsonMode) process.stdout.write(JSON.stringify({ type: 'item', ...ev }) + '\n');
+  }
+
+  /** 附加事件：单个分 P 下载进度。仅在 GUI 的 NDJSON 模式输出，终端模式静默。 */
+  progressItem(ev: DownloadProgressEvent): void {
+    if (this.jsonMode) process.stdout.write(JSON.stringify({ type: 'progress-item', ...ev }) + '\n');
   }
 
   qrcode(content: string): void {
