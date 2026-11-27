@@ -1,0 +1,70 @@
+use std::path::{Path, PathBuf};
+
+/// 定位项目根：开发期以 pnpm-workspace.yaml 为标记，发布包以 bili-dl.json 为标记，
+/// 兜底查找带 [workspace] 的 Cargo.toml。
+pub fn project_root() -> PathBuf {
+    let mut starts = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        starts.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            starts.push(dir.to_path_buf());
+        }
+    }
+    for start in starts {
+        let mut dir = start;
+        for _ in 0..10 {
+            if dir.join("bili-dl.json").is_file()
+                || dir.join("pnpm-workspace.yaml").is_file()
+                || is_workspace_manifest(&dir.join("Cargo.toml"))
+            {
+                return dir;
+            }
+            if !dir.pop() {
+                break;
+            }
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn is_workspace_manifest(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .map(|s| s.contains("[workspace]"))
+        .unwrap_or(false)
+}
+
+pub fn data_dir() -> PathBuf {
+    project_root().join("data")
+}
+
+pub fn config_file() -> PathBuf {
+    data_dir().join("config.json")
+}
+
+pub fn cookie_file() -> PathBuf {
+    data_dir().join("cookies.json")
+}
+
+pub fn state_file() -> PathBuf {
+    data_dir().join("state.json")
+}
+
+pub fn tmp_dir() -> PathBuf {
+    data_dir().join("tmp")
+}
+
+pub fn ensure_layout() -> std::io::Result<()> {
+    std::fs::create_dir_all(data_dir())?;
+    std::fs::create_dir_all(tmp_dir())
+}
+
+pub fn resolve_path(input: &str) -> PathBuf {
+    let p = Path::new(input);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        project_root().join(p)
+    }
+}

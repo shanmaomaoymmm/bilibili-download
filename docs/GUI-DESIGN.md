@@ -19,14 +19,14 @@
 |---|---|---|
 | 界面 | Vue 3 + TypeScript + Vite | 组件、交互、状态（单一 composable） |
 | 桥接 | Tauri 2（Rust） | 调用 CLI、管理子进程、读写 SQLite、打开浏览器 |
-| 业务 | `@bili/core` + `@bili/cli` | 解析、登录、下载（与终端共用） |
+| 业务 | `crates/bili-cli` + `crates/bili-core` | 解析、登录、下载（Rust，与终端共用） |
 | 存储 | rusqlite（bundled SQLite） | `inspect_history` / `download_queue` |
 
-**运行模型与产物一致性（必须遵守）**：GUI 本身不实现业务逻辑，所有解析/登录/下载都由 Tauri 命令拉起 `node packages/cli/dist/index.js`（NDJSON 事件流）完成。因此 `packages/*/src` 改动后必须重编 `packages/*/dist`，否则界面会静默调用旧 CLI，表现为新命令不存在（如 `items`、`auth logout`）或新字段缺失（如 `hasCredentials`、`sizeMB`）。
+**运行模型与产物一致性（必须遵守）**：GUI 本身不实现业务逻辑，所有解析/登录/下载都由 Tauri 命令拉起 Rust CLI 可执行文件 `bili-dl`（NDJSON 事件流）完成。CLI 源码在 `crates/bili-cli`，复用 `crates/bili-core` 的下载/合成能力；不再依赖 Node.js 或 `packages/*/dist`。
 
-- `pnpm dev:gui` / `pnpm --filter @bili/desktop tauri dev`：`beforeDevCommand` 已串入 `pnpm -C ../.. build:cli:fast && pnpm dev`，每次启动自动快编 TS 产物。
+- `pnpm dev:gui` / `pnpm --filter @bili/desktop tauri dev`：`beforeDevCommand` 已串入 `cargo build -p bili-cli && pnpm dev`，每次启动自动重编 Rust CLI。
 - `pnpm --filter @bili/desktop dev`：仅 Vite 前端预览，不启动 Tauri，也不重编 CLI。
-- 改动 `packages/native` 的 Rust 代码时，快编不会更新 `bili_native.node`，必须先手动跑一次 `pnpm build:cli`。
+- 旧 TypeScript CLI 已完整备份到 `backup/cli-ts-0.1.0/` 与 git 标签 `pre-rust-cli`，仅作回滚参考，不参与构建。
 
 ```
 apps/desktop/
@@ -103,7 +103,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 | `open_video_file` | `dir`, `rel` | 用系统默认程序打开已下载视频：`dir` 为下载根目录，`rel` 为相对根路径（含集合子目录）；校验文件存在 |
 | `show_in_folder` | `dir`, `rel` | 在资源管理器中打开视频所在目录并选中文件（Windows `explorer /select,`、macOS `open -R`、Linux 打开父目录） |
 | `system_accent_color` | — | 读取 Windows 当前强调色（Explorer `AccentColorMenu`，DWM `AccentColor` 兜底），ABGR DWORD 转 `#RRGGBB`；非 Windows 返回 null |
-| `cli_path` | — | 返回 `packages/cli/dist/index.js` 路径（设置页展示） |
+| `cli_path` | — | 返回 Rust CLI 可执行文件 `bili-dl` 路径（设置页展示） |
 | `inspect_video` | `target`, `kind?` | 同步调用 `info --kind <选项卡类型> --json`，返回结构化解析结果（含封面原始 URL）；kind 为 video/user/season/series 之一，决定纯数字 ID 按 UID、season_id 还是 series_id 解释 |
 | `list_inspect_history` | `limit?` | 读取解析历史（按时间倒序） |
 | `push_inspect_history` | `HistoryRecord` | 写入/更新解析历史，按 `bvid` upsert，保留最近 50 条 |
@@ -273,9 +273,9 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 ## 9. 构建与验证
 
 ```bash
-pnpm --filter @bili/core build        # core 类型检查 + 编译
-pnpm --filter @bili/cli build         # CLI 类型检查 + 编译
+pnpm build:cli:rust                   # Rust CLI 编译（target/release/bili-dl）
 pnpm --filter @bili/desktop build     # 桌面前端 Vite 构建
+cargo check -p bili-cli               # Rust CLI 检查
 cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml   # Rust 桥接检查
 pnpm dev:gui                          # 开发模式（= pnpm --filter @bili/desktop tauri dev）
 pnpm package                          # 发布包：安装版 exe + 绿色版 zip（输出到 releases/）
@@ -283,8 +283,8 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 
 注意事项：
 
-- `tauri dev` 的 `beforeDevCommand` 已串入 `pnpm -C ../.. build:cli:fast && pnpm dev`，每次启动都会重编 `packages/core` / `packages/cli` 的 TS 产物。改 `packages/native` 的 Rust 时需先手动跑一次 `pnpm build:cli`，快编模式会沿用现有 `.node`。
-- `pnpm package`（`scripts/package.mjs`）用 `pnpm deploy --prod --legacy --node-linker=hoisted` 把 CLI 及依赖部署到独立运行时目录，再复制内置 Node 与 `bili_native.node`；`core/paths.ts` 以 `bili-dl.json` 作为发布包根标记。Tauri NSIS 通过临时 config 的 `bundle.resources` 把整个运行时放到安装目录根，因此 GUI 的 `project_root()` 与 CLI 的 `findRoot()` 在脱离仓库后仍指向同一目录。
+- `tauri dev` 的 `beforeDevCommand` 已串入 `cargo build -p bili-cli && pnpm dev`，每次启动都会重编 Rust CLI；纯前端 `pnpm --filter @bili/desktop dev` 不会重编。
+- `pnpm package`（`scripts/package.mjs`）先 `pnpm build:cli:rust`，再把 `target/release/bili-dl` 与 `bili-dl.json` 标记、CLI 使用说明放入独立运行时目录。Tauri NSIS 通过临时 config 的 `bundle.resources` 把该目录放到安装目录根，因此 GUI 的 `project_root()` 与 Rust CLI 的根定位在脱离仓库后仍指向同一目录。
 - 部分环境的 bash `PATH` 里没有 `cargo`，可用 `~/.cargo/bin/cargo.exe`（Windows）。
 - `pnpm install` 若报 `ERR_PNPM_IGNORED_BUILDS`，说明本地 pnpm 版本低于仓库锁定的 `packageManager`，升级即可；仓库已通过 `allowBuilds` 放行 esbuild。
 - 曾出现过 cargo 残留进程导致的构建锁冲突，确认无残留 `cargo` / `rustc` 进程后重试即可。
@@ -295,4 +295,4 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 - `QuickDownload.vue` 与 `startDownload` 保留但不再由 `DownloadPage` 渲染（三类统一走解析式）。
 - 合集链接若 B 站接口对游客态返回 `-404`（需登录或已失效），属既有接口行为；其封面 / 时长 / 分 P 填充逻辑与 UP 主分支共用，已通过 UP 主解析实测覆盖。
 - 解析类型以选项卡为准：`info --kind video|user|season|series`，四个选项卡与四个 CLI 子命令一一对应，不再靠链接或数字大小猜；链接只提取对应 ID，错配或没结果提示「没找到」。Tauri 侧仍只有一个 `inspect_video` 命令，kind 原样透传给 CLI。
-- **season 与 series 不可合并**：实测 season_id 与 series_id 数值空间重合（`1701588` 同时是两个不同用户的有效合集/列表 ID），底层也是两个互不兼容的 API。core 保持 `resolveSeason()` / `resolveSeries()` 两个独立函数，CLI 保持 `season` / `series` 两个独立子命令，GUI 提供「合集」与「视频列表」两个独立选项卡；任何自动试接口或合并入口都会静默下载到错误集合。曾因裸 `/lists/<id>` 被误判为 user 导致「合集解析出来是 UP 主投稿」，现已从根上改为显式类型。Tauri 运行时调用 `packages/cli/dist/index.js`，改 core/CLI 源码后必须重编产物才会生效；`pnpm dev:gui` / `tauri dev` 已自动串入 `build:cli:fast`，纯前端 `pnpm --filter @bili/desktop dev` 不会重编。
+- **season 与 series 不可合并**：实测 season_id 与 series_id 数值空间重合（`1701588` 同时是两个不同用户的有效合集/列表 ID），底层也是两个互不兼容的 API。core 保持 `resolveSeason()` / `resolveSeries()` 两个独立函数，CLI 保持 `season` / `series` 两个独立子命令，GUI 提供「合集」与「视频列表」两个独立选项卡；任何自动试接口或合并入口都会静默下载到错误集合。曾因裸 `/lists/<id>` 被误判为 user 导致「合集解析出来是 UP 主投稿」，现已从根上改为显式类型。Tauri 运行时调用 `bili-dl` Rust 可执行文件，改 `crates/bili-cli` / `crates/bili-core` 源码后必须重编才会生效；`pnpm dev:gui` / `tauri dev` 已自动串入 `cargo build -p bili-cli`，纯前端 `pnpm --filter @bili/desktop dev` 不会重编。

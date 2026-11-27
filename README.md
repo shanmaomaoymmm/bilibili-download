@@ -5,21 +5,18 @@
 ## 快速开始
 
 ```bash
-# 1. 安装依赖并编译（一条命令完成：清理旧产物 → 编译 Rust → 复制 .node → 编译 TS）
+# 1. 安装依赖并编译 Rust CLI
 pnpm install
-pnpm build:cli
-#   仅改了 TS、想跳过 Rust 编译时用：pnpm build:cli:fast
-#   注意：packages/*/dist 不入库，改过 packages/*/src 后必须重编，
-#   否则 Tauri 仍调用旧产物，会表现为「CLI 已登录但界面未登录 / 二维码失败」。
+pnpm build:cli:rust     # 产物：target/release/bili-dl(.exe)
 
 # 2. 下载
-node packages/cli/dist/index.js video BV17AKg6CEYH
-node packages/cli/dist/index.js user https://space.bilibili.com/23441875
-node packages/cli/dist/index.js season https://space.bilibili.com/96575424/lists/1701588?type=season
-node packages/cli/dist/index.js series https://space.bilibili.com/96575424/lists/1591574?type=series
+target/release/bili-dl video BV17AKg6CEYH
+target/release/bili-dl user https://space.bilibili.com/23441875
+target/release/bili-dl season "https://space.bilibili.com/96575424/lists/1701588?type=season"
+target/release/bili-dl series "https://space.bilibili.com/96575424/lists/1591574?type=series"
 
 # 3. 登录（可选，解锁更高清晰度与大会员内容）
-node packages/cli/dist/index.js login
+target/release/bili-dl login
 ```
 
 首次运行未登录时会显示二维码，可选择扫码登录或游客模式。游客模式最高约 480P，充电/大会员视频不可下载。
@@ -62,15 +59,14 @@ pnpm package
 - `BilibiliDownloader-<版本>-setup.exe`：安装版（NSIS，默认当前用户安装到 `%LOCALAPPDATA%`，无需管理员权限）
 - `BilibiliDownloader-<版本>-portable.zip`：绿色版，解压即用，请放在可写目录
 
-两个包内容一致，都包含 GUI 可执行文件、内置 Node 运行时、CLI 及其全部依赖、Rust 原生模块和 `CLI-使用说明.md`（源码见 `docs/CLI-USAGE.md`）。**不需要在本机安装 Node.js**。GUI 直接双击 exe；CLI 在包根目录执行 `bili-dl.cmd --help`（或直接 `node.exe packages\cli\dist\index.js --help`）。GUI 与 CLI 共用包内 `data\`，登录一次两边都可用。
+两个包内容一致，都包含 GUI 可执行文件、Rust CLI 可执行文件和 `CLI-使用说明.md`（源码见 `docs/CLI-USAGE.md`）。**不需要在本机安装 Node.js**。GUI 直接双击 exe；CLI 在包根目录执行 `bili-dl.exe --help`。GUI 与 CLI 共用包内 `data\`，登录一次两边都可用。
 
 > 绿色版的 `data\`、`download\` 都写在解压目录；安装版写在 `%LOCALAPPDATA%\Bilibili Downloader\`。`pnpm package` 会生成每轮独立的 `.stage-*` 临时目录，验证无误后可手动删除。
 
 ## 依赖
 
-- Node.js ≥ 20
-- pnpm ≥ 10（仓库锁定 `packageManager: pnpm@12.23.0`，用 `corepack enable` 可自动匹配）
-- Rust 工具链（编译原生引擎）
+- Node.js ≥ 20、pnpm ≥ 10（仓库锁定 `packageManager: pnpm@12.23.0`）——**仅源码构建/开发需要**，发布包不需要
+- Rust 工具链（编译 CLI 与桌面桥接）
 - FFmpeg（合成音视频；默认自动探测 PATH 与 WinGet 安装位置，也可用 `config ffmpegPath <路径>` 指定）
 - 图形界面额外需要 **Webview2 Runtime**：Windows 11 通常已内置；若缺失会从应用内报错，需先安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 

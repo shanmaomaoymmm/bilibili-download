@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/bili-core",
+    "crates/bili-cli",
     "packages/native",
     "apps/desktop/src-tauri",
 ]

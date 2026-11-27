@@ -15,7 +15,7 @@
 
 | 层 | 技术 | 职责 |
 |---|---|---|
-| 业务逻辑 | Node.js 22 + TypeScript 5 | 输入解析、B 站 API、WBI 签名、调度、配置、命名、CLI |
+| 业务逻辑 | Rust（crates/bili-cli + bili-core） | 输入解析、B 站 API、WBI 签名、下载调度、配置、命名、CLI |
 | 密集计算 | Rust 1.99 + napi-rs | DASH 分片并发下载、SHA-256 校验、DASH 音视频合成 |
 | GUI | Tauri 2 + Vue 3 | 桌面界面；经 Tauri 命令调用 CLI 的 `--json` 模式，登录/历史/队列见 [GUI-DESIGN.md](./GUI-DESIGN.md) |
 
@@ -196,17 +196,11 @@ bili-dl config [key] [value]
 
 ### 构建
 
-`pnpm build:cli` 一条命令完成全量构建（`scripts/build-cli.mjs`，跨平台不依赖 shell 的 rm/cp）：
-1. 清理上次产物（`packages/core/dist`、`packages/cli/dist`、`bili_native.node`）；
-2. `cargo build --release` 编译 Rust 引擎；
-3. 按平台复制动态库为 `bili_native.node`；
-4. 编译 TypeScript（core → cli）。
+CLI 已完全 Rust 化：`pnpm build:cli:rust`（`cargo build -p bili-cli --release`）产出独立二进制 `target/release/bili-dl(.exe)`，直接复用 `crates/bili-core` 的分片下载与 FFmpeg 合成，不再生成 `packages/*/dist` 或 `.node`。旧 TypeScript CLI 与 core 已备份到 `backup/cli-ts-0.1.0/`，并打上 git 标签 `pre-rust-cli`，仅用于回滚参考。
 
-`pnpm build:cli:fast`（`--no-native`）跳过 Rust 编译与 `.node` 清理，仅重编 TS，适合只改业务逻辑时快速迭代。
+桌面开发时 `pnpm dev:gui` / `tauri dev` 已通过 `beforeDevCommand` 自动串入 `cargo build -p bili-cli`；纯前端 `pnpm --filter @bili/desktop dev` 不会重编 CLI。Tauri 桥接通过 `cli_binary()` 定位二进制（发布包在 exe 同级，开发模式在 `target/debug` / `target/release`），所有业务仍走 NDJSON 事件流。
 
-`packages/*/dist` 与 `.node` 都不入库：从其他电脑同步了 `packages/*/src` 的改动后，必须先重编，否则 Tauri 调用的仍是旧 CLI。登录态查询与扫码相关命令（`auth status` / `auth qr-start` / `auth qr-poll`）只存在于新源码中，产物过期时会表现为「CLI 已登录但界面显示未登录」以及「扫码弹窗二维码失败」。桌面开发时 `pnpm dev:gui` / `tauri dev` 已通过 `beforeDevCommand` 自动串入 `build:cli:fast`；若改的是 `packages/native` Rust，则需先手动执行 `pnpm build:cli`。
-
-发布由 `pnpm package`（`scripts/package.mjs`）完成：先全量构建，再用 `pnpm deploy` 生成自包含的 CLI 运行时，连同内置 Node、`bili_native.node`、`CLI-使用说明.md` 一起放到每轮独立的 `.stage-*` 目录；随后 Tauri NSIS 通过临时 config 把该运行时作为 `bundle.resources` 安装到 exe 同级，并额外产出同内容的绿色版 zip。发布包通过 `bili-dl.json` 标记根目录，Rust 的 `node_executable()` 优先使用包内 `node.exe`，因此脱离仓库后 GUI 与 CLI 仍共用同一份 `data/`。
+发布由 `pnpm package`（`scripts/package.mjs`）完成：先编译 Rust CLI 与桌面前端，再把 `bili-dl`、`bili-dl.json` 标记和 `CLI-使用说明.md` 放到每轮独立的 `.stage-*` 目录；随后 Tauri NSIS 通过临时 config 把该目录作为 `bundle.resources` 安装到 exe 同级，并额外产出同内容的绿色版 zip。发布包通过 `bili-dl.json` 标记根目录，GUI 与 CLI 脱离仓库后仍共用同一份 `data/`，且不再需要 Node.js。
 
 ## 12. 测试
 

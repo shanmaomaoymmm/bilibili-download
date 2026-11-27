@@ -81,7 +81,7 @@ struct TaskRecord {
     demo: bool,
 }
 
-/// 向上查找包含 packages/cli/dist/index.js 的项目根目录。
+/// 向上查找项目根：发布包以 bili-dl.json 为标记，开发环境以 Cargo workspace 为标记。
 fn project_root() -> Option<PathBuf> {
     let mut starts = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
@@ -94,8 +94,13 @@ fn project_root() -> Option<PathBuf> {
     }
     for start in starts {
         let mut dir = start;
-        for _ in 0..8 {
-            if dir.join("packages").join("cli").join("dist").join("index.js").is_file() {
+        for _ in 0..10 {
+            if dir.join("bili-dl.json").is_file()
+                || dir.join("pnpm-workspace.yaml").is_file()
+                || std::fs::read_to_string(dir.join("Cargo.toml"))
+                    .map(|s| s.contains("[workspace]"))
+                    .unwrap_or(false)
+            {
                 return Some(dir);
             }
             if !dir.pop() {
@@ -106,18 +111,24 @@ fn project_root() -> Option<PathBuf> {
     None
 }
 
-/// 优先使用发布包自带的 Node 运行时，开发环境回退到 PATH 中的 node。
-fn node_executable(root: &Path) -> PathBuf {
+/// 定位 Rust CLI：发布包在 exe 同级，开发模式在 target/debug 或 target/release。
+fn cli_binary(root: &Path) -> PathBuf {
     #[cfg(windows)]
-    let bundled = root.join("node.exe");
+    let name = "bili-dl.exe";
     #[cfg(not(windows))]
-    let bundled = root.join("bin").join("node");
+    let name = "bili-dl";
 
-    if bundled.is_file() {
-        bundled
-    } else {
-        PathBuf::from("node")
+    let candidates = [
+        root.join(name),
+        root.join("target").join("debug").join(name),
+        root.join("target").join("release").join(name),
+    ];
+    for p in candidates {
+        if p.is_file() {
+            return p;
+        }
     }
+    PathBuf::from(name)
 }
 
 /// 启动 CLI（NDJSON 模式），每行输出通过 `cli-line` 事件推给前端。
@@ -129,11 +140,9 @@ fn run_cli(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     let root = project_root().ok_or_else(|| "找不到项目根目录，请先构建 CLI".to_string())?;
-    let cli = root.join("packages").join("cli").join("dist").join("index.js");
 
-    let mut cmd = Command::new(node_executable(&root));
-    cmd.arg(&cli)
-        .args(&args)
+    let mut cmd = Command::new(cli_binary(&root));
+    cmd.args(&args)
         .arg("--json")
         .current_dir(&root)
         .stdout(Stdio::piped())
@@ -148,7 +157,7 @@ fn run_cli(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("启动 CLI 失败：{e}（请确认发布包自带 node.exe 完整，或 node 已加入 PATH）"))?;
+        .map_err(|e| format!("启动 CLI 失败：{e}（请确认 Rust CLI 可执行文件完整）"))?;
     let stdout = child
         .stdout
         .take()
@@ -229,9 +238,8 @@ fn read_config() -> Result<serde_json::Value, String> {
     // 首次运行时 config.json 可能不存在。委托 CLI 的 `config` 命令生成默认配置，
     // 默认值统一来自 core 的 DEFAULT_CONFIG，避免在 Rust 侧硬编码造成漂移。
     if !path.is_file() {
-        let cli = root.join("packages").join("cli").join("dist").join("index.js");
-        let mut cmd = Command::new(node_executable(&root));
-        cmd.arg(&cli).arg("config").current_dir(&root)
+        let mut cmd = Command::new(cli_binary(&root));
+        cmd.arg("config").current_dir(&root)
             .stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(windows)]
         {
@@ -275,7 +283,7 @@ fn max_download_cache_mb() -> u64 {
 
 /// 封面图本地缓存：队列每个视频一行都要显示封面，B 站 CDN 有防盗链且离线不可用，
 /// 因此下载后落到项目 data/cache/covers，返回 data URL 给前端直接渲染。
-/// 缓存命中时纯 Rust 读文件（零子进程）；未命中才起 node（项目已依赖）带 Referer 下载。
+/// 缓存命中时纯 Rust 读文件（零子进程）；未命中才调用 Rust CLI 的 cover 命令带 Referer 下载。
 #[tauri::command]
 fn cache_cover(url: String) -> Result<String, String> {
     if url.trim().is_empty() {
@@ -286,25 +294,9 @@ fn cache_cover(url: String) -> Result<String, String> {
     let file = dir.join(format!("{:016x}.img", hash_url(&url)));
 
     if !file.is_file() {
-        // node 只负责下载并落盘；命中判断与 base64 编码都在 Rust 侧，避免频繁起进程。
-        let script = r#"
-const fs = require('fs'), path = require('path');
-const [url, file] = process.argv.slice(2);
-(async () => {
-  try {
-    if (fs.existsSync(file) && fs.statSync(file).size > 0) process.exit(0);
-    const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.bilibili.com/' } });
-    if (!r.ok) process.exit(2);
-    const b = Buffer.from(await r.arrayBuffer());
-    if (b.length < 64) process.exit(3);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, b);
-    process.exit(0);
-  } catch (e) { process.stderr.write(String(e)); process.exit(4); }
-})();
-"#;
-        let mut cmd = Command::new(node_executable(&root));
-        cmd.arg("-e").arg(script).arg(&url).arg(&file)
+        // Rust CLI 只负责下载并落盘；命中判断与 base64 编码都在 Rust 侧，避免频繁起进程。
+        let mut cmd = Command::new(cli_binary(&root));
+        cmd.arg("cover").arg(&url).arg(&file)
             .stdout(Stdio::null()).stderr(Stdio::piped());
         #[cfg(windows)]
         {
@@ -384,7 +376,7 @@ fn system_accent_color() -> Result<Option<String>, String> {
 #[tauri::command]
 fn cli_path() -> Result<String, String> {
     let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
-    Ok(root.join("packages").join("cli").join("dist").join("index.js").to_string_lossy().into_owned())
+    Ok(cli_binary(&root).to_string_lossy().into_owned())
 }
 
 /// 解析视频信息：同步调用 CLI 的 info --json，返回结构化结果（含封面原始 URL）。
@@ -392,10 +384,9 @@ fn cli_path() -> Result<String, String> {
 #[tauri::command]
 fn inspect_video(target: String, kind: Option<String>) -> Result<serde_json::Value, String> {
     let root = project_root().ok_or_else(|| "找不到项目根目录，请先构建 CLI".to_string())?;
-    let cli = root.join("packages").join("cli").join("dist").join("index.js");
 
-    let mut cmd = Command::new(node_executable(&root));
-    cmd.arg(&cli).arg("info").arg(&target);
+    let mut cmd = Command::new(cli_binary(&root));
+    cmd.arg("info").arg(&target);
     if let Some(kind) = kind {
         cmd.arg("--kind").arg(kind);
     }
@@ -412,7 +403,7 @@ fn inspect_video(target: String, kind: Option<String>) -> Result<serde_json::Val
 
     let output = cmd
         .output()
-        .map_err(|e| format!("启动解析失败：{e}（请确认发布包自带 node.exe 完整，或 node 已加入 PATH）"))?;
+        .map_err(|e| format!("启动解析失败：{e}（请确认 Rust CLI 可执行文件完整）"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut info: Option<serde_json::Value> = None;
@@ -446,10 +437,9 @@ fn inspect_items(bvids: Vec<String>) -> Result<serde_json::Value, String> {
         return Ok(serde_json::json!([]));
     }
     let root = project_root().ok_or_else(|| "找不到项目根目录，请先构建 CLI".to_string())?;
-    let cli = root.join("packages").join("cli").join("dist").join("index.js");
 
-    let mut cmd = Command::new(node_executable(&root));
-    cmd.arg(&cli).arg("items");
+    let mut cmd = Command::new(cli_binary(&root));
+    cmd.arg("items");
     for bvid in &bvids {
         cmd.arg(bvid);
     }
@@ -466,7 +456,7 @@ fn inspect_items(bvids: Vec<String>) -> Result<serde_json::Value, String> {
 
     let output = cmd
         .output()
-        .map_err(|e| format!("启动详情加载失败：{e}（请确认发布包自带 node.exe 完整，或 node 已加入 PATH）"))?;
+        .map_err(|e| format!("启动详情加载失败：{e}（请确认 Rust CLI 可执行文件完整）"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut items: Option<serde_json::Value> = None;
@@ -842,9 +832,8 @@ fn shutdown_app(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<usi
 // ---------------------------------------------------------------------------
 fn run_cli_json(args: &[&str]) -> Result<Vec<serde_json::Value>, String> {
     let root = project_root().ok_or_else(|| "找不到项目根目录，请先构建 CLI".to_string())?;
-    let cli = root.join("packages").join("cli").join("dist").join("index.js");
-    let mut cmd = Command::new(node_executable(&root));
-    cmd.arg(&cli).arg("--json");
+    let mut cmd = Command::new(cli_binary(&root));
+    cmd.arg("--json");
     for arg in args {
         cmd.arg(arg);
     }
@@ -860,7 +849,7 @@ fn run_cli_json(args: &[&str]) -> Result<Vec<serde_json::Value>, String> {
 
     let output = cmd
         .output()
-        .map_err(|e| format!("启动 CLI 失败：{e}（请确认发布包自带 node.exe 完整，或 node 已加入 PATH）"))?;
+        .map_err(|e| format!("启动 CLI 失败：{e}（请确认 Rust CLI 可执行文件完整）"))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut events = Vec::new();
     for line in stdout.lines() {

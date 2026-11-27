@@ -1,5 +1,5 @@
 /**
- * 构建发布包：安装版 exe（NSIS）+ 绿色版 zip。
+ * 构建发布包：安装版 exe（NSIS）+ 绿色版 zip。CLI 已完全 Rust 化，不再内置 Node.js。
  *
  * 用法（仓库根目录）：
  *   pnpm package
@@ -8,8 +8,8 @@
  *   releases/BilibiliDownloader-<version>-setup.exe
  *   releases/BilibiliDownloader-<version>-portable.zip
  *
- * 两个包都内置 Node 运行时、CLI 及其全部依赖、Rust 原生模块和 CLI 使用说明，
- * 解压/安装后可直接运行 GUI 或 CLI，无需本机安装 Node.js。
+ * 两个包都内置 GUI 可执行文件、Rust CLI 可执行文件、CLI 使用说明；
+ * 解压/安装后可直接运行 GUI 与 CLI，无需 Node.js。
  */
 import {
   chmodSync,
@@ -33,13 +33,15 @@ const VERSION = pkg.version;
 const PRODUCT = 'BilibiliDownloader';
 
 const RELEASES = path.join(ROOT, 'releases');
-// 每次构建使用独立临时目录，避免为清理旧目录触发环境的大批量删除保护。
+// 每轮独立临时目录，避免触发环境对批量删除的保护。
 const STAGE = path.join(RELEASES, `.stage-${VERSION}-${Date.now()}`);
 const RUNTIME = path.join(STAGE, 'runtime');
 const PORTABLE = path.join(STAGE, `${PRODUCT}-${VERSION}`);
 const SETUP_OUT = path.join(RELEASES, `${PRODUCT}-${VERSION}-setup.exe`);
 const ZIP_OUT = path.join(RELEASES, `${PRODUCT}-${VERSION}-portable.zip`);
 const TAURI_PACKAGE_CONFIG = path.join(ROOT, 'scripts', '.tauri-package.json');
+const CLI_NAME = process.platform === 'win32' ? 'bili-dl.exe' : 'bili-dl';
+const GUI_NAME = process.platform === 'win32' ? 'bili-desktop.exe' : 'bili-desktop';
 
 function log(msg) {
   process.stdout.write(`[package] ${msg}\n`);
@@ -69,75 +71,23 @@ function clean() {
   mkdirSync(PORTABLE, { recursive: true });
 }
 
-/** 用 pnpm deploy 生成不依赖仓库 node_modules 的 CLI 运行时。 */
+/** 复制 Rust CLI 可执行文件与发布包标记。 */
 function stageCli() {
-  const dest = path.join(RUNTIME, 'packages', 'cli');
-  mkdirSync(path.dirname(dest), { recursive: true });
-
-  const relDest = path.relative(ROOT, dest).split(path.sep).join('/');
-  run('pnpm', [
-    '--filter', '@bili/cli', 'deploy',
-    '--prod', '--legacy', '--node-linker=hoisted',
-    relDest,
-  ]);
-
-  // hoisted 模式下顶层依赖已是实体目录；保留 .pnpm 不影响运行，下一轮构建会换新临时目录。
-}
-
-/** 复制内置 Node：优先标准安装路径，兜底当前脚本使用的 Node。 */
-function stageNode() {
-  const candidates = [];
-  if (process.platform === 'win32') {
-    candidates.push(
-      'C:\\Program Files\\nodejs\\node.exe',
-      'C:\\Program Files (x86)\\nodejs\\node.exe',
-    );
-  }
-  candidates.push(process.execPath);
-  const source = candidates.find((p) => existsSync(p));
-  if (!source) throw new Error('找不到可用的 Node 运行时');
-
-  const dest = process.platform === 'win32'
-    ? path.join(RUNTIME, 'node.exe')
-    : path.join(RUNTIME, 'bin', 'node');
-  mkdirSync(path.dirname(dest), { recursive: true });
-  copyFileSync(source, dest);
+  const src = path.join(ROOT, 'target', 'release', CLI_NAME);
+  if (!existsSync(src)) throw new Error(`找不到 Rust CLI: ${src}`);
+  const dest = path.join(RUNTIME, CLI_NAME);
+  copyFileSync(src, dest);
   if (process.platform !== 'win32') chmodSync(dest, 0o755);
-  log(`内置 Node: ${source} -> ${path.relative(ROOT, dest)}`);
-}
+  log(`内置 CLI: ${path.relative(ROOT, dest)}`);
 
-function stageRuntimeFiles() {
-  const nativeSrc = path.join(ROOT, 'packages', 'native', 'bili_native.node');
-  const nativeDst = path.join(RUNTIME, 'packages', 'native', 'bili_native.node');
-  mkdirSync(path.dirname(nativeDst), { recursive: true });
-  copyFileSync(nativeSrc, nativeDst);
-
-  // core 的 findRoot() 用这个标记定位发布包根目录。
   writeFileSync(
     path.join(RUNTIME, 'bili-dl.json'),
-    `${JSON.stringify({ name: 'bili-dl', version: VERSION, portable: true }, null, 2)}\n`,
+    `${JSON.stringify({ name: 'bili-dl', version: VERSION, portable: true, runtime: 'rust' }, null, 2)}\n`,
   );
-
   copyFileSync(
     path.join(ROOT, 'docs', 'CLI-USAGE.md'),
     path.join(RUNTIME, 'CLI-使用说明.md'),
   );
-
-  if (process.platform === 'win32') {
-    writeFileSync(
-      path.join(RUNTIME, 'bili-dl.cmd'),
-      '@echo off\r\n'
-      + 'cd /d "%~dp0"\r\n'
-      + '"%~dp0node.exe" "%~dp0packages\\cli\\dist\\index.js" %*\r\n',
-    );
-  } else {
-    const sh = path.join(RUNTIME, 'bili-dl.sh');
-    writeFileSync(
-      sh,
-      '#!/bin/sh\ncd "$(dirname "$0")"\nexec ./bin/node ./packages/cli/dist/index.js "$@"\n',
-    );
-    chmodSync(sh, 0o755);
-  }
 }
 
 /** Tauri 打包时把 RUNTIME 原样放到安装目录根，与 GUI 可执行文件同级。 */
@@ -172,10 +122,9 @@ function buildInstaller() {
 
 function buildPortable() {
   cpSync(RUNTIME, PORTABLE, { recursive: true, dereference: true });
-  const exeName = process.platform === 'win32' ? 'bili-desktop.exe' : 'bili-desktop';
-  const exe = path.join(ROOT, 'target', 'release', exeName);
+  const exe = path.join(ROOT, 'target', 'release', GUI_NAME);
   if (!existsSync(exe)) throw new Error(`找不到 GUI 可执行文件: ${exe}`);
-  copyFileSync(exe, path.join(PORTABLE, exeName));
+  copyFileSync(exe, path.join(PORTABLE, GUI_NAME));
 
   if (process.platform === 'win32') {
     const quoted = (p) => `'${p.replace(/'/g, "''")}'`;
@@ -195,17 +144,15 @@ function report() {
     const size = statSync(file).size;
     log(`${path.basename(file)}: ${(size / 1024 / 1024).toFixed(2)} MB`);
   }
-  log('发布包内置：GUI 可执行文件、node 运行时、CLI 及依赖、Rust 原生模块、CLI-使用说明.md');
+  log('发布包内置：GUI 可执行文件、Rust CLI 可执行文件、CLI-使用说明.md（无需 Node.js）');
   log(`本轮临时目录（可手动删除）: ${path.relative(ROOT, STAGE)}`);
 }
 
 // ---- 主流程 ----
 clean();
-run('pnpm', ['build:cli']);
+run('pnpm', ['build:cli:rust']);
 run('pnpm', ['--filter', '@bili/desktop', 'build']);
 stageCli();
-stageNode();
-stageRuntimeFiles();
 writeTauriPackageConfig();
 buildInstaller();
 buildPortable();

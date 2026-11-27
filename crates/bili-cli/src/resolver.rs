@@ -1,0 +1,276 @@
+use crate::api::{fetch_user_profile, parse_duration, BiliApi};
+use crate::http::{header_pairs_owned, Http};
+use crate::types::{CollectionMeta, VideoRef};
+use crate::wbi::WbiParams;
+use anyhow::{anyhow, Result};
+use regex::Regex;
+use serde_json::Value;
+
+pub fn extract_bvid(input: &str) -> Option<String> {
+    let re = Regex::new(r"BV[0-9A-Za-z]{10}").unwrap();
+    re.find(input).map(|m| m.as_str().to_string())
+}
+
+fn extract_num(input: &str, pattern: &str) -> Option<u64> {
+    let re = Regex::new(pattern).ok()?;
+    re.captures(input).and_then(|c| c.get(1)).and_then(|m| m.as_str().parse().ok())
+}
+
+fn space_mid(input: &str) -> Option<u64> {
+    extract_num(input.trim(), r"(?i)space\.bilibili\.com/(\d+)")
+}
+
+fn user_id(input: &str) -> Option<u64> {
+    let s = input.trim();
+    if s.to_lowercase().contains("/lists/") {
+        return None;
+    }
+    space_mid(s).or_else(|| if s.chars().all(|c| c.is_ascii_digit()) { s.parse().ok() } else { None })
+}
+
+fn list_id(input: &str) -> Option<u64> {
+    let s = input.trim();
+    extract_num(s, r"(?i)/lists/(\d+)")
+        .or_else(|| if s.chars().all(|c| c.is_ascii_digit()) { s.parse().ok() } else { None })
+}
+
+pub fn detect_kind(input: &str) -> &'static str {
+    let s = input.trim();
+    if extract_bvid(s).is_some() {
+        return "video";
+    }
+    let lower = s.to_lowercase();
+    if lower.contains("/lists/") {
+        return if lower.contains("type=series") { "series" } else { "season" };
+    }
+    if lower.contains("type=season") {
+        return "season";
+    }
+    if lower.contains("type=series") {
+        return "series";
+    }
+    if lower.contains("space.bilibili.com/") || s.chars().all(|c| c.is_ascii_digit()) {
+        return "user";
+    }
+    "unknown"
+}
+
+fn wbi_base() -> WbiParams {
+    [
+        ("ps", "40"),
+        ("tid", "0"),
+        ("special_type", ""),
+        ("order", "pubdate"),
+        ("index", "0"),
+        ("keyword", ""),
+        ("order_avoided", "true"),
+        ("platform", "web"),
+        ("web_location", "333.1387"),
+        ("x-bili-locale-json", "{\"c_locale\":{\"language\":\"zh\",\"script\":\"Hans\"},\"always_translate\":false}"),
+        ("x-bili-device-req-json", "{\"platform\":\"web\",\"device\":\"pc\",\"spmid\":\"333.1387\",\"mobi_app\":\"web_cn\"}"),
+        ("dm_img_list", "[]"),
+        ("dm_img_str", "V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ"),
+        ("dm_cover_img_str", "QU5HTEUgKEludGVsLCBJbnRlbChSKSBBcmMoVE0pIEE3NzAgR3JhcGhpY3MgKDB4MDAwMDU2QTApIERpcmVjdDNEMTEgdnNfNV8wIHBzXzVfMCwgRDNEMTEpR29vZ2xlIEluYy4gKEludGVsKQ"),
+        ("dm_img_inter", "{\"ds\":[],\"wh\":[4748,4526,46],\"of\":[153,306,153]}"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect()
+}
+
+pub async fn resolve(api: &BiliApi, input: &str, max_pages: Option<usize>, kind: &str) -> Result<Vec<VideoRef>> {
+    match kind {
+        "video" => {
+            let bvid = extract_bvid(input).ok_or_else(|| anyhow!("没找到"))?;
+            let mut r = VideoRef {
+                bvid,
+                source: Some("video".into()),
+                ..Default::default()
+            };
+            if let Some(c) = Regex::new(r"[?&]p=(\d+)").unwrap().captures(input) {
+                r.page = c.get(1).and_then(|m| m.as_str().parse().ok());
+            }
+            Ok(vec![r])
+        }
+        "user" => resolve_user(api, input, max_pages).await,
+        "season" => resolve_season(api, input).await,
+        "series" => resolve_series(api, input).await,
+        _ => Err(anyhow!("没找到")),
+    }
+}
+
+async fn resolve_user(api: &BiliApi, input: &str, max_pages: Option<usize>) -> Result<Vec<VideoRef>> {
+    let mid = user_id(input).ok_or_else(|| anyhow!("没找到"))?;
+    let refs_url = format!("https://space.bilibili.com/{mid}/upload/video");
+    let mut out = Vec::new();
+    let mut owner = String::new();
+    let limit = max_pages.unwrap_or(usize::MAX);
+    for pn in 1..=limit {
+        let mut params = wbi_base();
+        params.insert("mid".into(), mid.to_string());
+        params.insert("pn".into(), pn.to_string());
+        let data = api.signed_get("https://api.bilibili.com/x/space/wbi/arc/search", params, Some(&refs_url)).await?;
+        let vlist = data.get("list").and_then(|l| l.get("vlist")).and_then(Value::as_array).cloned().unwrap_or_default();
+        for v in &vlist {
+            let name = v.get("author").and_then(Value::as_str).unwrap_or("").to_string();
+            if owner.is_empty() && !name.is_empty() {
+                owner = name.clone();
+            }
+            out.push(VideoRef {
+                bvid: v.get("bvid").and_then(Value::as_str).unwrap_or("").to_string(),
+                aid: v.get("aid").and_then(Value::as_u64),
+                title: v.get("title").and_then(Value::as_str).map(String::from),
+                owner: Some(name),
+                owner_mid: Some(mid),
+                pic: v.get("pic").and_then(Value::as_str).map(String::from),
+                duration: Some(parse_duration(v.get("length"))),
+                source: Some("user".into()),
+                ..Default::default()
+            });
+        }
+        let count = data.get("page").and_then(|p| p.get("count")).and_then(Value::as_u64).unwrap_or(0);
+        let ps = data.get("page").and_then(|p| p.get("ps")).and_then(Value::as_u64).unwrap_or(40) as usize;
+        if vlist.is_empty() || pn * ps >= count as usize {
+            break;
+        }
+    }
+    let collection = CollectionMeta {
+        kind: "user".into(),
+        name: if owner.is_empty() { mid.to_string() } else { owner },
+        id: mid,
+    };
+    for (i, r) in out.iter_mut().enumerate() {
+        r.collection = Some(collection.clone());
+        r.index = Some(i + 1);
+    }
+    Ok(out)
+}
+
+async fn resolve_season(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
+    let season_id = list_id(input).ok_or_else(|| anyhow!("没找到"))?;
+    let mut owner_mid = space_mid(input).unwrap_or(0);
+    let mut name = String::new();
+    let mut out = Vec::new();
+    let mut page = 1u64;
+    loop {
+        let url = format!(
+            "https://api.bilibili.com/x/polymer/web-space/seasons_archives_list?season_id={season_id}&page_num={page}&page_size=30"
+        );
+        let headers = vec![("Referer".to_string(), format!("https://space.bilibili.com/{}", if owner_mid > 0 { owner_mid } else { season_id }))];
+        let r = api.http.get_json(&url, &header_pairs_owned(&headers)).await?;
+        let code = r.get("code").and_then(Value::as_i64).unwrap_or(0);
+        if code == -404 || r.get("data").is_none() {
+            return Err(anyhow!("没找到"));
+        }
+        if code != 0 {
+            return Err(anyhow!("合集解析失败: {code}"));
+        }
+        let d = &r["data"];
+        owner_mid = d.get("meta").and_then(|m| m.get("mid")).and_then(Value::as_u64).unwrap_or(owner_mid);
+        if name.is_empty() {
+            name = d.get("meta").and_then(|m| m.get("name")).or_else(|| d.get("meta").and_then(|m| m.get("title"))).and_then(Value::as_str).unwrap_or("").to_string();
+        }
+        let archives = d.get("archives").and_then(Value::as_array).cloned().unwrap_or_default();
+        if page == 1 && archives.is_empty() {
+            return Err(anyhow!("没找到"));
+        }
+        for a in &archives {
+            out.push(VideoRef {
+                bvid: a.get("bvid").and_then(Value::as_str).unwrap_or("").to_string(),
+                aid: a.get("aid").and_then(Value::as_u64),
+                title: a.get("title").and_then(Value::as_str).map(String::from),
+                owner: a.get("owner").and_then(|o| o.get("name")).and_then(Value::as_str).map(String::from),
+                owner_mid: Some(a.get("owner").and_then(|o| o.get("mid")).and_then(Value::as_u64).unwrap_or(owner_mid)),
+                pic: a.get("pic").and_then(Value::as_str).map(String::from),
+                duration: Some(parse_duration(a.get("duration"))),
+                source: Some("season".into()),
+                ..Default::default()
+            });
+        }
+        let pg = d.get("page").cloned().unwrap_or(Value::Null);
+        let total_pages = pg.get("total_page").and_then(Value::as_u64)
+            .or_else(|| {
+                let total = pg.get("total").and_then(Value::as_u64)?;
+                let size = pg.get("page_size").and_then(Value::as_u64)?;
+                Some(total.div_ceil(size))
+            })
+            .unwrap_or(1);
+        if archives.is_empty() || page >= total_pages {
+            break;
+        }
+        page += 1;
+    }
+    let col = CollectionMeta { kind: "season".into(), name: if name.is_empty() { season_id.to_string() } else { name }, id: season_id };
+    for (i, r) in out.iter_mut().enumerate() {
+        r.collection = Some(col.clone());
+        r.index = Some(i + 1);
+    }
+    Ok(out)
+}
+
+async fn resolve_series(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
+    let series_id = list_id(input).ok_or_else(|| anyhow!("没找到"))?;
+    let http = Http::new()?;
+    let meta_headers = vec![("Referer".to_string(), "https://www.bilibili.com/".to_string())];
+    let meta_res = http.get_json(&format!("https://api.bilibili.com/x/series/series?series_id={series_id}"), &header_pairs_owned(&meta_headers)).await?;
+    if meta_res.get("code").and_then(Value::as_i64) != Some(0) {
+        return Err(anyhow!("没找到"));
+    }
+    let real_mid = space_mid(input)
+        .or_else(|| meta_res.get("data").and_then(|d| d.get("meta")).and_then(|m| m.get("mid")).and_then(Value::as_u64))
+        .ok_or_else(|| anyhow!("没找到"))?;
+    let name = meta_res.get("data").and_then(|d| d.get("meta")).and_then(|m| m.get("name")).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut out = Vec::new();
+    let mut pn = 1u64;
+    loop {
+        let url = format!("https://api.bilibili.com/x/series/archives?mid={real_mid}&series_id={series_id}&pn={pn}&ps=30");
+        let headers = vec![("Referer".to_string(), format!("https://space.bilibili.com/{real_mid}"))];
+        let r = api.http.get_json(&url, &header_pairs_owned(&headers)).await?;
+        let code = r.get("code").and_then(Value::as_i64).unwrap_or(0);
+        if matches!(code, -400 | -404) || r.get("data").is_none() {
+            return Err(anyhow!("没找到"));
+        }
+        if code != 0 {
+            return Err(anyhow!("系列解析失败: {code}"));
+        }
+        let archives = r.get("data").and_then(|d| d.get("archives")).and_then(Value::as_array).cloned().unwrap_or_default();
+        if pn == 1 && archives.is_empty() {
+            return Err(anyhow!("没找到"));
+        }
+        for a in &archives {
+            out.push(VideoRef {
+                bvid: a.get("bvid").and_then(Value::as_str).unwrap_or("").to_string(),
+                aid: a.get("aid").and_then(Value::as_u64),
+                title: a.get("title").and_then(Value::as_str).map(String::from),
+                owner: a.get("owner").and_then(|o| o.get("name")).and_then(Value::as_str).map(String::from),
+                owner_mid: Some(real_mid),
+                pic: a.get("pic").and_then(Value::as_str).map(String::from),
+                duration: Some(parse_duration(a.get("duration"))),
+                source: Some("series".into()),
+                ..Default::default()
+            });
+        }
+        let pg = r.get("data").and_then(|d| d.get("page")).cloned().unwrap_or(Value::Null);
+        let total = pg.get("total").and_then(Value::as_u64).unwrap_or(0);
+        let size = pg.get("size").and_then(Value::as_u64).unwrap_or(30);
+        let total_pages = if total > 0 { total.div_ceil(size) } else { 1 };
+        if archives.is_empty() || pn >= total_pages {
+            break;
+        }
+        pn += 1;
+    }
+    let col = CollectionMeta {
+        kind: "series".into(),
+        name: if name.is_empty() { series_id.to_string() } else { name },
+        id: series_id,
+    };
+    for (i, r) in out.iter_mut().enumerate() {
+        r.collection = Some(col.clone());
+        r.index = Some(i + 1);
+    }
+    Ok(out)
+}
+
+pub async fn user_profile(api: &BiliApi, mid: u64) -> (String, String) {
+    fetch_user_profile(api, mid).await
+}
