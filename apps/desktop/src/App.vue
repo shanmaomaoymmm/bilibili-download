@@ -8,17 +8,19 @@ import QueuePage from './components/QueuePage.vue';
 import SettingsPage from './components/SettingsPage.vue';
 import ToastMessage from './components/ToastMessage.vue';
 import LoginDialog from './components/LoginDialog.vue';
+import ConfirmDialog from './components/ConfirmDialog.vue';
+import CloseDialog from './components/CloseDialog.vue';
 import './styles/fluent.scss';
 import './styles/layout.scss';
 
-const { nav, init, dispose } = useAppState();
+const { nav, modalOpen, init, dispose } = useAppState();
 
 onMounted(init);
 onBeforeUnmount(dispose);
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ 'modal-open': modalOpen }">
     <TitleBar />
     <div class="body">
       <NavPane />
@@ -30,6 +32,8 @@ onBeforeUnmount(dispose);
     </div>
     <ToastMessage />
     <LoginDialog />
+    <ConfirmDialog />
+    <CloseDialog />
   </div>
 </template>
 
@@ -39,6 +43,17 @@ onBeforeUnmount(dispose);
   display: flex;
   flex-direction: column;
   background: transparent;
+}
+
+// 弹窗打开时直接模糊主体内容（而不是只靠遮罩的 backdrop-filter），
+// 避免 WebView 对部分合成图层不生效、出现「页头清晰、卡片模糊」的割裂感。
+.app-shell > .titlebar,
+.app-shell > .body {
+  transition: filter 0.18s ease;
+}
+.app-shell.modal-open > .titlebar,
+.app-shell.modal-open > .body {
+  filter: blur(4px);
 }
 
 .body {

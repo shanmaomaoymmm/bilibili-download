@@ -74,9 +74,12 @@ export class TerminalReporter implements Reporter {
 
   async ask(question: string, options: string[]): Promise<number> {
     if (this.jsonMode) {
-      // GUI 模式下由前端弹窗回答；CLI 的 --json 场景默认选第一项（登录）
+      // --json 只供 GUI 消费，登录由 GUI 自己的弹窗负责；这里绝不默认选「扫码登录」，
+      // 否则 GUI 不消费 ask 时进程会挂起等待扫码（最长 180 秒），任务卡在 0%。
+      // 默认选「游客模式继续」（若选项不存在则退回最后一项）。
       process.stdout.write(JSON.stringify({ type: 'ask', question, options }) + '\n');
-      return 1;
+      const guest = options.findIndex((o) => o.includes('游客'));
+      return guest >= 0 ? guest + 1 : options.length;
     }
     console.log(`\n${question}`);
     options.forEach((o, i) => console.log(`  [${i + 1}] ${o}`));

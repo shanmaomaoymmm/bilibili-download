@@ -5,8 +5,8 @@ import FluentIcon from '../FluentIcon.vue';
 import FluentSelect from '../FluentSelect.vue';
 
 const {
-  batchQuality, codecOrder, force, running, downloadDir, changeDownloadDir,
-  startBatchDownload, startListBatchDownload, stopDownload, effectiveSelected,
+  batchQuality, codecOrder, force, downloadDir, changeDownloadDir,
+  startBatchDownload, startListBatchDownload, effectiveSelected,
   listInfo, listSelected,
 } = useAppState();
 
@@ -15,6 +15,7 @@ const isList = () => !!listInfo.value;
 const selectedCount = () => (isList() ? listSelected.value.size : effectiveSelected().length);
 const unitLabel = () => (isList() ? (listInfo.value?.source === 'user' ? '投稿' : '视频') : '个 P');
 const handleStart = () => (isList() ? startListBatchDownload() : startBatchDownload());
+// 下载页只负责发起：按钮始终可点（多任务自动排队）；无选中时由 start* 提示「请选择视频」。
 </script>
 
 <template>
@@ -38,8 +39,7 @@ const handleStart = () => (isList() ? startListBatchDownload() : startBatchDownl
       </label>
 
       <div class="batch-actions">
-        <fluent-button v-if="running" @click="stopDownload"><FluentIcon slot="start" name="stop" :size="14" /> 停止</fluent-button>
-        <fluent-button appearance="primary" :disabled.prop="running || selectedCount() === 0" @click="handleStart">
+        <fluent-button appearance="primary" @click="handleStart">
           <FluentIcon slot="start" name="download" :size="16" /> 开始下载（{{ selectedCount() }} {{ unitLabel() }}）
         </fluent-button>
       </div>

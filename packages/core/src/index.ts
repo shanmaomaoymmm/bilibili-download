@@ -9,10 +9,10 @@ import { downloadDir } from './config';
 import { parseQuality } from './quality';
 import { parseCodecs } from './codec';
 import type { Codec } from './codec';
-import { inspect } from './inspect';
+import { inspect, inspectItems } from './inspect';
 
-export { inspect, coverDisplay } from './inspect';
-export type { InspectResult, InspectVideo, InspectList, InspectItem } from './inspect';
+export { inspect, inspectItems, coverDisplay } from './inspect';
+export type { InspectResult, InspectVideo, InspectList, InspectItem, InspectItemDetail } from './inspect';
 
 export * from './types';
 export { parseQuality, qualityCandidates, qualityLabel, QUALITY_TOKENS } from './quality';
@@ -45,6 +45,13 @@ export interface RunResult {
   auth: AuthResult;
   outcome?: DownloadOutcome;
   refs?: number;
+}
+
+/** 翻页上限：未指定 / 非正数 = 不限，靠接口 count 自然终止（支持几万投稿）。 */
+function resolveMaxPages(value: unknown): number {
+  if (value === undefined || value === null) return Infinity;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : Infinity;
 }
 
 /** 并发数必须是正整数，否则 worker 数为 NaN 会导致一个任务都不执行。 */
@@ -82,8 +89,17 @@ export async function run(
     case 'info': {
       if (inputs.length === 0) throw new Error('请提供输入: info <视频链接|BV号|用户空间|合集>');
       const api = new BiliApi(loadCookies());
-      const result = await inspect(inputs[0], api, options.maxPages || 100, options.kind);
+      const result = await inspect(inputs[0], api, resolveMaxPages(options.maxPages), options.kind);
       reporter.data({ type: 'info', result });
+      return { auth: { state: { isLogin: false }, mode: 'guest' } };
+    }
+
+    case 'items': {
+      // 列表项详情懒加载：批量按 bvid 取分 P/时长/封面，供 GUI 视口内渲染。
+      if (inputs.length === 0) throw new Error('请提供 BV 号: items <bvid...>');
+      const api = new BiliApi(loadCookies());
+      const items = await inspectItems(inputs, api);
+      reporter.data({ type: 'items', items });
       return { auth: { state: { isLogin: false }, mode: 'guest' } };
     }
 
@@ -132,7 +148,7 @@ export async function run(
       const kind = command as InputKind;
       for (const input of inputs) {
         reporter.log(`解析 ${kind}: ${input}`);
-        const list = await resolve(input, api, options.maxPages || 100, kind);
+        const list = await resolve(input, api, resolveMaxPages(options.maxPages), kind);
         refs.push(...list);
       }
       if (refs.length === 0) throw new Error('没有解析到任何视频');

@@ -5,7 +5,7 @@ import ListInfoCard from './ListInfoCard.vue';
 import ListItemCard from './ListItemCard.vue';
 import BatchCard from './BatchCard.vue';
 
-const { listInfo, listSelected } = useAppState();
+const { listInfo, listSelected, isAllListItemsSelected, toggleAllListItems } = useAppState();
 const titleLabel = computed(() =>
   listInfo.value?.source === 'user' ? '投稿列表' : '视频列表'
 );
@@ -22,9 +22,18 @@ const unitLabel = computed(() =>
         <div class="card-head">
           <div>
             <h2 class="section-title">{{ titleLabel }}</h2>
-            <p class="section-sub tiny">勾选条目；多 P 视频在编码右侧选择分 P，一个都不选则下载全部</p>
+            <p class="section-sub tiny">勾选条目；多 P 视频在编码右侧选择分 P，默认全选</p>
           </div>
-          <span class="badge">{{ listSelected.size }} / {{ listInfo.items.length }} 选中</span>
+          <div class="head-actions">
+            <label class="select-all">
+              <fluent-checkbox
+                :checked.prop="isAllListItemsSelected()"
+                @change="toggleAllListItems"
+              />
+              <span>全选</span>
+            </label>
+            <span class="badge">{{ listSelected.size }} / {{ listInfo.items.length }} 选中</span>
+          </div>
         </div>
         <div class="list-body">
           <ListItemCard v-for="item in listInfo.items" :key="item.bvid" :item="item" />
@@ -49,6 +58,22 @@ const unitLabel = computed(() =>
   min-height: 0;
 }
 .list-card { display: flex; flex-direction: column; min-height: 0; }
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+}
+.select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+
+  fluent-checkbox { flex: none; margin: 0; }
+}
 .list-body { padding: 0 16px 8px; overflow: auto; flex: 1; min-height: 0; }
 .empty-state { padding: 40px 0; text-align: center; }
 .result-side {

@@ -115,6 +115,25 @@ program
   });
 
 program
+  .command('items <bvids...>')
+  .description('批量查询列表项详情（分 P/时长/封面），供 GUI 视口懒加载')
+  .action(async (bvids: string[]) => {
+    const opts = { ...program.opts() };
+    const reporter = new TerminalReporter(!!opts.json);
+    try {
+      await run('items', bvids, {}, reporter);
+      if (opts.json) {
+        process.stdout.write(JSON.stringify({ type: 'done', command: 'items' }) + '\n');
+      }
+    } catch (e: any) {
+      const msg = e?.message || String(e);
+      reporter.log(msg, 'error');
+      if (opts.json) process.stdout.write(JSON.stringify({ type: 'error', message: msg }) + '\n');
+      process.exitCode = 1;
+    }
+  });
+
+program
   .command('login')
   .description('扫码登录并保存 Cookie')
   .action(async (opts: any) => {

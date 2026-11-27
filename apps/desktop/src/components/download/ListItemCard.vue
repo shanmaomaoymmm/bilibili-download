@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { CODEC_OPTIONS, useAppState } from '../../composables/useAppState';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { useAppState } from '../../composables/useAppState';
 import type { InspectItem } from '../../types';
 import FluentIcon from '../FluentIcon.vue';
 import FluentSelect from '../FluentSelect.vue';
@@ -9,8 +9,19 @@ const props = defineProps<{ item: InspectItem }>();
 
 const {
   listSelected, itemPages, itemQuality, itemCodec, toggleListItem, isItemAllPages, toggleItemAllPages,
-  toggleItemPage, qualityOptionsForItem, qualityLabelFor, fmtDuration, startItemDownload, running,
+  toggleItemPage, qualityOptionsForItem, qualityLabelFor, codecOptionsForItem, codecLabelFor,
+  fmtDuration, startItemDownload, itemDetailLoading, observeItemDetail, unobserveItemDetail,
 } = useAppState();
+
+// 滚动到视口时懒加载该项详情（分 P/时长/封面），避免一次性探测几万个视频。
+// 用应用级共享的单个 IntersectionObserver，避免成千上万行各建一个实例。
+const root = ref<HTMLElement | null>(null);
+onMounted(() => {
+  if (root.value) observeItemDetail(root.value, props.item.bvid);
+});
+onBeforeUnmount(() => {
+  if (root.value) unobserveItemDetail(root.value);
+});
 
 const picked = computed(() => listSelected.value.has(props.item.index));
 const selectedPagesForItem = computed(() => itemPages.value[props.item.index] || new Set<number>());
@@ -24,14 +35,30 @@ const pageLabel = computed(() => {
 const qualityOpts = computed(() =>
   qualityOptionsForItem(props.item).map((q) => ({ value: q, label: qualityLabelFor(q) })),
 );
-const codecOpts = [
-  { value: '', label: '跟随批量' },
-  ...CODEC_OPTIONS.map((c) => ({ value: c.value, label: c.label })),
-];
+// 副标题顺序：作者 · 时长 · 大小 · 分 P。时长/大小来自详情回填，多 P 视频已是各分 P 总和。
+const subText = computed(() => {
+  const parts: string[] = [];
+  if (props.item.owner) parts.push(props.item.owner);
+  if (props.item.duration || props.item.sizeMB) {
+    const meta: string[] = [];
+    if (props.item.duration) meta.push(fmtDuration(props.item.duration));
+    if (props.item.sizeMB) meta.push(`${props.item.sizeMB} MB`);
+    parts.push(meta.join(' · '));
+  } else if (itemDetailLoading.has(props.item.bvid)) {
+    parts.push('加载中…');
+  }
+  if (hasMultiPage.value) parts.push(`${props.item.pages.length} 个分 P`);
+  return parts.join(' · ');
+});
+// 编码选项：首项「默认」= 跟随批量，其余为该项探测出的可下载编码。
+const codecOpts = computed(() => [
+  { value: '', label: '默认' },
+  ...codecOptionsForItem(props.item).map((c) => ({ value: c, label: codecLabelFor(c) })),
+]);
 </script>
 
 <template>
-  <div class="list-item">
+  <div ref="root" class="list-item">
     <div class="item-top">
       <fluent-checkbox
         class="item-check"
@@ -39,17 +66,13 @@ const codecOpts = [
         @change="toggleListItem(item.index)"
       />
       <div class="cover">
-        <img v-if="item.pic" :src="item.pic" alt="封面" referrerpolicy="no-referrer" />
+        <img v-if="item.pic" :src="item.pic" alt="封面" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
         <FluentIcon v-else name="film" :size="18" />
       </div>
       <div class="item-no">{{ item.index }}</div>
       <div class="item-body">
         <div class="item-title" :title="item.title">{{ item.title }}</div>
-        <div class="item-sub tiny muted">
-          <span v-if="item.duration">{{ fmtDuration(item.duration) }}</span>
-          <span v-if="item.owner"> · {{ item.owner }}</span>
-          <span v-if="hasMultiPage"> · {{ item.pages.length }} 个分 P</span>
-        </div>
+        <div class="item-sub tiny muted">{{ subText }}</div>
       </div>
     </div>
 
@@ -96,7 +119,7 @@ const codecOpts = [
         class="item-download"
         size="small"
         appearance="primary"
-        :disabled.prop="running || !picked || selectedPagesForItem.size === 0"
+        :disabled.prop="!picked || (props.item.pages.length > 0 && selectedPagesForItem.size === 0)"
         @click="startItemDownload(item.index)"
       >
         <FluentIcon slot="start" name="download" :size="14" /> 下载
@@ -128,7 +151,7 @@ const codecOpts = [
 }
 .cover {
   width: 64px;
-  height: 40px;
+  aspect-ratio: 16 / 10; // 封面统一 16:10（64×40），object-fit: cover 裁剪填满不变形
   flex: none;
   border-radius: 5px;
   overflow: hidden;

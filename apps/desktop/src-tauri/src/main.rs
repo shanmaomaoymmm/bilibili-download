@@ -424,6 +424,60 @@ fn inspect_video(target: String, kind: Option<String>) -> Result<serde_json::Val
     })
 }
 
+/// 列表项详情懒加载：批量调用 CLI 的 items --json，返回每项的分 P/时长/封面。
+/// GUI 在列表项滚动到视口时按 bvid 调用，避免一次性探测几万个视频。
+#[tauri::command]
+fn inspect_items(bvids: Vec<String>) -> Result<serde_json::Value, String> {
+    if bvids.is_empty() {
+        return Ok(serde_json::json!([]));
+    }
+    let root = project_root().ok_or_else(|| "找不到项目根目录，请先构建 CLI".to_string())?;
+    let cli = root.join("packages").join("cli").join("dist").join("index.js");
+
+    let mut cmd = Command::new("node");
+    cmd.arg(&cli).arg("items");
+    for bvid in &bvids {
+        cmd.arg(bvid);
+    }
+    cmd.arg("--json")
+        .current_dir(&root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("启动详情加载失败：{e}（请确认 node 已加入 PATH）"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut items: Option<serde_json::Value> = None;
+    let mut error: Option<String> = None;
+    for line in stdout.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+            match v.get("type").and_then(|t| t.as_str()) {
+                Some("items") => items = v.get("items").cloned(),
+                Some("error") => error = v.get("message").and_then(|m| m.as_str()).map(String::from),
+                _ => {}
+            }
+        }
+    }
+    if let Some(msg) = error {
+        return Err(msg);
+    }
+    items.ok_or_else(|| {
+        let err = String::from_utf8_lossy(&output.stderr);
+        format!("详情加载无结果：{}", err.trim())
+    })
+}
+
 // ---------------------------------------------------------------------------
 // SQLite：解析历史与下载队列分表保存
 // ---------------------------------------------------------------------------
@@ -699,6 +753,76 @@ fn clean_partial_files() -> Result<usize, String> {
     Ok(removed)
 }
 
+/// 递归删除「合成到一半的成品」：{target}.part.mp4 与 ffmpeg 的 .merging。
+/// 注意：data/tmp 下的 video.m4s.partN / audio.m4s.partN 是续传状态，必须保留。
+fn remove_unfinished_outputs(dir: &std::path::Path, removed: &mut usize) {
+    let entries = match std::fs::read_dir(dir) { Ok(e) => e, Err(_) => return };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            remove_unfinished_outputs(&p, removed);
+            continue;
+        }
+        let is_unfinished = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.ends_with(".part.mp4") || n.ends_with(".merging"))
+            .unwrap_or(false);
+        if is_unfinished && std::fs::remove_file(&p).is_ok() {
+            *removed += 1;
+        }
+    }
+}
+
+/// 退出前清理半截成品（下载目录 + data/tmp），不动分片断点。
+fn cleanup_unfinished_outputs() -> usize {
+    let root = match project_root() { Some(r) => r, None => return 0 };
+    let mut removed = 0usize;
+    let mut dirs = vec![root.join("data").join("tmp")];
+    // 下载目录可能被子代理改到 config.json 指定位置，递归扫描它才能清干净。
+    if let Ok(text) = std::fs::read_to_string(root.join("data").join("config.json")) {
+        if let Ok(cfg) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(dir) = cfg.get("downloadDir").and_then(|v| v.as_str()) {
+                let p = std::path::PathBuf::from(dir);
+                dirs.push(if p.is_absolute() { p } else { root.join(p) });
+            }
+        }
+    }
+    for dir in dirs {
+        remove_unfinished_outputs(&dir, &mut removed);
+    }
+    removed
+}
+
+/// 退出时把「下载中/排队中」落库为「已暂停」，下次打开可直接点「继续」从断点接上。
+fn normalize_queue_on_exit() {
+    if let Ok(conn) = open_db() {
+        let _ = conn.execute(
+            "UPDATE download_queue SET status = 'paused', detail = '已暂停（可续传）' \
+             WHERE status IN ('running', 'queued')",
+            [],
+        );
+    }
+}
+
+/// 关闭窗口的唯一入口：停 CLI（等进程真正退出）→ 清理半截成品 → 归一化队列 → 退出。
+/// 由前端在「关闭确认」后调用；CloseRequested 事件本身在 on_window_event 里被拦截。
+#[tauri::command]
+fn shutdown_app(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<usize, String> {
+    if let Ok(mut guard) = state.child.lock() {
+        if let Some(child) = guard.as_mut() {
+            let _ = child.kill();
+            // kill 在 Windows 上是 TerminateProcess，需 wait 回收，否则文件仍被占用、清理会失败。
+            let _ = child.wait();
+        }
+        *guard = None;
+    }
+    let removed = cleanup_unfinished_outputs();
+    normalize_queue_on_exit();
+    app.exit(0);
+    Ok(removed)
+}
+
 // ---------------------------------------------------------------------------
 // 登录：复用 CLI 的同一套 core 逻辑，避免 GUI 侧重复实现扫码流程
 // ---------------------------------------------------------------------------
@@ -898,9 +1022,18 @@ fn show_in_folder(dir: String, rel: String) -> Result<(), String> {
 fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
+        // 标题栏关闭按钮、Alt+F4、任务栏关闭都会走这里：先拦下来交给前端弹确认，
+        // 用户确认后由 shutdown_app 做清理并 app.exit()，绕过本事件避免死循环。
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.emit("close-requested", ());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             run_cli,
             cancel_cli,
+            shutdown_app,
             read_config,
             save_config,
             choose_download_dir,
@@ -909,6 +1042,7 @@ fn main() {
             system_accent_color,
             cli_path,
             inspect_video,
+            inspect_items,
             list_inspect_history,
             push_inspect_history,
             list_download_queue,

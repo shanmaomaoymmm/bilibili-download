@@ -25,6 +25,7 @@ import type {
   DownloadKind,
   HistoryEntry,
   InspectItem,
+  InspectItemDetail,
   InspectResult,
   InspectVideo,
   LoginProfile,
@@ -81,6 +82,52 @@ const user = ref<LoginProfile>({ isLogin: false });
 const loginDialogOpen = ref(false);
 const qr = ref<QrLoginView>({ image: '', url: '', message: '', status: 'idle' });
 
+// 模态框背景模糊：WebView 的 backdrop-filter 对不同合成图层模糊不一致（页头清晰、卡片模糊），
+// 改为打开弹窗时直接给应用主体加 filter: blur，保证整块背景统一。用计数支持多个弹窗叠加。
+const modalCount = ref(0);
+const modalOpen = computed(() => modalCount.value > 0);
+function openModal() { modalCount.value += 1; }
+function closeModal() { modalCount.value = Math.max(0, modalCount.value - 1); }
+
+// 删除确认弹窗：状态放在全局，由 App.vue 根层的 ConfirmDialog 渲染。
+// 不嵌在 QueuePage 内部，避免被 .body 的模糊连弹窗一起糊掉，遮罩也能相对整个窗口铺满。
+const confirmOpen = ref(false);
+const confirmTaskIds = ref<string[]>([]);
+const confirmRowCount = ref(0);
+const alsoDeleteFiles = ref(false);
+function askDelete(taskIds: string[], rowCount: number) {
+  if (!taskIds.length) return;
+  confirmTaskIds.value = taskIds;
+  confirmRowCount.value = rowCount;
+  alsoDeleteFiles.value = false; // 默认不删文件，保留成品
+  confirmOpen.value = true;
+}
+async function confirmDelete() {
+  const ids = [...confirmTaskIds.value];
+  const files = alsoDeleteFiles.value;
+  confirmOpen.value = false;
+  await deleteTasks(ids, files);
+}
+
+// 关闭窗口确认：Rust 拦截 CloseRequested 后发 close-requested 事件到这里。
+// 有任务在下载时才弹窗；否则直接走 Rust 的清理 + 退出。
+const closeConfirmOpen = ref(false);
+function requestClose() {
+  if (running.value) {
+    closeConfirmOpen.value = true;
+    return;
+  }
+  void doShutdown();
+}
+async function doShutdown() {
+  closeConfirmOpen.value = false;
+  try {
+    await invoke('shutdown_app');
+  } catch {
+    // 浏览器预览模式没有 Tauri 命令：只关掉弹窗即可。
+  }
+}
+
 // 解析式下载两形态
 const inspecting = ref(false);
 /** 界面阶段与解析数据分开保存：重新解析只刷新数据，不把界面退回输入阶段。 */
@@ -106,6 +153,12 @@ const itemPages = ref<Record<number, Set<number>>>({});
 // 列表单项的清晰度 / 编码覆盖：auto / 空字符串表示跟随默认（自动最高 / 批量编码顺序）。
 const itemQuality = ref<Record<number, string>>({});
 const itemCodec = ref<Record<number, Codec | ''>>({});
+// 列表项详情懒加载：bvid → 加载状态；已加载项回填到 listInfo.items[i].pages。
+const itemDetailLoading = ref<Set<string>>(new Set());
+const itemDetailLoaded = ref<Set<string>>(new Set());
+/** 懒加载请求合并：短时间内的多个 bvid 攒成一批，减少 CLI 进程启动次数。 */
+let itemDetailQueue: string[] = [];
+let itemDetailTimer: ReturnType<typeof setTimeout> | null = null;
 const batchQuality = ref('auto');
 const codecOrder = ref<Codec[]>(['avc', 'hevc', 'av1']);
 const history = ref<HistoryEntry[]>([]);
@@ -167,6 +220,12 @@ const videoInfo = computed(() =>
 const listInfo = computed(() =>
   inspectResult.value?.kind === 'list' ? inspectResult.value : null,
 );
+/** index → item 的 O(1) 索引：isItemAllPages 等按 index 查找时，避免每行渲染都做一次 items.find()（O(n²)）。 */
+const itemByIndex = computed(() => {
+  const map = new Map<number, InspectItem>();
+  for (const it of listInfo.value?.items || []) map.set(it.index, it);
+  return map;
+});
 const activeCount = computed(
   () => tasks.value.filter((t) => t.status === 'running' || t.status === 'queued').length,
 );
@@ -207,6 +266,22 @@ function qualityOptionsForItem(item: InspectItem): string[] {
   const set = new Set<string>(['auto']);
   for (const p of item.pages) for (const q of p.qualities) if (q !== 'auto') set.add(q);
   return [...set];
+}
+
+/** 单个分 P 的编码选项：默认（跟随批量）+ 探测出的可下载编码。 */
+function codecOptionsFor(p: PageInspection): Codec[] {
+  return [...new Set(p.codecs)];
+}
+
+/** 列表项的编码选项：合并该项所有分 P 探测出的编码并去重。 */
+function codecOptionsForItem(item: InspectItem): Codec[] {
+  const set = new Set<Codec>();
+  for (const p of item.pages) for (const c of p.codecs) set.add(c);
+  return [...set];
+}
+
+function codecLabelFor(c: Codec): string {
+  return (CODEC_OPTIONS.find((o) => o.value === c)?.label) || c.toUpperCase();
 }
 
 function fmtDuration(sec: number): string {
@@ -372,9 +447,9 @@ async function pollQrOnce() {
   try {
     const result = await invoke<{ status: string }>('auth_qr_poll', { key: qrKey });
     if (result.status === 'success') {
-      stopQrPolling();
+      // 手机端确认后立即关窗，登录态刷新放到关窗之后，不让界面停在已登录的二维码上。
+      closeLoginDialog();
       await refreshLoginState();
-      loginDialogOpen.value = false;
       notify('登录成功');
       addLog('success', 'B 站扫码登录成功');
     } else if (result.status === 'scanned') {
@@ -396,7 +471,7 @@ async function pollQrOnce() {
 // ---------------------------------------------------------------------------
 // 分 P 选择
 // ---------------------------------------------------------------------------
-/** 多选框：一个都不选 = 全选。 */
+/** 多选框：显式勾选/取消某个分 P。 */
 function togglePage(page: number) {
   const s = new Set(selectedPages.value);
   if (s.has(page)) s.delete(page);
@@ -404,9 +479,21 @@ function togglePage(page: number) {
   selectedPages.value = s;
 }
 
+/** 分 P 是否已全选（空列表不算全选）。 */
+function isAllPagesSelected(): boolean {
+  const pages = videoInfo.value?.pages || [];
+  return pages.length > 0 && pages.every((p) => selectedPages.value.has(p.page));
+}
+
+/** 顶部「全选」：勾选选中所有分 P，取消清空。 */
+function toggleAllPages() {
+  const pages = videoInfo.value?.pages || [];
+  if (!pages.length) return;
+  selectedPages.value = isAllPagesSelected() ? new Set() : new Set(pages.map((p) => p.page));
+}
+
 function effectiveSelected(): number[] {
   const pages = videoInfo.value?.pages || [];
-  if (!selectedPages.value.size) return pages.map((p) => p.page);
   return pages.filter((p) => selectedPages.value.has(p.page)).map((p) => p.page);
 }
 
@@ -421,11 +508,44 @@ function toggleListItem(index: number) {
   listSelected.value = s;
 }
 
-/** 某列表项的「选择全部」是否处于勾选态（所有分 P 都选中）。 */
+/** 列表是否全选（空列表不算全选）。 */
+function isAllListItemsSelected(): boolean {
+  const items = listInfo.value?.items || [];
+  return items.length > 0 && items.every((it) => listSelected.value.has(it.index));
+}
+
+/**
+ * 列表顶部「全选」：
+ * - 勾选 → 选中所有项，并补齐每项的分 P（清空过的恢复为全部分 P）；
+ * - 取消 → 只清空项勾选，保留各项分 P 选择，便于再次单项勾选。
+ */
+function toggleAllListItems() {
+  const info = listInfo.value;
+  if (!info || !info.items.length) return;
+  if (isAllListItemsSelected()) {
+    listSelected.value = new Set();
+    return;
+  }
+  listSelected.value = new Set(info.items.map((it) => it.index));
+  const pages = { ...itemPages.value };
+  for (const it of info.items) {
+    if (!pages[it.index] || pages[it.index].size === 0) {
+      pages[it.index] = new Set(it.pages.map((p) => p.page));
+    }
+  }
+  itemPages.value = pages;
+}
+
+/**
+ * 某列表项的「选择全部」是否处于勾选态。
+ * 分 P 未加载（pages 为空）时按 CLI 语义视为「全部分 P」，保证批量下载不漏项。
+ */
 function isItemAllPages(index: number): boolean {
-  const item = listInfo.value?.items.find((it) => it.index === index);
+  const item = itemByIndex.value.get(index);
+  if (!item) return false;
+  if (!item.pages.length) return true; // 未加载详情 = 全部分 P
   const sel = itemPages.value[index];
-  if (!item || !item.pages.length || !sel) return false;
+  if (!sel) return false;
   return item.pages.every((p) => sel.has(p.page));
 }
 
@@ -473,6 +593,8 @@ function listSelectionSpec(): string {
   if (all) return '';
   return selected
     .map((it) => {
+      // 分 P 未加载（pages 为空）：CLI 会按 bvid 重新解析全部分 P，这里只给序号。
+      if (!it.pages.length) return String(it.index);
       const sel = itemPages.value[it.index] || new Set<number>();
       if (sel.size === 0) return null;
       if (isItemAllPages(it.index)) return String(it.index);
@@ -480,6 +602,106 @@ function listSelectionSpec(): string {
     })
     .filter(Boolean)
     .join(',');
+}
+
+// ---------------------------------------------------------------------------
+// 列表项详情懒加载（滚动到视口时按 bvid 获取分 P/时长/封面）
+// ---------------------------------------------------------------------------
+/** 真正发一批详情请求：合并短时间内的 bvid，回填到 listInfo.items。 */
+async function flushItemDetails() {
+  const info = listInfo.value;
+  if (!info) return;
+  const pending = [...new Set(itemDetailQueue)].filter(
+    (bvid) => !itemDetailLoaded.value.has(bvid) && !itemDetailLoading.value.has(bvid)
+  );
+  itemDetailQueue = [];
+  if (!pending.length) return;
+
+  // 原地增删：reactive Set 会精确追踪 has(bvid)，只触发相关行，而非整体替换触发全表。
+  for (const bvid of pending) itemDetailLoading.value.add(bvid);
+
+  try {
+    const details = await invoke<InspectItemDetail[]>('inspect_items', { bvids: pending });
+    const byBvid = new Map(details.map((d) => [d.bvid, d]));
+    // 关键：listInfo 是 computed（只读），此前 `listInfo.value = ...` 不会真正写入，
+    // 导致时长/大小/分 P/封面从未回填。这里直接写回底层 inspectResult。
+    // 同时只替换命中详情的 item，未命中的保持原对象引用，避免整表 props 失效。
+    const live = inspectResult.value;
+    if (live?.kind !== 'list') return;
+    let changed = false;
+    const items = live.items.map((it) => {
+      const d = byBvid.get(it.bvid);
+      if (!d) return it; // 未命中：保持原引用，Vue 跳过该行 patch
+      changed = true;
+      return {
+        ...it,
+        pic: d.pic || it.pic,
+        duration: d.duration || it.duration,
+        sizeMB: d.sizeMB || it.sizeMB || 0,
+        pages: d.pages,
+      };
+    });
+    if (changed) inspectResult.value = { ...live, items };
+    // 详情到了后，若该分 P 未做过手动选择，默认全选（与列表默认全选一致）。
+    // 用原地改 Set 的方式，只触发被修改 bvid 的行的响应式，而不是整体替换。
+    for (const it of items) {
+      if (!byBvid.has(it.bvid) || !it.pages.length) continue;
+      // applyInspectResult 为未加载项预置了空 Set 占位；此时用户还没有分 P 下拉可操作，
+      // 空 Set 一定是占位而非“手动全不选”，可安全覆盖为默认全选。详情加载后不会再回填，
+      // 用户此后的手动选择不会被覆盖。
+      const sel = itemPages.value[it.index];
+      if (!sel || sel.size === 0) {
+        itemPages.value[it.index] = new Set(it.pages.map((p) => p.page));
+      }
+    }
+    for (const d of details) itemDetailLoaded.value.add(d.bvid);
+  } catch (e) {
+    addLog('warn', `加载列表项详情失败：${e}`);
+  } finally {
+    for (const bvid of pending) itemDetailLoading.value.delete(bvid);
+  }
+}
+
+// 共享单个 IntersectionObserver：此前每个列表项各建一个实例，几千行时挂载期会
+// 集中创建/销毁大量 observer。这里全应用共用一个，用 target→bvid 映射区分来源。
+let itemObserver: IntersectionObserver | null = null;
+const itemObserverTargets = new Map<Element, string>();
+function observerForItems(): IntersectionObserver | null {
+  if (itemObserver || typeof IntersectionObserver === 'undefined') return itemObserver;
+  itemObserver = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      const bvid = itemObserverTargets.get(e.target);
+      if (bvid) loadItemDetail(bvid);
+      itemObserver?.unobserve(e.target);
+      itemObserverTargets.delete(e.target);
+    }
+  }, { rootMargin: '200px' });
+  return itemObserver;
+}
+/** 组件挂载时登记观察目标；已加载项直接跳过。 */
+function observeItemDetail(el: Element, bvid: string) {
+  if (!bvid || itemDetailLoaded.value.has(bvid)) return;
+  const obs = observerForItems();
+  if (!obs) return;
+  itemObserverTargets.set(el, bvid);
+  obs.observe(el);
+}
+/** 组件卸载时撤销观察目标。 */
+function unobserveItemDetail(el: Element) {
+  itemObserver?.unobserve(el);
+  itemObserverTargets.delete(el);
+}
+
+/** 请求加载某项的详情；同批合并、已加载/加载中跳过。 */
+function loadItemDetail(bvid: string) {
+  if (!bvid || itemDetailLoaded.value.has(bvid) || itemDetailLoading.value.has(bvid)) return;
+  itemDetailQueue.push(bvid);
+  if (itemDetailTimer) clearTimeout(itemDetailTimer);
+  itemDetailTimer = setTimeout(() => {
+    itemDetailTimer = null;
+    void flushItemDetails();
+  }, 120);
 }
 
 // ---------------------------------------------------------------------------
@@ -508,6 +730,10 @@ function resetInspect() {
   itemPages.value = {};
   itemQuality.value = {};
   itemCodec.value = {};
+  itemDetailLoaded.value = new Set();
+  itemDetailLoading.value = new Set();
+  itemDetailQueue = [];
+  if (itemDetailTimer) { clearTimeout(itemDetailTimer); itemDetailTimer = null; }
 }
 
 /** 重新解析当前内容：复用已解析目标，不改写输入框，也不切换界面阶段。 */
@@ -534,7 +760,14 @@ function applyInspectResult(result: InspectResult) {
   itemPages.value = {};
   itemQuality.value = {};
   itemCodec.value = {};
+  // 新一轮结果：作废旧列表项的懒加载状态（历史缓存恢复也走这里）。
+  itemDetailLoaded.value = new Set();
+  itemDetailLoading.value = new Set();
+  itemDetailQueue = [];
+  if (itemDetailTimer) { clearTimeout(itemDetailTimer); itemDetailTimer = null; }
   if (result.kind === 'video') {
+    // 视频：默认全选所有分 P（与列表模式一致）。
+    selectedPages.value = new Set(result.pages.map((p) => p.page));
     for (const p of result.pages) {
       pageQuality.value[p.page] = 'auto';
       pageCodec.value[p.page] = '';
@@ -623,7 +856,10 @@ function startCliForTask(task: Task, args: string[]) {
   task.detail = '正在解析…';
   logs.value = [];
   addLog('info', `开始下载：${task.title}`);
-  return invoke('run_cli', { args, runId: task.id }).catch((e) => {
+  // GUI 自己负责扫码登录；未登录时 CLI 的 jsonMode ask 会默认选「扫码登录」并挂起轮询，
+  // 导致任务一直停在「下载中 0%」。这里显式让 CLI 走游客模式，避免无声等待。
+  const cliArgs = user.value.isLogin ? [...args] : [...args, '--guest'];
+  return invoke('run_cli', { args: cliArgs, runId: task.id }).catch((e) => {
     running.value = false;
     addLog('error', String(e));
     task.status = 'failed';
@@ -632,25 +868,51 @@ function startCliForTask(task: Task, args: string[]) {
   });
 }
 
-/** 用给定参数启动一次 CLI 下载（新建任务）。 */
+/**
+ * 用给定参数发起一次下载（新建任务）。
+ * 下载页只负责发起：有任务在跑时新任务进入队列排队，由队列调度器在当前任务结束后接上，
+ * 而不是在下载页拦截用户操作。新任务 unshift 到顶部显示，调度时取队列里最早的 queued。
+ */
 function launchDownload(args: string[], title: string, bvid: string, qualityLabel: string, codecLabelText: string) {
   const id = `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const busy = running.value;
   const task: Task = {
     id, title, bvid, quality: qualityLabel, codec: codecLabelText,
-    status: 'running', progress: 0, detail: '正在解析…',
+    status: busy ? 'queued' : 'running',
+    progress: 0, detail: busy ? '排队中…' : '正在解析…',
     args: [...args], files: [], items: [],
   };
   tasks.value = [task, ...tasks.value];
+  if (busy) {
+    addLog('info', `已加入队列：${title}`);
+    notify('已加入下载队列');
+    return Promise.resolve();
+  }
   return startCliForTask(task, args);
 }
 
-/** 批量下载：批量栏清晰度/编码 + 勾选的分 P（不勾=全部）。 */
+/**
+ * 队列调度器：没有任务在跑时，启动队列里最早的 queued 任务。
+ * 由任务结束（done / error / 进程异常退出）处调用；running 标志保证一次只启动一个。
+ */
+function pumpQueue() {
+  if (running.value) return;
+  // 新任务 unshift 到数组顶部，最早入队的 queued 在数组末尾 → 倒序取第一个。
+  for (let i = tasks.value.length - 1; i >= 0; i--) {
+    const t = tasks.value[i];
+    if (t.status === 'queued') {
+      void startCliForTask(t, t.args);
+      return;
+    }
+  }
+}
+
+/** 批量下载：批量栏清晰度/编码 + 勾选的分 P。 */
 function startBatchDownload() {
-  if (running.value) return notify('已有任务正在下载');
   const info = videoInfo.value;
   if (!info) return notify('请先解析视频');
   const pages = effectiveSelected();
-  if (!pages.length) return notify('没有可下载的分 P');
+  if (!pages.length) return notify('请选择视频');
 
   const args: string[] = ['video', info.bvid, '-p', pages.join(',')];
   if (batchQuality.value !== 'auto') args.push('-q', batchQuality.value);
@@ -663,7 +925,6 @@ function startBatchDownload() {
 
 /** 单个分 P 下载：用该 P 下拉里选的清晰度/编码覆盖全局值。 */
 function startPageDownload(p: PageInspection) {
-  if (running.value) return notify('已有任务正在下载');
   const info = videoInfo.value;
   if (!info) return;
   const q = pageQuality.value[p.page] && pageQuality.value[p.page] !== 'auto' ? pageQuality.value[p.page] : '';
@@ -680,11 +941,10 @@ function startPageDownload(p: PageInspection) {
 
 /** 列表项（UP 主/合集）批量下载：勾选的项 + 每项的选中分 P → CLI -p 语法。 */
 function startListBatchDownload() {
-  if (running.value) return notify('已有任务正在下载');
   const info = listInfo.value;
   if (!info) return notify('请先解析');
   const chosen = listSelectionSpec();
-  if (!chosen && listSelected.value.size === 0) return notify('请先勾选要下载的项');
+  if (!chosen && listSelected.value.size === 0) return notify('请选择视频');
   if (chosen.startsWith(',')) return notify('请至少选择一个分 P');
 
   // 用已解析目标而不是输入框当前值，避免下载与界面输入耦合。
@@ -704,19 +964,21 @@ function startListBatchDownload() {
 
 /** 下载单个列表项：按该项选中的分 P，走单 BV 命令（序号即分 P 号）。 */
 function startItemDownload(index: number) {
-  if (running.value) return notify('已有任务正在下载');
   const info = listInfo.value;
   const item = info?.items.find((it) => it.index === index);
   if (!info || !item) return;
   const sel = [...(itemPages.value[index] || new Set<number>())].sort((a, b) => a - b);
-  if (!sel.length) return notify('该项未选择分 P');
+  // 分 P 未加载（pages 为空）：不传 -p，由 CLI 按 bvid 解析并下载全部分 P。
+  const allPagesUnloaded = !item.pages.length;
+  if (!sel.length && !allPagesUnloaded) return notify('该项未选择分 P');
 
   // 单项下载用该项自己的清晰度/编码；编码为空表示沿用批量编码顺序。
   const q = itemQuality.value[index] && itemQuality.value[index] !== 'auto' ? itemQuality.value[index] : '';
   const single = itemCodec.value[index];
   const codecs: Codec[] = single ? [single] : [...codecOrder.value];
 
-  const args: string[] = ['video', item.bvid, '-p', sel.join(',')];
+  const args: string[] = ['video', item.bvid];
+  if (!allPagesUnloaded) args.push('-p', sel.join(','));
   if (q) args.push('-q', q);
   if (codecs.length) args.push('-dc', ...codecs);
   args.push('--concurrency', String(concurrency.value));
@@ -725,16 +987,8 @@ function startItemDownload(index: number) {
   launchDownload(args, item.title, item.bvid, qlabel, codecs.map((c) => c.toUpperCase()).join(' → '));
 }
 
-async function stopDownload() {
-  try {
-    await invoke('cancel_cli');
-    running.value = false;
-    notify('已发送停止指令');
-    addLog('warn', '用户已停止下载，未完成的分片会保留供下次续传');
-  } catch (e) {
-    addLog('error', String(e));
-  }
-}
+// 注意：下载页只负责发起，"停止/取消当前下载"属于任务队列管理职责，
+// 由队列页的 pauseTask（→ cancel_cli）统一处理，下载页不再提供 stopDownload。
 
 // ---------------------------------------------------------------------------
 // 任务队列控制：暂停 / 继续 / 重新下载 / 删除（含批量）。
@@ -758,14 +1012,22 @@ async function pauseTask(id: string) {
   task.detail = '已暂停（可续传）';
   for (const row of task.items) if (row.status === 'running' || row.status === 'queued') row.status = 'paused';
   notify('已暂停');
+  // 暂停的是当前运行任务时进程已取消，队列里的下一个任务接上。
+  pumpQueue();
 }
 
 /** 继续任务：用原始参数重启 CLI，内核从分片断点接着下。 */
 async function resumeTask(id: string) {
   const task = tasks.value.find((t) => t.id === id);
   if (!task || task.status !== 'paused') return;
-  if (running.value) return notify('已有任务正在下载，请先暂停');
   for (const row of task.items) if (row.status === 'paused') row.status = 'queued';
+  if (running.value) {
+    // 有其他任务在跑：排队等待调度器接上，而不是拒绝用户。
+    task.status = 'queued';
+    task.detail = '排队中…';
+    notify('已加入下载队列');
+    return;
+  }
   await startCliForTask(task, task.args);
 }
 
@@ -773,18 +1035,24 @@ async function resumeTask(id: string) {
 async function redownloadTask(id: string) {
   const task = tasks.value.find((t) => t.id === id);
   if (!task) return;
-  if (running.value && activeRunId.value === id) {
+  const isActive = running.value && activeRunId.value === id;
+  if (isActive) {
     activeRunId.value = '';
     await invoke('cancel_cli').catch(() => {});
     running.value = false;
-  } else if (running.value) {
-    return notify('已有任务正在下载，请先暂停');
   }
   const args = task.args.includes('-f') ? [...task.args] : [...task.args, '-f'];
   task.args = args;
   task.progress = 0;
   task.files = [];
   task.items = []; // 重新下载时由新的 plan 事件重建清单
+  if (running.value) {
+    // 其他任务在跑：排队等待，不打断当前下载。
+    task.status = 'queued';
+    task.detail = '排队中…';
+    notify('已加入下载队列');
+    return;
+  }
   await startCliForTask(task, args);
 }
 
@@ -828,6 +1096,8 @@ async function deleteTasks(ids: string[], alsoFiles = false) {
   }
   // 从内存移除（deep watch 不再触发 upsert），再删数据库记录。
   tasks.value = tasks.value.filter((t) => !ids.includes(t.id));
+  // 删除的是当前运行任务时进程已取消，队列里的下一个任务接上。
+  pumpQueue();
   try {
     await invoke('delete_download_tasks', { ids });
     notify(`已删除 ${removing.length} 个任务`);
@@ -913,6 +1183,7 @@ function handleCliLine(line: string) {
       for (const row of task.items) if (row.status === 'queued' || row.status === 'running') row.status = 'failed';
     }
     activeRunId.value = '';
+    pumpQueue();
   } else if (ev.type === 'done') {
     running.value = false;
     // 只结束当前 runId 对应的任务（一次只跑一个 CLI 进程），避免把排队/历史任务误标完成。
@@ -927,6 +1198,7 @@ function handleCliLine(line: string) {
     }
     activeRunId.value = '';
     addLog('success', '任务已完成');
+    pumpQueue();
   }
 }
 
@@ -1122,13 +1394,25 @@ async function loadQueue() {
     // Rust 侧把 args/files/items 存成 JSON 字符串，这里还原成数组。
     type Row = Task & { args: string | string[]; files: string | string[]; items: unknown };
     const rows = await invoke<Row[]>('list_download_queue');
-    tasks.value = rows.map((r) => ({
+    const restored: Task[] = rows.map((r) => ({
       ...r,
       args: Array.isArray(r.args) ? r.args : parseJsonArray(r.args),
       files: Array.isArray(r.files) ? r.files : parseJsonArray(r.files),
       items: (Array.isArray(r.items) ? r.items as Task['items'] : parseJsonItems(r.items))
         .map((it) => ({ ...it, taskId: r.id })), // 旧库无 taskId，按所属任务补齐
     }));
+    // 上次退出时若进程被强杀，任务会残留 running/queued。归一化成 paused，
+    // 让「继续」按钮可用，CLI 会复用 data/tmp 里的分片从断点接着下。
+    for (const t of restored) {
+      if (t.status === 'running' || t.status === 'queued') {
+        t.status = 'paused';
+        t.detail = '已暂停（可续传）';
+        for (const row of t.items) {
+          if (row.status === 'running' || row.status === 'queued') row.status = 'paused';
+        }
+      }
+    }
+    tasks.value = restored;
   } catch (e) {
     addLog('warn', `读取下载队列失败：${e}`);
   }
@@ -1214,10 +1498,22 @@ async function init() {
   });
   const doneUnlisten = await listen<{ run_id: string; code: number }>('cli-done', (e) => {
     if (e.payload.run_id !== activeRunId.value) return;
+    // 进程异常退出但没有发 error 事件时，不能让任务永远停在「下载中」。
+    if (e.payload.code !== 0) {
+      const task = tasks.value.find((t) => t.id === e.payload.run_id);
+      if (task && task.status === 'running') {
+        task.status = 'failed';
+        task.detail = `下载失败（进程退出码 ${e.payload.code}）`;
+        for (const row of task.items) if (row.status === 'queued' || row.status === 'running') row.status = 'failed';
+      }
+      notify('下载失败，请查看日志');
+    }
     running.value = false;
     activeRunId.value = '';
+    pumpQueue();
   });
-  unlistens = [lineUnlisten, doneUnlisten];
+  const closeUnlisten = await listen('close-requested', requestClose);
+  unlistens = [lineUnlisten, doneUnlisten, closeUnlisten];
   try {
     maximized.value = await win.isMaximized();
   } catch {
@@ -1242,21 +1538,26 @@ const state = {
   systemAccent, maximized, target, kind, quality, concurrency, cacheMB, maxCacheMB,
   force, allPages, downloadDir, namingTemplate, multiPageDirTemplate, collectionDirTemplate,
   running, logs, toast, activeRunId, configRaw,
-  user, loginDialogOpen, qr,
+  user, loginDialogOpen, qr, modalOpen, openModal, closeModal,
+  confirmOpen, confirmTaskIds, confirmRowCount, alsoDeleteFiles, askDelete, confirmDelete,
+  closeConfirmOpen, requestClose, doShutdown,
   inspecting, inspectStage, inspectResult, inspectSource, inspectKind,
   selectedPages, pageQuality, pageCodec, batchQuality,
   listSelected, itemPages, itemQuality, itemCodec, codecOrder, history, tasks,
+  itemDetailLoading, itemDetailLoaded,
   // 计算属性
   showResult, cacheInvalid, isVideo, videoInfo, listInfo, activeCount, doneCount, overall, codecOrderLabel,
   accentColors,
   // 方法
-  notify, addLog, qualityLabelFor, qualityOptionsFor, qualityOptionsForItem, fmtDuration, formatTime,
+  notify, addLog, qualityLabelFor, qualityOptionsFor, qualityOptionsForItem,
+  codecLabelFor, codecOptionsFor, codecOptionsForItem, fmtDuration, formatTime,
   loadHistory, pushHistory, useHistory,
   refreshLoginState, openUserSpace, openVideoFile, showInFolder, openLoginDialog, closeLoginDialog, refreshQr,
-  togglePage, effectiveSelected,
-  toggleListItem, isItemAllPages, toggleItemAllPages, toggleItemPage, listSelectionSpec,
+  togglePage, isAllPagesSelected, toggleAllPages, effectiveSelected,
+  toggleListItem, isAllListItemsSelected, toggleAllListItems, isItemAllPages, toggleItemAllPages, toggleItemPage, listSelectionSpec,
+  loadItemDetail, observeItemDetail, unobserveItemDetail,
   switchKind, resetInspect, reparseCurrent, doInspect, historyKey,
-  launchDownload, startBatchDownload, startPageDownload, startListBatchDownload, startItemDownload, stopDownload,
+  launchDownload, startBatchDownload, startPageDownload, startListBatchDownload, startItemDownload,
   pauseTask, resumeTask, redownloadTask, deleteTasks,
   markTask, handleCliLine, loadConfig, changeDownloadDir,
   setThemeMode, setAccentMode, chooseAccent, refreshSystemAccent, refreshMaxCache, windowAction,

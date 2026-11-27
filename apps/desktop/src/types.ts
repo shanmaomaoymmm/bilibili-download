@@ -44,7 +44,18 @@ export interface InspectItem {
   pic: string;
   /** 总时长（秒）。 */
   duration: number;
+  /** 预估下载大小（MB），懒加载后填充。 */
+  sizeMB: number;
   /** 分 P 简要信息，供分 P 下拉使用。 */
+  pages: PageInspection[];
+}
+
+/** 列表项懒加载详情（滚动到视口时按 bvid 获取）。 */
+export interface InspectItemDetail {
+  bvid: string;
+  pic: string;
+  duration: number;
+  sizeMB: number;
   pages: PageInspection[];
 }
 

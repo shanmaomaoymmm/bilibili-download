@@ -46,7 +46,7 @@ const showOwner = computed(() => !isUser.value && !!listInfo.value?.owner);
 .info-card { display: flex; align-items: center; gap: 16px; padding: 16px 20px; }
 .info-card .cover {
   width: 116px;
-  height: 68px;
+  aspect-ratio: 16 / 10; // 合集/视频列表封面统一 16:10，object-fit: cover 裁剪填满不变形
   flex: none;
   border-radius: 8px;
   overflow: hidden;
@@ -55,10 +55,11 @@ const showOwner = computed(() => !isUser.value && !!listInfo.value?.owner);
   place-items: center;
   color: var(--accent);
 
-  // UP 主头像：正方形
+  // UP 主头像不是封面：保持正方形，不套 16:10。
   &.square {
     width: 68px;
     height: 68px;
+    aspect-ratio: auto;
     border-radius: 10px;
     background: linear-gradient(145deg, var(--accent-hover), var(--accent));
     color: var(--accent-on);

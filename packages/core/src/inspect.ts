@@ -23,9 +23,24 @@ export interface InspectItem {
   pic: string;
   /** 总时长（秒）。 */
   duration: number;
-  /** 分 P 简要信息（page / part / duration / cid），供 GUI 分 P 下拉使用。 */
+  /** 预估下载大小（MB），列表解析时为 0，滚动到视口后由 inspectItems 懒加载填充。 */
+  sizeMB: number;
+  /** 分 P 简要信息（page / part / duration / cid），供 GUI 分 P 下拉使用。
+   * 列表解析时为空，滚动到视口后由 inspectItems 懒加载填充。 */
   pages: PageInspection[];
   collection?: CollectionMeta;
+}
+
+/** 单个列表项的详情（懒加载返回），字段与 InspectItem 对应。 */
+export interface InspectItemDetail {
+  bvid: string;
+  /** 横版封面缩略图 URL。 */
+  pic: string;
+  /** 总时长（秒）。 */
+  duration: number;
+  /** 预估下载大小（MB）：用 P1 码率乘以总时长估算，避免逐个分 P 探测。 */
+  sizeMB: number;
+  pages: PageInspection[];
 }
 
 export interface InspectList {
@@ -41,8 +56,11 @@ export interface InspectList {
   items: InspectItem[];
 }
 
-/** 单视频的分 P 探测上限，避免大集合一次请求过多 playurl 触发风控。 */
-const LIST_PAGE_PROBE_LIMIT = 40;
+/**
+ * 列表解析不再逐个探测分 P：与 CLI 下载链路一致，只返回列表接口给出的基础信息
+ * （bvid/title/pic/duration/index）。分 P 详情由 GUI 滚动到视口时按 bvid 懒加载，
+ * 因此几万投稿也能秒开，不会因为探测上限被截断。
+ */
 
 export type InspectResult = InspectVideo | InspectList;
 
@@ -77,7 +95,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 export async function inspect(
   input: string,
   api: BiliApi,
-  maxPages = 100,
+  maxPages = Infinity,
   forcedKind?: InputKind,
 ): Promise<InspectResult> {
   const kind = forcedKind || detectKind(input);
@@ -111,41 +129,19 @@ export async function inspect(
   if (kind === 'user' || kind === 'season' || kind === 'series') {
     const refs = await resolve(input, api, maxPages, kind);
     if (refs.length === 0) throw new Error('没找到');
-    // 每个视频的封面/时长已由列表接口给出；分 P 数需逐个探测 videoInfo（只读 view 接口，很轻）。
-    // 仅探测前若干条，避免大集合一次发出过多请求。
-    const probeCount = Math.min(refs.length, LIST_PAGE_PROBE_LIMIT);
-    const probed = await mapLimit(refs.slice(0, probeCount), 4, async (r) => {
-      try {
-        const info = await api.videoInfo(r.bvid);
-        const pages: PageInspection[] = info.pages.map((p) => ({
-          page: p.page,
-          cid: p.cid,
-          part: p.part,
-          duration: p.duration,
-          qualities: [],
-          codecs: [],
-          sizeMB: 0,
-        }));
-        // 总时长以 view 接口为准（列表接口常不带 length）。
-        const duration = pages.reduce((n, p) => n + p.duration, 0) || r.duration || 0;
-        return { pic: info.pic || r.pic || '', duration, pages };
-      } catch {
-        return { pic: r.pic || '', duration: r.duration || 0, pages: [] as PageInspection[] };
-      }
-    });
-    const items: InspectItem[] = refs.map((r, i) => {
-      const p = i < probed.length ? probed[i] : { pic: r.pic || '', duration: r.duration || 0, pages: [] };
-      return {
-        bvid: r.bvid,
-        title: r.title || r.bvid,
-        owner: r.owner || '',
-        index: r.index ?? i + 1,
-        pic: p.pic,
-        duration: p.duration,
-        pages: p.pages,
-        collection: r.collection,
-      };
-    });
+    // 与 CLI 下载链路一致：只返回列表接口给出的基础信息，不逐个探测分 P。
+    // 分 P/时长/封面由 GUI 滚动到视口时按 bvid 懒加载（inspectItems），几万投稿也能秒开。
+    const items: InspectItem[] = refs.map((r, i) => ({
+      bvid: r.bvid,
+      title: r.title || r.bvid,
+      owner: r.owner || '',
+      index: r.index ?? i + 1,
+      pic: r.pic || '',
+      duration: r.duration || 0,
+      sizeMB: 0,
+      pages: [],
+      collection: r.collection,
+    }));
 
     // UP 主取正方形头像；合集/系列用第一条视频的横版封面兜底。
     // 昵称优先取 card 接口（合集/列表接口的 meta 不带 up 主昵称），失败时回退到视频里的 owner。
@@ -174,4 +170,53 @@ export async function inspect(
   }
 
   throw new Error('没找到');
+}
+
+/**
+ * 批量懒加载列表项详情：按 bvid 取分 P / 时长 / 封面。
+ * GUI 在列表项滚动到视口时调用，避免一次性探测几万个视频。
+ * 单个失败返回最小可用 P1，不阻断其它项；下载时 CLI 会按 bvid 重新解析真实分 P。
+ */
+export async function inspectItems(bvids: string[], api: BiliApi): Promise<InspectItemDetail[]> {
+  return mapLimit(bvids, 4, async (bvid): Promise<InspectItemDetail> => {
+    try {
+      const info = await api.videoInfo(bvid);
+      const pages: PageInspection[] = info.pages.map((p) => ({
+        page: p.page,
+        cid: p.cid,
+        part: p.part || info.title,
+        duration: p.duration,
+        qualities: [],
+        codecs: [],
+        sizeMB: 0,
+      }));
+      const duration = pages.reduce((n, p) => n + p.duration, 0);
+
+      // 只对 P1 探测一次 playurl：拿到可下载的清晰度/编码档位，并按码率 × 总时长估算大小。
+      // 避免几万个视频的所有分 P 都发 playurl 请求；与 CLI 下载链路「只探测 P1」的语义一致。
+      // 同一视频各分 P 的可用档位通常相同，故把 P1 的档位回填给所有分 P 供下拉展示。
+      let sizeMB = 0;
+      if (info.pages.length) {
+        try {
+          const first = await api.inspectPage(bvid, info.pages[0]);
+          const perSec = info.pages[0].duration > 0 ? first.sizeMB / info.pages[0].duration : 0;
+          sizeMB = Math.round(perSec * duration) || first.sizeMB;
+          for (const p of pages) {
+            p.sizeMB = Math.round(perSec * p.duration);
+            p.qualities = first.qualities;
+            p.codecs = first.codecs;
+            p.width = first.width;
+            p.height = first.height;
+            p.frameRate = first.frameRate;
+          }
+        } catch {
+          // 单个视频探测失败：仍返回时长/分 P，档位留空（下拉回退到默认项）。
+        }
+      }
+
+      return { bvid, pic: info.pic || '', duration, sizeMB, pages };
+    } catch {
+      return { bvid, pic: '', duration: 0, sizeMB: 0, pages: [] };
+    }
+  });
 }

@@ -61,7 +61,26 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 - 下载类动作调用 `run_cli`，CLI 每输出一行由 Rust emit `cli-line`，前端 `handleCliLine` 转成日志/进度；子进程结束 emit `cli-done`。
 - CLI 在 `--json` 模式**附加**三类事件（终端模式静默，命令参数与类型判断不变）：`plan`（解析完成后，每个分 P 一项：`bvid/page/title/pic/file/relPath/owner/source/collectionName/collectionKind/index`，封面统一用视频主封面，并携带 UP 主、来源类型与相对下载根的路径）、`item`（单个分 P 完成：`bvid/page/file/status`）与 `progress-item`（单个分 P 下载进度：`bvid/page/file/percent/stage`）。GUI 据此把任务队列展开成「每个视频文件一行」，并逐行更新状态与进度条。
 - 解析、登录、历史/队列是**同步请求-响应式**命令，直接 `invoke` 拿返回值，不走事件流。
-- `run_cli` 在 Windows 用 `CREATE_NO_WINDOW` 启动，避免额外弹出控制台；同一时刻只允许一个子进程，新的启动会先 kill 旧的。取消走 `cancel_cli`，Rust 侧轮询 `try_wait` 而不是持锁阻塞。
+- `run_cli` 在 Windows 用 `CREATE_NO_WINDOW` 启动，避免额外弹出控制台；**同一时刻只允许一个子进程**，但不是「新启动 kill 旧的」——新任务进入队列排队，由调度器在当前任务结束后接上（见 3.1）。取消走 `cancel_cli`，Rust 侧轮询 `try_wait` 而不是持锁阻塞。
+
+### 3.1 职责边界：下载页只发起，任务队列负责管理
+
+**下载与任务队列必须保持功能独立、不互相耦合。** 下载页只负责「解析 → 选择 → 发起下载」，发起之后如何处理任务它一概不再过问；任务的运行与管理是任务队列页的唯一职责。
+
+| 职责 | 下载页（`download/*`） | 任务队列页（`QueuePage.vue`） |
+|---|---|---|
+| 解析、选择、点「下载」 | ✅ 通过 `launchDownload()` 生成任务即结束 | — |
+| 运行状态 / 进度 / 日志 | ❌ 不读取、不展示、不据此决策 | ✅ 独占展示 |
+| 暂停 / 继续 / 重新下载 / 删除 / 批量 | ❌ 一律不提供入口 | ✅ 独占管理（`pauseTask` / `resumeTask` / `redownloadTask` / `deleteTasks`） |
+| 停止当前下载 | ❌ **不提供「停止」按钮**（已移除 `stopDownload`） | ✅ 由「暂停」经 `cancel_cli` 终止当前进程 |
+
+落地约束（改动时务必遵守）：
+
+- **下载页不得因 `running` 让任何下载按钮变灰，也不得拦截用户连续发起。** 下载按钮的禁用条件只与「当前项是否被选中 / 是否选了分 P」有关（`ListItemCard` / `PagesCard` / `BatchCard`），与是否有任务在跑无关。「发起下载后就地管理/停止任务」属于越俎代庖。
+- **连续发起 = 排队，不是拒绝、不是打断。** `launchDownload()` 发现已有任务在跑（`running`），就把新任务标为 `queued` 入队并提示「已加入下载队列」，不启动、不 kill 当前任务；新任务 `unshift` 到顶部展示。
+- **调度集中在一个调度器**：`pumpQueue()` 是唯一的任务启动闸门，仅在无运行任务时取最早的 `queued`（数组倒序第一个）启动，保证 FIFO 且一次只跑一个 CLI 进程。它由任务结束（`done` / `error`）、进程异常退出（`cli-done`）、暂停当前任务、删除当前任务等处调用；`running` + `activeRunId` 只是调度器内部标志，不是 UI 交互依据。
+- **队列页的「继续 / 重新下载」同样走排队**：有任务在跑时不拒绝，改为标 `queued` 等待 `pumpQueue()` 接上。
+- 两页仅通过「任务」这条数据（`tasks` + Tauri 的 `download_queue` 表）解耦：下载页只写入新任务，队列页读写任务状态。
 
 ## 4. Tauri 命令清单
 
@@ -69,7 +88,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 
 | 命令 | 参数 | 作用 |
 |---|---|---|
-| `run_cli` | `args: string[]`, `run_id` | 启动 CLI `--json`，逐行 emit `cli-line`，结束 emit `cli-done` |
+| `run_cli` | `args: string[]`, `run_id` | 启动 CLI `--json`，逐行 emit `cli-line`，结束 emit `cli-done`；一次一个子进程，多任务由前端排队（见 3.1） |
 | `cancel_cli` | — | 终止当前 CLI 子进程 |
 | `read_config` / `save_config` | `value?` | 读写 `data/config.json`；首次缺失时委托 CLI 生成默认配置，避免默认值漂移 |
 | `choose_download_dir` | — | 弹出系统文件夹选择框，返回选中的目录；取消返回 null，由前端写 config |
@@ -124,7 +143,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 
 - 按任务 id upsert，与解析历史**分表**；演示任务不入库。
 - 字段：`id` / `title` / `bvid` / `quality` / `codec` / `status` / `progress` / `detail`，以及任务控制用的 `args`（CLI 启动参数 JSON）、`dir`（下载根目录）、`files`（产物相对路径 JSON）、`items`（下载计划 JSON：每个视频文件一行，含 `bvid/page/title/pic/file/relPath/owner/source/collectionName/collectionKind/index/status`，供队列逐行展示封面与标识）。旧表缺 `args/dir/files/items` 时 `open_db` 用 `PRAGMA table_info` 检测后逐列 `ALTER TABLE` 补齐。
-- 状态：`running` / `queued` / `paused` / `done` / `failed`。暂停的任务保留 `args`，「继续」时用原参数重启 CLI 走断点续传，「重新下载」追加 `-f` 强制覆盖。
+- 状态：`running` / `queued` / `paused` / `done` / `failed`。**一次只跑一个 CLI 进程**：下载页连续发起的任务标为 `queued` 排队，当前任务结束后由 `pumpQueue()` 按 FIFO 自动接上（职责边界见 3.1）。暂停的任务保留 `args`，「继续」时用原参数重启 CLI 走断点续传，「重新下载」追加 `-f` 强制覆盖；两者在忙时也排队而非拒绝。
 - 「清空队列」调用 `clear_download_queue` 并保留仍在运行的任务；单项/批量删除走 `delete_download_tasks`，弹窗二次确认，可勾选「同时删除已下载文件」（默认不勾），无论是否勾选都会调 `clean_partial_files` 清理半截分片。
 - CLI 的 `done` 事件**附加** `files` / `dir` 字段（纯附加，不改命令参数与类型判断），GUI 据此在删除任务时定位已下载成品。
 - 任务队列**扁平化为每视频一行，不再按任务分组**：一个批量任务（如 UP 主 14 个视频）直接铺成 14 个独立行，每行显示该视频封面（走 `cache_cover` 本地缓存）、标题、**UP 主 · BV 号 · Pn** 与单项状态（排队/下载中/已下载/失败/暂停）；来自**合集 / 视频列表**时额外用强调色标签标注「合集 · 名称 / 视频列表 · 名称」（单视频与 UP 主空间不重复标注，UP 主已在行内显示）。分隔符 `·` 左右留 6px 间距。旧任务 `items` 缺 owner/relPath 时按任务标题与 `task.files` 文件名兜底。封面来源统一为视频主封面——**分 P 没有单独封面，所有分 P 共用主封面**（由 CLI 的 `plan` 事件用 `info.pic` 填充）。没有 `items` 的旧任务显示一行占位。

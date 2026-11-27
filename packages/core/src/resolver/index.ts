@@ -32,6 +32,18 @@ function extractListId(input: string): number | null {
   return extractId(s, /\/lists\/(\d+)/i) ?? (/^\d+$/.test(s) ? parseInt(s, 10) : null);
 }
 
+/**
+ * B 站列表接口返回的时长通常是 "MM:SS" / "HH:MM:SS" 字符串，
+ * 直接 Number(...) 会得到 NaN。这里统一转成秒；已是数字（秒）时原样返回。
+ */
+export function parseDuration(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value !== 'string' || !value.trim()) return 0;
+  const parts = value.trim().split(':').map((p) => Number(p));
+  if (parts.some((n) => !Number.isFinite(n))) return 0;
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+
 export type InputKind = 'video' | 'user' | 'season' | 'series' | 'unknown';
 
 /**
@@ -56,8 +68,12 @@ export function detectKind(input: string): InputKind {
   return 'unknown';
 }
 
-/** 用户空间：x/space/wbi/arc/search（必须 WBI 签名）。 */
-async function resolveUser(api: BiliApi, input: string, maxPages = 100): Promise<VideoRef[]> {
+/**
+ * 用户空间：x/space/wbi/arc/search（必须 WBI 签名）。
+ * maxPages 默认 Infinity：靠接口返回的 count 自然翻到最后一页，支持几万投稿；
+ * CLI 的 --max-pages 可显式限制（调试/限流用）。
+ */
+async function resolveUser(api: BiliApi, input: string, maxPages = Infinity): Promise<VideoRef[]> {
   const mid = extractUserId(input);
   if (mid === null) throw new Error('没找到');
 
@@ -97,7 +113,7 @@ async function resolveUser(api: BiliApi, input: string, maxPages = 100): Promise
         owner: v.author,
         ownerMid: mid,
         pic: v.pic || '',
-        duration: Number(v.length) || 0,
+        duration: parseDuration(v.length),
         source: 'user',
       });
     }
@@ -158,7 +174,7 @@ async function resolveSeason(api: BiliApi, input: string): Promise<VideoRef[]> {
         owner: a.owner?.name || '',
         ownerMid: ownerMid || a.owner?.mid || 0,
         pic: a.pic || '',
-        duration: Number(a.duration) || 0,
+        duration: parseDuration(a.duration),
         source: 'season',
       });
     }
@@ -215,7 +231,7 @@ async function resolveSeries(api: BiliApi, input: string): Promise<VideoRef[]> {
         owner: a.owner?.name || '',
         ownerMid: realMid,
         pic: a.pic || '',
-        duration: Number(a.duration) || 0,
+        duration: parseDuration(a.duration),
         source: 'series',
       });
     }
@@ -239,7 +255,7 @@ async function resolveSeries(api: BiliApi, input: string): Promise<VideoRef[]> {
 export async function resolve(
   input: string,
   api: BiliApi,
-  maxPages = 100,
+  maxPages = Infinity,
   forcedKind?: InputKind,
 ): Promise<VideoRef[]> {
   const kind = forcedKind || detectKind(input);

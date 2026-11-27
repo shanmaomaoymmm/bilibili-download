@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useAppState } from '../composables/useAppState';
 import { useImageCache } from '../composables/useImageCache';
 import type { Task, TaskItem } from '../types';
@@ -8,8 +8,8 @@ import FluentIcon from './FluentIcon.vue';
 const { coverSrc } = useImageCache();
 
 const {
-  tasks, clearQueue, pauseTask, resumeTask, redownloadTask, deleteTasks,
-  openVideoFile, showInFolder,
+  tasks, clearQueue, pauseTask, resumeTask, redownloadTask,
+  openVideoFile, showInFolder, askDelete,
 } = useAppState();
 
 /** 扁平化后的队列行：每个实际下载的视频（分 P）独立一行。 */
@@ -43,11 +43,11 @@ const rows = computed<QueueRow[]>(() => {
 
 const selected = ref<Set<string>>(new Set());
 
-function rowStatusLabel(status: string): string {
-  if (status === 'running') return '下载中';
-  if (status === 'paused') return '已暂停';
-  if (status === 'done') return '已下载';
-  if (status === 'failed') return '失败';
+function rowStatusLabel(item: TaskItem): string {
+  if (item.status === 'running') return `下载中 ${progressOf(item)}%`;
+  if (item.status === 'paused') return '已暂停';
+  if (item.status === 'done') return '已下载';
+  if (item.status === 'failed') return '失败';
   return '排队中';
 }
 
@@ -64,16 +64,6 @@ function progressOf(item: TaskItem): number {
   if (item.status === 'done') return 100;
   if (item.status === 'queued' || item.status === 'failed') return 0;
   return item.progress ?? 0;
-}
-
-/** 进度条旁文案：阶段 + 百分比。 */
-function progressText(item: TaskItem): string {
-  const pct = progressOf(item);
-  if (item.status === 'done') return '已完成';
-  if (item.status === 'failed') return '下载失败';
-  if (item.status === 'queued') return '排队中';
-  const stage = item.stage === 'audio' ? '音频' : item.stage === 'merge' ? '合成' : '视频';
-  return `${stage} ${pct}%`;
 }
 
 /** 是否显示进度条：进行中、暂停、完成的行都显示（排队显示空槽）。 */
@@ -113,15 +103,16 @@ function relPathOf(row: QueueRow): string {
   return hit || row.item.file;
 }
 
+// 细粒度更新：ref 包裹的 Set 是响应式的，原地增删只触发相关行的 patch，
+// 避免整表替换导致所有行重渲染（队列很大时这是主要卡顿来源之一）。
 function toggle(key: string) {
-  const next = new Set(selected.value);
-  next.has(key) ? next.delete(key) : next.add(key);
-  selected.value = next;
+  selected.value.has(key) ? selected.value.delete(key) : selected.value.add(key);
 }
 
 function toggleAll() {
   const all = rows.value.map((r) => r.key);
-  selected.value = all.every((k) => selected.value.has(k)) ? new Set() : new Set(all);
+  const shouldSelect = !all.every((k) => selected.value.has(k));
+  for (const k of all) shouldSelect ? selected.value.add(k) : selected.value.delete(k);
 }
 
 const allSelected = computed(() => rows.value.length > 0 && rows.value.every((r) => selected.value.has(r.key)));
@@ -132,29 +123,11 @@ const canPause = computed(() => selectedRows.value.some((r) => r.item.status ===
 const canResume = computed(() => selectedRows.value.some((r) => r.item.status === 'paused'));
 const canRedownload = computed(() => selectedRows.value.some((r) => r.item.status !== 'running'));
 
-/** 删除确认弹窗状态。 */
-const confirmOpen = ref(false);
-const confirmTaskIds = ref<string[]>([]);
-const confirmRowCount = ref(0);
-const alsoDeleteFiles = ref(false);
-
-function askDelete(taskIds: string[], rowCount: number) {
-  if (!taskIds.length) return;
-  confirmTaskIds.value = taskIds;
-  confirmRowCount.value = rowCount;
-  alsoDeleteFiles.value = false; // 默认不删文件，保留成品
-  confirmOpen.value = true;
-}
-
-async function confirmDelete() {
-  const ids = [...confirmTaskIds.value];
-  confirmOpen.value = false;
-  const removed = new Set(rows.value.filter((r) => ids.includes(r.task.id)).map((r) => r.key));
-  const next = new Set(selected.value);
-  for (const k of removed) next.delete(k);
-  selected.value = next;
-  await deleteTasks(ids, alsoDeleteFiles.value);
-}
+// 任务被删除后清掉对应的勾选，避免出现「全选 (0/1)」里残留的幽灵选中。
+watch(rows, (list) => {
+  const keys = new Set(list.map((r) => r.key));
+  for (const k of [...selected.value]) if (!keys.has(k)) selected.value.delete(k);
+});
 
 function batchPause() {
   for (const id of selectedTaskIds.value) void pauseTask(id);
@@ -212,7 +185,7 @@ function batchRedownload() {
           <input class="row-check" type="checkbox" :checked="selected.has(row.key)" @change="toggle(row.key)" />
 
           <div class="video-cover" :class="row.item.status">
-            <img v-if="row.item.pic" :src="coverSrc(row.item.pic)" alt="封面" referrerpolicy="no-referrer" />
+            <img v-if="row.item.pic" :src="coverSrc(row.item.pic)" alt="封面" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
             <FluentIcon v-else name="film" :size="20" />
           </div>
 
@@ -231,19 +204,9 @@ function batchRedownload() {
                 <span class="source-tag">{{ sourceTag(row.item) }}</span>
               </template>
             </div>
-            <div v-if="showProgress(row.item)" class="progress-row">
-              <div class="mini-progress">
-                <div
-                  class="mini-progress-fill"
-                  :class="{ done: row.item.status === 'done', paused: row.item.status === 'paused' }"
-                  :style="{ width: progressOf(row.item) + '%' }"
-                ></div>
-              </div>
-              <span class="progress-text tiny muted">{{ progressText(row.item) }}</span>
-            </div>
           </div>
 
-          <span class="badge" :class="badgeClass(row.item.status)">{{ rowStatusLabel(row.item.status) }}</span>
+          <span class="badge" :class="badgeClass(row.item.status)">{{ rowStatusLabel(row.item) }}</span>
 
           <div class="row-actions">
             <template v-if="row.item.status === 'done'">
@@ -267,37 +230,23 @@ function batchRedownload() {
               <FluentIcon name="delete" :size="16" />
             </button>
           </div>
+
+          <!-- 进度条独占一行，位于视频信息与操作按钮下方；百分比已并入「下载中」标签。 -->
+          <div v-if="showProgress(row.item)" class="progress-row">
+            <div class="mini-progress">
+              <div
+                class="mini-progress-fill"
+                :class="{ done: row.item.status === 'done', paused: row.item.status === 'paused' }"
+                :style="{ width: progressOf(row.item) + '%' }"
+              ></div>
+            </div>
+          </div>
         </div>
 
         <div v-if="!rows.length" class="empty-state muted">队列为空，去「下载」页添加任务吧。</div>
       </div>
     </div>
 
-    <!-- 删除二次确认 -->
-    <Transition name="confirm-fade">
-      <div v-if="confirmOpen" class="confirm-overlay" @click.self="confirmOpen = false">
-        <div class="card confirm-dialog">
-          <div class="dialog-head">
-            <strong>删除任务</strong>
-            <button class="action-btn" title="关闭" @click="confirmOpen = false">
-              <FluentIcon name="close" :size="15" />
-            </button>
-          </div>
-          <p class="confirm-text">
-            确定删除选中的 {{ confirmRowCount }} 个视频（属于 {{ confirmTaskIds.length }} 个下载任务）吗？此操作不可撤销。
-          </p>
-          <label class="confirm-check">
-            <input v-model="alsoDeleteFiles" type="checkbox" />
-            <span>同时删除已下载的文件</span>
-          </label>
-          <p class="tiny muted confirm-hint">未勾选时保留已下载文件；未完成的分片文件一律清理。</p>
-          <div class="dialog-actions">
-            <fluent-button @click="confirmOpen = false">取消</fluent-button>
-            <fluent-button appearance="steer" @click="confirmDelete">删除</fluent-button>
-          </div>
-        </div>
-      </div>
-    </Transition>
   </section>
 </template>
 
@@ -331,6 +280,13 @@ function batchRedownload() {
   flex: none;
 }
 .select-all { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+// 全选框与行选框保持一致：同样的强调色、同样的 16px 尺寸。
+.select-all input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
 .batch-hint { opacity: 0.7; }
 
 .queue-scroll {
@@ -341,26 +297,48 @@ function batchRedownload() {
   scrollbar-gutter: stable;
 }
 
-/* 每个视频一行：封面（本地缓存）+ 标题/UP主/BV/分P/来源 + 单项状态 */
+/* 每个视频一行：勾选框 / 封面（跨两行）/ 信息与状态 / 操作，进度条独占第二行且从封面右侧开始。 */
 .video-row {
-  display: flex;
+  display: grid;
+  // 第一列 16→20px：让行选框（16px）右侧多留 4px，与封面的间距 +4px。
+  grid-template-columns: 20px 76px minmax(0, 1fr) auto auto;
+  grid-template-rows: auto auto;
+  column-gap: 11px;
+  row-gap: 6px;
   align-items: center;
-  gap: 11px;
   min-height: 58px;
   padding: 7px 8px;
-  border-radius: 9px;
+  // 选中/悬停高亮要整行铺满、不带圆角矩形：行本身不设 border-radius，
+  // 否则选中的 accent-soft 背景会呈现四角圆润的色块，与列表分隔线割裂。
+  // 视口外行跳过渲染：队列无 absolute 浮层（操作都是普通按钮），可安全使用，
+  // 几千行时显著降低首屏与滚动开销；contain-intrinsic-size 提供占位高度防跳动。
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
 
-  & + .video-row { border-top: 1px solid var(--stroke); border-radius: 0; }
+  & + .video-row { border-top: 1px solid var(--stroke); }
   &:hover { background: var(--hover); }
   &.selected { background: var(--accent-soft); }
 }
-.row-check { width: 16px; height: 16px; flex: none; accent-color: var(--accent); cursor: pointer; }
-.row-actions { display: flex; gap: 2px; flex: none; }
+.row-check {
+  grid-column: 1;
+  grid-row: 1 / span 2; // 跨两行并垂直居中，与封面（也跨两行）视觉对齐
+  align-self: center;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.badge { grid-column: 4; grid-row: 1; justify-self: end; }
+.row-actions { grid-column: 5; grid-row: 1; display: flex; gap: 2px; }
 
 .video-cover {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  // 封面统一 16:10：仍占合并的两行网格区（进度条从封面右侧开始），
+  // 但用确定宽高代替 stretch，否则 stretch 会覆盖 aspect-ratio。
+  align-self: center;
   width: 76px;
-  height: 46px;
-  flex: none;
+  aspect-ratio: 16 / 10;
   border-radius: 6px;
   overflow: hidden;
   background: var(--accent-soft);
@@ -372,7 +350,7 @@ function batchRedownload() {
   &.done { background: linear-gradient(150deg, #d9f7e2, #93d8a8); }
   &.failed { background: linear-gradient(150deg, #ffe0e4, #f4a3ad); }
 }
-.video-info { flex: 1; min-width: 0; }
+.video-info { grid-column: 3; grid-row: 1; min-width: 0; }
 .video-title { @include ellipsis; font-size: 12.5px; font-weight: 600; }
 .video-meta {
   margin-top: 3px;
@@ -385,19 +363,19 @@ function batchRedownload() {
 .video-owner { color: var(--text); font-weight: 500; }
 .dot { opacity: 0.5; margin: 0 6px; flex: none; }
 
-/* 逐行下载进度条：细轨道 + 强调色填充 + 阶段/百分比文案 */
+/* 进度条独占第二行：从第 3 列（封面右侧）铺到第 5 列（操作按钮下方），不再显示文字提示。 */
 .progress-row {
+  grid-column: 3 / span 3;
+  grid-row: 2;
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 5px;
 }
 .mini-progress {
   flex: 1;
   min-width: 0;
   height: 4px;
   border-radius: 2px;
-  background: var(--subtle);
+  background: var(--subtle, var(--hover));
   overflow: hidden;
 }
 .mini-progress-fill {
@@ -408,12 +386,6 @@ function batchRedownload() {
 
   &.done { background: #2d9d5c; }
   &.paused { background: var(--text-2); }
-}
-.progress-text {
-  flex: none;
-  min-width: 62px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
 }
 .source-tag {
   color: var(--accent);
@@ -428,7 +400,7 @@ function batchRedownload() {
   border-radius: 10px;
   font-size: 11px;
   color: var(--text-2);
-  background: var(--subtle);
+  background: var(--subtle, var(--hover));
   font-variant-numeric: tabular-nums;
 
   &.success, &.done { color: #176c35; background: rgba(33, 155, 76, 0.14); }
@@ -453,21 +425,4 @@ function batchRedownload() {
   &.danger:hover { background: rgba(196, 43, 59, 0.12); color: #c42b3b; }
 }
 
-.confirm-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: grid;
-  place-items: center;
-  background: rgba(0, 0, 0, 0.42);
-  backdrop-filter: blur(3px);
-}
-.confirm-dialog { width: 380px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
-.dialog-head { display: flex; align-items: center; justify-content: space-between; }
-.confirm-text { margin: 0; font-size: 13px; }
-.confirm-check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
-.confirm-hint { margin: -6px 0 0; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-.confirm-fade-enter-active, .confirm-fade-leave-active { transition: opacity 0.18s ease; }
-.confirm-fade-enter-from, .confirm-fade-leave-to { opacity: 0; }
 </style>

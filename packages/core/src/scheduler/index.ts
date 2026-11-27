@@ -104,8 +104,11 @@ function ensureSignalHandler(reporter: Reporter): void {
 }
 
 /**
- * 清理遗留的空工作目录。含分片的目录是断点续传的状态，必须保留；
- * 只删掉目录下没有任何 .partN 文件的空壳，避免无限堆积。
+ * 清理遗留的空工作目录。
+ *
+ * 断点状态不只 .partN：视频流合并成功后 Rust 会删掉 .partN、留下 video.m4s，
+ * 此时若音频流还没下完，目录里没有 .partN 但有完整的 video.m4s。
+ * 旧逻辑把这种目录整锅端掉，导致重启后视频流白下——只删真正没有续传价值的空壳。
  */
 export function cleanStaleTemp(): void {
   if (!fs.existsSync(TMP_DIR)) return;
@@ -113,8 +116,8 @@ export function cleanStaleTemp(): void {
     const dir = path.join(TMP_DIR, name);
     try {
       if (!fs.statSync(dir).isDirectory()) continue;
-      const hasParts = fs.readdirSync(dir).some((f) => /\.part\d+$/.test(f));
-      if (!hasParts) fs.rmSync(dir, { recursive: true, force: true });
+      const useful = fs.readdirSync(dir).some((f) => /\.part\d+$/.test(f) || /\.(m4s|merging)$/.test(f));
+      if (!useful) fs.rmSync(dir, { recursive: true, force: true });
     } catch { /* ignore */ }
   }
 }
@@ -164,7 +167,7 @@ async function probeStreamSize(
  */
 function watchPartProgress(
   dest: string,
-  total: number,
+  total: number | (() => number),
   base: number,
   span: number,
   report: (percent: number) => void
@@ -181,8 +184,10 @@ function watchPartProgress(
         }
       }
       if (!bytes) return; // 尚未落盘完成首批块
-      // total<=0（探测失败/缓存命中）：阶段内给一个爬升但不封顶的估计，最多到阶段上限。
-      const ratio = total > 0 ? Math.min(1, bytes / total) : Math.min(1, bytes / (bytes + 8 * 1024 * 1024));
+      // 流大小可能在后台重取真实链接后变化，这里按 getter 实时读。
+      const size = typeof total === 'function' ? total() : total;
+      // size<=0（探测失败/缓存命中）：阶段内给一个爬升但不封顶的估计，最多到阶段上限。
+      const ratio = size > 0 ? Math.min(1, bytes / size) : Math.min(1, bytes / (bytes + 8 * 1024 * 1024));
       const pct = Math.max(0, Math.min(100, Math.round(base + ratio * span)));
       if (pct !== last) {
         last = pct;
@@ -269,16 +274,21 @@ async function downloadPage(
     }
     if (!play.videoUrl) throw new Error('未获取到视频流地址');
 
+    // 进度上报：视频流 0~78%，音频流 78~96%，合成 96~99%，完成置 100%。
+    // 单流（无音频）视频占 0~96%。
+    const fileName = path.basename(target);
+    const duration = info.pages.find((p) => p.page === page)?.duration || 0;
+    const reportProgress = (percent: number, stage: 'video' | 'audio' | 'merge') => {
+      reporter.progressItem?.({
+        bvid: ref.bvid, page, file: fileName, percent, stage,
+      });
+    };
+    const hasAudio = play.dash && !!play.audioUrl;
+
     const native = loadNative();
+    // 强制下载：整个 work 目录重建，分片和已下完的流一起清掉，确保真从头开始。
+    if (force) fs.rmSync(work, { recursive: true, force: true });
     fs.mkdirSync(work, { recursive: true });
-    // 强制下载时清掉旧分片，确保从头重新下载而不是续传旧数据。
-    if (force) {
-      for (const f of fs.readdirSync(work)) {
-        if (/\.part\d+$/.test(f)) {
-          try { fs.rmSync(path.join(work, f), { force: true }); } catch { /* ignore */ }
-        }
-      }
-    }
     activeJobs.add(job);
     const cookies = cookieHeader(loadCookies());
     const referer = `https://www.bilibili.com/video/${ref.bvid}/`;
@@ -292,68 +302,125 @@ async function downloadPage(
       }
     };
 
-    /** 依次尝试主 CDN 与备用 CDN。 */
-    const downloadWithBackup = async (urls: string[], dest: string, label: string) => {
-      let lastErr = '';
-      for (const u of urls) {
-        const key = cacheKey(u);
-        const cached = cache.get(key);
-        if (cached) {
-          fs.writeFileSync(dest, cached);
-          return { ok: true, path: dest, bytes: cached.byteLength };
-        }
-        const r = await native.downloadFile({
-          url: u,
-          dest,
-          referer,
-          userAgent: UA,
-          cookie: cookies.Cookie || '',
-          parts: Math.max(2, Number.isInteger(cfg.concurrency) && cfg.concurrency > 0 ? cfg.concurrency : 1),
-          maxRetries: 3,
-        });
-        if (r.ok) {
-          if (r.resumed) reporter.log(`${label}从断点续传完成: ${path.basename(dest)}`, 'success');
-          // 缓存整个流：先按已知大小腾空间，再读入内存，避免临时超限
-          if (cache.enabled) {
-            try {
-              const size = fs.statSync(dest).size;
-              if (cache.canStore(size)) {
-                cache.evictFor(size);
-                cache.set(key, fs.readFileSync(dest));
-              }
-            } catch {
-              // 缓存失败不影响下载结果
-            }
-          }
-          return r;
-        }
-        lastErr = r.error || '未知错误';
+    let videoTotal = 0;
+    let audioTotal = 0;
+
+    const chunkNames = (dest: string): string[] => {
+      const dir = path.dirname(dest);
+      const name = path.basename(dest);
+      return fs.readdirSync(dir).filter((f) => f.startsWith(`${name}.part`) && /\.part\d+$/.test(f));
+    };
+    /** 流已完整落盘（上次恰好中断在合成阶段）：直接复用，不重下。 */
+    const streamComplete = (dest: string, total: number): boolean => {
+      try {
+        if (!fs.existsSync(dest) || chunkNames(dest).length) return false;
+        const size = fs.statSync(dest).size;
+        return size > 0 && (total <= 0 || Math.abs(size - total) <= Math.max(4096, total * 0.01));
+      } catch {
+        return false;
       }
-      throw new Error(`${label}下载失败（已尝试 ${urls.length} 个 CDN）: ${lastErr.slice(0, 200)}`);
+    };
+    const clearChunks = (dest: string) => {
+      const dir = path.dirname(dest);
+      for (const f of chunkNames(dest)) {
+        try { fs.rmSync(path.join(dir, f), { force: true }); } catch { /* ignore */ }
+      }
     };
 
-    // 进度上报：视频流 0~78%，音频流 78~96%，合成 96~99%，完成置 100%。
-    // 单流（无音频）视频占 0~96%。
-    const fileName = path.basename(target);
-    const duration = info.pages.find((p) => p.page === page)?.duration || 0;
-    const reportProgress = (percent: number, stage: 'video' | 'audio' | 'merge') => {
-      reporter.progressItem?.({
-        bvid: ref.bvid, page, file: fileName, percent, stage,
-      });
+    /**
+     * 依次尝试主/备 CDN。整份 playUrl 过期（403/404/410 或探测不到大小）时，
+     * 后台重新取该任务的真实链接并用新链接续传，最多 2 次，避免长任务半途失败。
+     */
+    const downloadStream = async (o: {
+      urls: string[];
+      dest: string;
+      label: string;
+      kind: 'video' | 'audio';
+      fallbackBytes: number;
+    }) => {
+      let urls = o.urls;
+      let skipCache = false;
+      for (let round = 0; round <= 2; round++) {
+        let lastErr = '';
+        for (const u of urls) {
+          const key = cacheKey(u);
+          if (!skipCache) {
+            const cached = cache.get(key);
+            if (cached) {
+              fs.writeFileSync(o.dest, cached);
+              return { ok: true, path: o.dest, bytes: cached.byteLength };
+            }
+          }
+          const r = await native.downloadFile({
+            url: u,
+            dest: o.dest,
+            referer,
+            userAgent: UA,
+            cookie: cookies.Cookie || '',
+            parts: Math.max(2, Number.isInteger(cfg.concurrency) && cfg.concurrency > 0 ? cfg.concurrency : 1),
+            maxRetries: 3,
+          });
+          if (r.ok) {
+            if (r.resumed) reporter.log(`${o.label}从断点续传完成: ${path.basename(o.dest)}`, 'success');
+            if (cache.enabled) {
+              try {
+                const size = fs.statSync(o.dest).size;
+                if (cache.canStore(size)) {
+                  cache.evictFor(size);
+                  cache.set(key, fs.readFileSync(o.dest));
+                }
+              } catch { /* 缓存失败不影响下载结果 */ }
+            }
+            return r;
+          }
+          lastErr = r.error || '未知错误';
+        }
+
+        // 所有 CDN 都失败且错误像链接过期 → 后台重取真实链接。
+        const expired = /HTTP\s+(403|404|410)\b|无法探测文件大小|大小不符|Content-Range 与请求不符/.test(lastErr);
+        if (!expired || round === 2) {
+          throw new Error(`${o.label}下载失败（已尝试 ${urls.length} 个 CDN）: ${lastErr.slice(0, 200)}`);
+        }
+        reporter.log(`${o.label}真实链接已失效，后台重新获取…`, 'warn');
+        let fresh: PlayUrlInfo;
+        try {
+          fresh = await api.playUrl(ref.bvid, cid, candidates, codecPrefs);
+        } catch (e) {
+          throw new Error(`${o.label}重新获取真实链接失败: ${String(e).slice(0, 160)}`);
+        }
+        const next = (o.kind === 'video'
+          ? [fresh.videoUrl, ...(fresh.videoBackups || [])]
+          : [fresh.audioUrl, ...(fresh.audioBackups || [])]).filter(Boolean) as string[];
+        if (!next.length) throw new Error(`${o.label}重新获取的真实链接为空`);
+        urls = next;
+        // 新链接可能沿用旧 CDN pathname，跳过缓存，避免拿旧内容冒充新流。
+        skipCache = true;
+        const newTotal = await probeStreamSize(next[0], referer, cookies.Cookie || '', o.fallbackBytes);
+        const oldTotal = o.kind === 'video' ? videoTotal : audioTotal;
+        if (o.kind === 'video') videoTotal = newTotal || oldTotal;
+        else audioTotal = newTotal || oldTotal;
+        // 流大小变了，分片边界全变：旧分片必须丢弃；大小一致则保留，从断点续传。
+        if (newTotal > 0 && oldTotal > 0 && Math.abs(newTotal - oldTotal) > Math.max(4096, oldTotal * 0.01)) {
+          reporter.log(`${o.label}流大小变化，已清理旧分片后重新下载`, 'warn');
+          clearChunks(o.dest);
+        }
+      }
+      throw new Error(`${o.label}重试次数已用尽`);
     };
-    const hasAudio = play.dash && !!play.audioUrl;
 
     const videoDest = path.join(work, 'video.m4s');
     const videoUrls = [play.videoUrl, ...(play.videoBackups || [])].filter(Boolean) as string[];
-    const videoTotal = await probeStreamSize(
-      videoUrls[0] || '', referer, cookies.Cookie || '',
-      (play.videoSize || 0) * duration / 8
-    );
-    const stopVideo = watchPartProgress(videoDest, videoTotal, 0, hasAudio ? 78 : 96, (p) => reportProgress(p, 'video'));
-    try {
-      await downloadWithBackup(videoUrls, videoDest, '视频流');
-    } finally {
-      stopVideo();
+    const videoFallback = (play.videoSize || 0) * duration / 8;
+    videoTotal = await probeStreamSize(videoUrls[0] || '', referer, cookies.Cookie || '', videoFallback);
+    if (streamComplete(videoDest, videoTotal)) {
+      reporter.log(`视频流已完成，直接复用: ${path.basename(videoDest)}`, 'success');
+    } else {
+      const stopVideo = watchPartProgress(videoDest, () => videoTotal, 0, hasAudio ? 78 : 96, (p) => reportProgress(p, 'video'));
+      try {
+        await downloadStream({ urls: videoUrls, dest: videoDest, label: '视频流', kind: 'video', fallbackBytes: videoFallback });
+      } finally {
+        stopVideo();
+      }
     }
     reportProgress(hasAudio ? 78 : 96, 'video');
 
@@ -361,15 +428,17 @@ async function downloadPage(
     if (hasAudio && play.audioUrl) {
       const audioDest = path.join(work, 'audio.m4s');
       const audioUrls = [play.audioUrl, ...(play.audioBackups || [])].filter(Boolean) as string[];
-      const audioTotal = await probeStreamSize(
-        audioUrls[0] || '', referer, cookies.Cookie || '',
-        (play.audioSize || 0) * duration / 8
-      );
-      const stopAudio = watchPartProgress(audioDest, audioTotal, 78, 18, (p) => reportProgress(p, 'audio'));
-      try {
-        await downloadWithBackup(audioUrls, audioDest, '音频流');
-      } finally {
-        stopAudio();
+      const audioFallback = (play.audioSize || 0) * duration / 8;
+      audioTotal = await probeStreamSize(audioUrls[0] || '', referer, cookies.Cookie || '', audioFallback);
+      if (streamComplete(audioDest, audioTotal)) {
+        reporter.log(`音频流已完成，直接复用: ${path.basename(audioDest)}`, 'success');
+      } else {
+        const stopAudio = watchPartProgress(audioDest, () => audioTotal, 78, 18, (p) => reportProgress(p, 'audio'));
+        try {
+          await downloadStream({ urls: audioUrls, dest: audioDest, label: '音频流', kind: 'audio', fallbackBytes: audioFallback });
+        } finally {
+          stopAudio();
+        }
       }
       reportProgress(96, 'audio');
 

@@ -1,21 +1,25 @@
 <script setup lang="ts">
-import { CODEC_OPTIONS, useAppState } from '../../composables/useAppState';
+import { useAppState } from '../../composables/useAppState';
 import FluentIcon from '../FluentIcon.vue';
 import FluentSelect from '../FluentSelect.vue';
 
 const {
-  videoInfo, selectedPages, togglePage, effectiveSelected,
-  pageQuality, pageCodec, qualityOptionsFor, qualityLabelFor,
+  videoInfo, selectedPages, togglePage, isAllPagesSelected, toggleAllPages, effectiveSelected,
+  pageQuality, pageCodec, qualityOptionsFor, qualityLabelFor, codecOptionsFor, codecLabelFor,
   fmtDuration, startPageDownload,
 } = useAppState();
 
-function qualityOpts(p: (typeof videoInfo.value)['pages'][number]) {
+type Page = (typeof videoInfo.value)['pages'][number];
+function qualityOpts(p: Page) {
   return qualityOptionsFor(p).map((q) => ({ value: q, label: qualityLabelFor(q) }));
 }
-const codecOpts = [
-  { value: '', label: '跟随批量' },
-  ...CODEC_OPTIONS.map((c) => ({ value: c.value, label: c.label })),
-];
+// 编码选项：首项「默认」= 跟随批量，其余为该分 P 探测出的可下载编码。
+function codecOpts(p: Page) {
+  return [
+    { value: '', label: '默认' },
+    ...codecOptionsFor(p).map((c) => ({ value: c, label: codecLabelFor(c) })),
+  ];
+}
 </script>
 
 <template>
@@ -23,9 +27,18 @@ const codecOpts = [
     <div class="card-head">
       <div>
         <h2 class="section-title">分 P 列表</h2>
-        <p class="section-sub tiny">勾选要下载的分 P；一个都不选则下载全部</p>
+        <p class="section-sub tiny">勾选要下载的分 P；默认全选，可点「全选」快速切换</p>
       </div>
-      <span class="badge">{{ effectiveSelected().length }} / {{ videoInfo.pages.length }} 选中</span>
+      <div class="head-actions">
+        <label class="select-all">
+          <fluent-checkbox
+            :checked.prop="isAllPagesSelected()"
+            @change="toggleAllPages"
+          />
+          <span>全选</span>
+        </label>
+        <span class="badge">{{ effectiveSelected().length }} / {{ videoInfo.pages.length }} 选中</span>
+      </div>
     </div>
     <div class="pages-list">
       <div
@@ -39,7 +52,7 @@ const codecOpts = [
           :checked.prop="selectedPages.has(p.page)"
           @change="togglePage(p.page)"
         />
-        <div class="page-no">{{ p.page }}</div>
+        <div class="page-no">P{{ p.page }}</div>
         <div class="page-body">
           <div class="page-title">{{ p.part }}</div>
           <div class="page-sub tiny muted">{{ fmtDuration(p.duration) }} · {{ p.sizeMB }} MB</div>
@@ -48,7 +61,7 @@ const codecOpts = [
               <FluentSelect v-model="pageQuality[p.page]" :options="qualityOpts(p)" />
             </div>
             <div class="select-sm">
-              <FluentSelect v-model="pageCodec[p.page]" :options="codecOpts" />
+              <FluentSelect v-model="pageCodec[p.page]" :options="codecOpts(p)" />
             </div>
             <fluent-button class="page-download" size="small" appearance="primary" @click="startPageDownload(p)">
               <FluentIcon slot="start" name="download" :size="14" /> 下载
@@ -64,6 +77,22 @@ const codecOpts = [
 @use '../../styles/tokens' as *;
 
 .pages-card { display: flex; flex-direction: column; min-height: 0; }
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+}
+.select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+
+  fluent-checkbox { flex: none; margin: 0; }
+}
 .pages-list { padding: 0 20px 8px; display: flex; flex-direction: column; max-height: 560px; overflow: auto; }
 .page-item {
   position: relative;
@@ -74,6 +103,10 @@ const codecOpts = [
   gap: 16px;
   padding: 14px 0;
   border-bottom: 1px solid var(--stroke);
+  // 视口外的分 P 行跳过布局/绘制；分 P 下拉是 top-layer popover，不受裁剪影响。
+  // contain-intrinsic-size 给占位高度，避免滚动条跳动。
+  content-visibility: auto;
+  contain-intrinsic-size: auto 108px;
 
   &:last-child { border-bottom: 0; }
   &.picked::before {
@@ -95,7 +128,7 @@ const codecOpts = [
   font-weight: 600;
   color: var(--accent);
   line-height: 1.1;
-  min-width: 28px;
+  min-width: 36px;
   text-align: center;
   flex: none;
   font-variant-numeric: tabular-nums;
