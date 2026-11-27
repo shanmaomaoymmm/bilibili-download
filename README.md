@@ -51,6 +51,21 @@ pnpm --filter @bili/desktop dev
 
 详见 `docs/GUI-DESIGN.md`。
 
+## 发布包
+
+```bash
+pnpm package
+```
+
+产物输出到 `releases/`：
+
+- `BilibiliDownloader-<版本>-setup.exe`：安装版（NSIS，默认当前用户安装到 `%LOCALAPPDATA%`，无需管理员权限）
+- `BilibiliDownloader-<版本>-portable.zip`：绿色版，解压即用，请放在可写目录
+
+两个包内容一致，都包含 GUI 可执行文件、内置 Node 运行时、CLI 及其全部依赖、Rust 原生模块和 `CLI-使用说明.md`（源码见 `docs/CLI-USAGE.md`）。**不需要在本机安装 Node.js**。GUI 直接双击 exe；CLI 在包根目录执行 `bili-dl.cmd --help`（或直接 `node.exe packages\cli\dist\index.js --help`）。GUI 与 CLI 共用包内 `data\`，登录一次两边都可用。
+
+> 绿色版的 `data\`、`download\` 都写在解压目录；安装版写在 `%LOCALAPPDATA%\Bilibili Downloader\`。`pnpm package` 会生成每轮独立的 `.stage-*` 临时目录，验证无误后可手动删除。
+
 ## 依赖
 
 - Node.js ≥ 20

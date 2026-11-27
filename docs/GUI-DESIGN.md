@@ -278,11 +278,13 @@ pnpm --filter @bili/cli build         # CLI 类型检查 + 编译
 pnpm --filter @bili/desktop build     # 桌面前端 Vite 构建
 cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml   # Rust 桥接检查
 pnpm dev:gui                          # 开发模式（= pnpm --filter @bili/desktop tauri dev）
+pnpm package                          # 发布包：安装版 exe + 绿色版 zip（输出到 releases/）
 ```
 
 注意事项：
 
 - `tauri dev` 的 `beforeDevCommand` 已串入 `pnpm -C ../.. build:cli:fast && pnpm dev`，每次启动都会重编 `packages/core` / `packages/cli` 的 TS 产物。改 `packages/native` 的 Rust 时需先手动跑一次 `pnpm build:cli`，快编模式会沿用现有 `.node`。
+- `pnpm package`（`scripts/package.mjs`）用 `pnpm deploy --prod --legacy --node-linker=hoisted` 把 CLI 及依赖部署到独立运行时目录，再复制内置 Node 与 `bili_native.node`；`core/paths.ts` 以 `bili-dl.json` 作为发布包根标记。Tauri NSIS 通过临时 config 的 `bundle.resources` 把整个运行时放到安装目录根，因此 GUI 的 `project_root()` 与 CLI 的 `findRoot()` 在脱离仓库后仍指向同一目录。
 - 部分环境的 bash `PATH` 里没有 `cargo`，可用 `~/.cargo/bin/cargo.exe`（Windows）。
 - `pnpm install` 若报 `ERR_PNPM_IGNORED_BUILDS`，说明本地 pnpm 版本低于仓库锁定的 `packageManager`，升级即可；仓库已通过 `allowBuilds` 放行 esbuild。
 - 曾出现过 cargo 残留进程导致的构建锁冲突，确认无残留 `cargo` / `rustc` 进程后重试即可。

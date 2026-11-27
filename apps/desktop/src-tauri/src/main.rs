@@ -4,7 +4,7 @@ use rusqlite::{params, params_from_iter, Connection};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{BufRead, BufReader},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     thread,
@@ -106,6 +106,20 @@ fn project_root() -> Option<PathBuf> {
     None
 }
 
+/// 优先使用发布包自带的 Node 运行时，开发环境回退到 PATH 中的 node。
+fn node_executable(root: &Path) -> PathBuf {
+    #[cfg(windows)]
+    let bundled = root.join("node.exe");
+    #[cfg(not(windows))]
+    let bundled = root.join("bin").join("node");
+
+    if bundled.is_file() {
+        bundled
+    } else {
+        PathBuf::from("node")
+    }
+}
+
 /// 启动 CLI（NDJSON 模式），每行输出通过 `cli-line` 事件推给前端。
 #[tauri::command]
 fn run_cli(
@@ -117,7 +131,7 @@ fn run_cli(
     let root = project_root().ok_or_else(|| "找不到项目根目录，请先构建 CLI".to_string())?;
     let cli = root.join("packages").join("cli").join("dist").join("index.js");
 
-    let mut cmd = Command::new("node");
+    let mut cmd = Command::new(node_executable(&root));
     cmd.arg(&cli)
         .args(&args)
         .arg("--json")
@@ -134,7 +148,7 @@ fn run_cli(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("启动 CLI 失败：{e}（请确认 node 已加入 PATH）"))?;
+        .map_err(|e| format!("启动 CLI 失败：{e}（请确认发布包自带 node.exe 完整，或 node 已加入 PATH）"))?;
     let stdout = child
         .stdout
         .take()
@@ -216,7 +230,7 @@ fn read_config() -> Result<serde_json::Value, String> {
     // 默认值统一来自 core 的 DEFAULT_CONFIG，避免在 Rust 侧硬编码造成漂移。
     if !path.is_file() {
         let cli = root.join("packages").join("cli").join("dist").join("index.js");
-        let mut cmd = Command::new("node");
+        let mut cmd = Command::new(node_executable(&root));
         cmd.arg(&cli).arg("config").current_dir(&root)
             .stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(windows)]
@@ -289,7 +303,7 @@ const [url, file] = process.argv.slice(2);
   } catch (e) { process.stderr.write(String(e)); process.exit(4); }
 })();
 "#;
-        let mut cmd = Command::new("node");
+        let mut cmd = Command::new(node_executable(&root));
         cmd.arg("-e").arg(script).arg(&url).arg(&file)
             .stdout(Stdio::null()).stderr(Stdio::piped());
         #[cfg(windows)]
@@ -380,7 +394,7 @@ fn inspect_video(target: String, kind: Option<String>) -> Result<serde_json::Val
     let root = project_root().ok_or_else(|| "找不到项目根目录，请先构建 CLI".to_string())?;
     let cli = root.join("packages").join("cli").join("dist").join("index.js");
 
-    let mut cmd = Command::new("node");
+    let mut cmd = Command::new(node_executable(&root));
     cmd.arg(&cli).arg("info").arg(&target);
     if let Some(kind) = kind {
         cmd.arg("--kind").arg(kind);
@@ -398,7 +412,7 @@ fn inspect_video(target: String, kind: Option<String>) -> Result<serde_json::Val
 
     let output = cmd
         .output()
-        .map_err(|e| format!("启动解析失败：{e}（请确认 node 已加入 PATH）"))?;
+        .map_err(|e| format!("启动解析失败：{e}（请确认发布包自带 node.exe 完整，或 node 已加入 PATH）"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut info: Option<serde_json::Value> = None;
@@ -434,7 +448,7 @@ fn inspect_items(bvids: Vec<String>) -> Result<serde_json::Value, String> {
     let root = project_root().ok_or_else(|| "找不到项目根目录，请先构建 CLI".to_string())?;
     let cli = root.join("packages").join("cli").join("dist").join("index.js");
 
-    let mut cmd = Command::new("node");
+    let mut cmd = Command::new(node_executable(&root));
     cmd.arg(&cli).arg("items");
     for bvid in &bvids {
         cmd.arg(bvid);
@@ -452,7 +466,7 @@ fn inspect_items(bvids: Vec<String>) -> Result<serde_json::Value, String> {
 
     let output = cmd
         .output()
-        .map_err(|e| format!("启动详情加载失败：{e}（请确认 node 已加入 PATH）"))?;
+        .map_err(|e| format!("启动详情加载失败：{e}（请确认发布包自带 node.exe 完整，或 node 已加入 PATH）"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut items: Option<serde_json::Value> = None;
@@ -829,7 +843,7 @@ fn shutdown_app(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<usi
 fn run_cli_json(args: &[&str]) -> Result<Vec<serde_json::Value>, String> {
     let root = project_root().ok_or_else(|| "找不到项目根目录，请先构建 CLI".to_string())?;
     let cli = root.join("packages").join("cli").join("dist").join("index.js");
-    let mut cmd = Command::new("node");
+    let mut cmd = Command::new(node_executable(&root));
     cmd.arg(&cli).arg("--json");
     for arg in args {
         cmd.arg(arg);
@@ -846,7 +860,7 @@ fn run_cli_json(args: &[&str]) -> Result<Vec<serde_json::Value>, String> {
 
     let output = cmd
         .output()
-        .map_err(|e| format!("启动 CLI 失败：{e}（请确认 node 已加入 PATH）"))?;
+        .map_err(|e| format!("启动 CLI 失败：{e}（请确认发布包自带 node.exe 完整，或 node 已加入 PATH）"))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut events = Vec::new();
     for line in stdout.lines() {

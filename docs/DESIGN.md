@@ -206,6 +206,8 @@ bili-dl config [key] [value]
 
 `packages/*/dist` 与 `.node` 都不入库：从其他电脑同步了 `packages/*/src` 的改动后，必须先重编，否则 Tauri 调用的仍是旧 CLI。登录态查询与扫码相关命令（`auth status` / `auth qr-start` / `auth qr-poll`）只存在于新源码中，产物过期时会表现为「CLI 已登录但界面显示未登录」以及「扫码弹窗二维码失败」。桌面开发时 `pnpm dev:gui` / `tauri dev` 已通过 `beforeDevCommand` 自动串入 `build:cli:fast`；若改的是 `packages/native` Rust，则需先手动执行 `pnpm build:cli`。
 
+发布由 `pnpm package`（`scripts/package.mjs`）完成：先全量构建，再用 `pnpm deploy` 生成自包含的 CLI 运行时，连同内置 Node、`bili_native.node`、`CLI-使用说明.md` 一起放到每轮独立的 `.stage-*` 目录；随后 Tauri NSIS 通过临时 config 把该运行时作为 `bundle.resources` 安装到 exe 同级，并额外产出同内容的绿色版 zip。发布包通过 `bili-dl.json` 标记根目录，Rust 的 `node_executable()` 优先使用包内 `node.exe`，因此脱离仓库后 GUI 与 CLI 仍共用同一份 `data/`。
+
 ## 12. 测试
 
 测试链接与用例放在 `tests/`，已加入 `.gitignore`，不提交到仓库。
