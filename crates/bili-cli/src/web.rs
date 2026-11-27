@@ -50,6 +50,9 @@ struct WebState {
     auth_states: Mutex<HashMap<String, (serde_json::Value, i64)>>,
     /// 当前下载子进程（与 Tauri 一样同时只允许一个）。
     child: Arc<Mutex<Option<Child>>>,
+    /// 当前运行任务的 run_id。页面刷新后前端据此恢复 activeRunId，
+    /// 使服务端仍在跑的下载进度事件继续被前端接收，而不是误判为暂停。
+    active_run: Arc<Mutex<Option<String>>>,
     /// 发往浏览器的事件总线（cli-line / cli-done）。
     tx: broadcast::Sender<String>,
 }
@@ -63,6 +66,7 @@ impl WebState {
             reg_states: Mutex::new(HashMap::new()),
             auth_states: Mutex::new(HashMap::new()),
             child: Arc::new(Mutex::new(None)),
+            active_run: Arc::new(Mutex::new(None)),
             tx,
         })
     }
@@ -441,6 +445,17 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
         }
         "run_cli" => run_cli(state, args),
         "cancel_cli" => cancel_cli(state),
+        "cli_status" => {
+            // 页面刷新后前端据此恢复 activeRunId：服务端进程仍在跑的任务不该被当成暂停。
+            let run_id = state.active_run.lock()
+                .ok()
+                .and_then(|g| g.clone())
+                .unwrap_or_default();
+            let has_child = state.child.lock()
+                .map(|g| g.is_some())
+                .unwrap_or(false);
+            Ok(json!({ "runId": run_id, "running": has_child && !run_id.is_empty() }))
+        }
         "list_inspect_history" => db_list_history(args),
         "push_inspect_history" => db_push_history(args),
         "list_download_queue" => db_list_queue(),
@@ -547,11 +562,15 @@ fn run_cli(state: &SharedState, args: &Value) -> Result<Value> {
             let _ = old.wait();
         }
         *guard = Some(child);
+        if let Ok(mut active) = state.active_run.lock() {
+            *active = Some(run_id.clone());
+        }
     }
 
     let tx = state.tx.clone();
     let rid = run_id.clone();
     let child_ref = state.child.clone();
+    let active_ref = state.active_run.clone();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().flatten() {
             if line.trim().is_empty() {
@@ -584,6 +603,12 @@ fn run_cli(state: &SharedState, args: &Value) -> Result<Value> {
             drop(guard);
             std::thread::sleep(std::time::Duration::from_millis(80));
         };
+        // 仅当结束的是当前记录的任务才清空，避免旧进程收尾时误清新任务的 run_id。
+        if let Ok(mut active) = active_ref.lock() {
+            if active.as_deref() == Some(rid.as_str()) {
+                *active = None;
+            }
+        }
         let done = json!({
             "event": "cli-done",
             "payload": { "run_id": rid, "code": code },
@@ -603,6 +628,12 @@ fn cancel_cli(state: &SharedState) -> Result<Value> {
     } else {
         false
     };
+    drop(guard);
+    if killed {
+        if let Ok(mut active) = state.active_run.lock() {
+            *active = None;
+        }
+    }
     Ok(json!(killed))
 }
 

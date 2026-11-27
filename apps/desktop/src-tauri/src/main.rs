@@ -235,6 +235,15 @@ fn cancel_cli(state: State<'_, AppState>) -> Result<bool, String> {
 }
 
 #[tauri::command]
+fn cli_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let has_child = state.child.lock()
+        .map(|g| g.is_some())
+        .unwrap_or(false);
+    // 桌面端窗口不会因刷新丢失内存状态，run_id 前端已有；这里只回进程状态。
+    Ok(serde_json::json!({ "runId": "", "running": has_child }))
+}
+
+#[tauri::command]
 fn read_config() -> Result<serde_json::Value, String> {
     let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
     let path = root.join("data").join("config.json");
@@ -1234,6 +1243,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             run_cli,
             cancel_cli,
+            cli_status,
             shutdown_app,
             read_config,
             save_config,

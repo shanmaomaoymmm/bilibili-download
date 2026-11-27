@@ -1516,22 +1516,47 @@ async function loadQueue() {
       items: (Array.isArray(r.items) ? r.items as Task['items'] : parseJsonItems(r.items))
         .map((it) => ({ ...it, taskId: r.id })), // 旧库无 taskId，按所属任务补齐
     }));
-    // 上次退出时若进程被强杀，任务会残留 running/queued。归一化成 paused，
-    // 让「继续」按钮可用，CLI 会复用 data/tmp 里的分片从断点接着下。
-    for (const t of restored) {
-      if (t.status === 'running' || t.status === 'queued') {
-        t.status = 'paused';
-        t.detail = '已暂停（可续传）';
-        for (const row of t.items) {
-          if (row.status === 'running' || row.status === 'queued') row.status = 'paused';
-        }
-      }
-    }
+    // 归一化残留的 running/queued 由 reconcileRunningState 统一处理：桌面端进程随窗
+    // 口重启而消失，Web 端进程在服务端独立存活，刷新页面不能把在跑的任务改成暂停。
     tasks.value = restored;
   } catch (e) {
     addLog('warn', `读取下载队列失败：${e}`);
   }
   queueLoaded = true;
+}
+
+/**
+ * 校准残留的运行状态。
+ * - Web：下载进程在服务端独立存活，刷新页面不应把它当成暂停。先从服务端拿当前
+ *   run_id，恢复 activeRunId/running；其余确实没有进程在跑的残留任务才归一化。
+ * - 桌面端：进程随窗口退出而终止，所有残留 running/queued 一律归一化成 paused。
+ */
+async function reconcileRunningState() {
+  let liveRunId = '';
+  if (IS_WEB) {
+    try {
+      const status = await invoke<{ runId: string; running: boolean }>('cli_status');
+      if (status.running && status.runId) liveRunId = status.runId;
+    } catch {
+      // 服务端未实现或暂不可用：按无进程处理，归一化残留任务。
+    }
+  }
+  const hasLiveTask = liveRunId && tasks.value.some((t) => t.id === liveRunId && t.status === 'running');
+  if (hasLiveTask) {
+    activeRunId.value = liveRunId;
+    running.value = true;
+  }
+  for (const t of tasks.value) {
+    if (t.id === liveRunId && hasLiveTask) continue; // 服务端仍在跑，保持原样
+    if (t.status === 'running' || t.status === 'queued') {
+      t.status = 'paused';
+      t.detail = '已暂停（可续传）';
+      for (const row of t.items) {
+        if (row.status === 'running' || row.status === 'queued') row.status = 'paused';
+      }
+    }
+  }
+  if (hasLiveTask) addLog('info', '已恢复进行中的下载任务');
 }
 
 function parseJsonArray(value: unknown): string[] {
@@ -1605,6 +1630,7 @@ async function init() {
   // 回到窗口时复查系统强调色：用户在 Windows 设置里改色不必重启本应用。
   window.addEventListener('focus', refreshSystemAccent);
   await Promise.all([loadHistory(), loadQueue(), refreshLoginState(), refreshSystemAccent(), refreshMaxCache()]);
+  await reconcileRunningState();
   await loadConfig();
   await loadWebRemoteStatus();
   if (!IS_WEB && webRemote.value && webRemoteHasPassword.value) {
