@@ -31,6 +31,8 @@ const {
 
 // ---- WebAuthn 通行密钥管理（Web 与 Tauri 均可撤销，注册仅限浏览器安全上下文）----
 const passkeyCredentials = ref<WebAuthnCredential[]>([]);
+/** 通行密钥列表默认折叠，点击标题区才展开。 */
+const passkeyExpanded = ref(false);
 const passkeyUsable = ref(false);
 const passkeyReason = ref('');
 const passkeyBusy = ref(false);
@@ -133,94 +135,13 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
                   <fluent-button appearance="outline" @click="openUserSpace">
                     <FluentIcon slot="start" name="link" :size="15" /> 查看个人空间
                   </fluent-button>
-                  <fluent-button appearance="subtle" @click="logout">
+                  <fluent-button class="logout-button" appearance="outline" @click="logout">
                     <FluentIcon slot="start" name="people" :size="15" /> 退出登录
                   </fluent-button>
                 </template>
                 <fluent-button v-else appearance="primary" @click="openLoginDialog">
                   <FluentIcon slot="start" name="people" :size="15" /> {{ user.hasCredentials ? '重新登录' : '扫码登录' }}
                 </fluent-button>
-              </div>
-            </div>
-
-            <div class="settings-section subtle-card">
-              <h2 class="section-title">Web 远程</h2>
-              <div class="setting-row column">
-                <div>
-                  <strong>远程用户名</strong>
-                  <div class="tiny muted">{{ IS_WEB ? '首次访问设置的账户名' : '手机浏览器访问时使用的账户名' }}</div>
-                </div>
-                <div class="setting-field wide">
-                  <FluentInput v-model="webRemoteUsername" type="text" autocomplete="username" />
-                </div>
-              </div>
-              <div class="setting-row column">
-                <div>
-                  <strong>远程密码</strong>
-                  <div class="tiny muted">{{ webRemoteHasPassword ? '留空表示不修改当前密码' : '至少 6 位，且不能全是数字' }}</div>
-                </div>
-                <div class="setting-field wide">
-                  <FluentInput v-model="webRemotePassword" type="password" autocomplete="new-password" placeholder="留空不修改" />
-                </div>
-              </div>
-              <div v-if="webRemotePassword" class="setting-row column">
-                <div>
-                  <strong>确认远程密码</strong>
-                  <div class="tiny muted">再次输入新密码以确认</div>
-                </div>
-                <div class="setting-field wide">
-                  <FluentInput v-model="webRemotePasswordConfirm" type="password" autocomplete="new-password" placeholder="再次输入新密码" />
-                </div>
-              </div>
-              <div v-if="!IS_WEB" class="setting-row">
-                <div><strong>开启 Web 远程</strong><div class="tiny muted">开启后在本机后台启动远程服务</div></div>
-                <label class="remote-toggle">
-                  <input v-model="webRemote" type="checkbox" />
-                  <span>{{ webRemote ? '已开启' : '已关闭' }}</span>
-                </label>
-              </div>
-              <div v-if="!IS_WEB" class="setting-row">
-                <div><strong>端口</strong><div class="tiny muted">默认 2636，手机访问需用同一局域网 IP</div></div>
-                <div class="setting-field short"><FluentInput v-model="webRemotePort" type="number" :min="1" :max="65535" /></div>
-              </div>
-              <div class="setting-row remote-save-row">
-                <span class="tiny muted">{{ IS_WEB ? '修改后立即对下次登录生效' : '保存后按开关状态启动或停止服务' }}</span>
-                <fluent-button appearance="primary" @click="saveWebRemote">保存远程设置</fluent-button>
-              </div>
-
-              <div class="passkey-block">
-                <div class="setting-row">
-                  <div>
-                    <strong>通行密钥（WebAuthn）</strong>
-                    <div class="tiny muted">
-                      {{ IS_WEB
-                        ? '无密码登录；浏览器需 localhost 或 HTTPS 域名'
-                        : '可在此撤销已注册的登录令牌' }}
-                    </div>
-                  </div>
-                  <fluent-button
-                    v-if="IS_WEB && passkeyUsable"
-                    appearance="secondary"
-                    :disabled="passkeyBusy"
-                    @click="registerPasskey"
-                  >
-                    {{ passkeyBusy ? '注册中…' : '注册通行密钥' }}
-                  </fluent-button>
-                </div>
-                <div v-if="IS_WEB && !passkeyUsable" class="tiny muted passkey-tip">
-                  {{ passkeyReason || '当前环境不支持通行密钥' }}
-                </div>
-                <div v-if="passkeyError" class="tiny passkey-error">{{ passkeyError }}</div>
-                <div v-if="passkeyCredentials.length" class="passkey-list">
-                  <div v-for="c in passkeyCredentials" :key="c.id" class="passkey-row">
-                    <span class="passkey-id" :title="c.id">{{ c.id.slice(0, 18) }}…</span>
-                    <span class="tiny muted">{{ c.label }}</span>
-                    <fluent-button appearance="secondary" :disabled="passkeyBusy" @click="revokePasskey(c.id)">
-                      撤销
-                    </fluent-button>
-                  </div>
-                </div>
-                <div v-else class="tiny muted passkey-empty">尚未注册通行密钥</div>
               </div>
             </div>
 
@@ -351,6 +272,102 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
                 <span class="tiny muted">缓存只在进程内复用相同 CDN 流；写盘采用双缓冲流式写入，不会等缓存占满才落盘。</span>
               </div>
             </div>
+            <div class="settings-section subtle-card">
+              <h2 class="section-title">Web 远程</h2>
+              <div v-if="!IS_WEB" class="setting-row remote-toggle-row">
+                <div><strong>开启 Web 远程</strong><div class="tiny muted">勾选即在本机后台启动远程服务，保存后生效</div></div>
+                <label class="remote-toggle" title="勾选即开启">
+                  <input v-model="webRemote" type="checkbox" />
+                </label>
+              </div>
+              <div class="setting-row column">
+                <div>
+                  <strong>远程用户名</strong>
+                  <div class="tiny muted">{{ IS_WEB ? '首次访问设置的账户名' : '手机浏览器访问时使用的账户名' }}</div>
+                </div>
+                <div class="setting-field wide">
+                  <FluentInput v-model="webRemoteUsername" type="text" autocomplete="username" />
+                </div>
+              </div>
+              <div class="setting-row column">
+                <div>
+                  <strong>远程密码</strong>
+                  <div class="tiny muted">{{ webRemoteHasPassword ? '留空表示不修改当前密码' : '至少 6 位，且不能全是数字' }}</div>
+                </div>
+                <div class="setting-field wide">
+                  <FluentInput v-model="webRemotePassword" type="password" autocomplete="new-password" placeholder="留空不修改" />
+                </div>
+              </div>
+              <div v-if="webRemotePassword" class="setting-row column">
+                <div>
+                  <strong>确认远程密码</strong>
+                  <div class="tiny muted">再次输入新密码以确认</div>
+                </div>
+                <div class="setting-field wide">
+                  <FluentInput v-model="webRemotePasswordConfirm" type="password" autocomplete="new-password" placeholder="再次输入新密码" />
+                </div>
+              </div>
+              <div v-if="!IS_WEB" class="setting-row">
+                <div><strong>端口</strong><div class="tiny muted">默认 2636，手机访问需用同一局域网 IP</div></div>
+                <div class="setting-field short"><FluentInput v-model="webRemotePort" type="number" :min="1" :max="65535" /></div>
+              </div>
+              <div class="setting-row remote-save-row">
+                <span class="tiny muted">{{ IS_WEB ? '修改后立即对下次登录生效' : '保存后按开关状态启动或停止服务' }}</span>
+                <fluent-button appearance="primary" @click="saveWebRemote">保存远程设置</fluent-button>
+              </div>
+
+              <div class="passkey-block">
+                <div
+                  class="passkey-head"
+                  role="button"
+                  tabindex="0"
+                  :aria-expanded="passkeyExpanded"
+                  @click="passkeyExpanded = !passkeyExpanded"
+                  @keydown.enter.prevent="passkeyExpanded = !passkeyExpanded"
+                  @keydown.space.prevent="passkeyExpanded = !passkeyExpanded"
+                >
+                  <div class="passkey-head-text">
+                    <strong>通行密钥（WebAuthn）</strong>
+                    <div class="tiny muted">
+                      {{ IS_WEB
+                        ? '无密码登录；浏览器需 localhost 或 HTTPS 域名'
+                        : '可在此撤销已注册的登录令牌' }}
+                    </div>
+                  </div>
+                  <fluent-button
+                    v-if="IS_WEB && passkeyUsable"
+                    class="passkey-register"
+                    appearance="secondary"
+                    :disabled="passkeyBusy"
+                    @click.stop="registerPasskey"
+                  >
+                    {{ passkeyBusy ? '注册中…' : '注册通行密钥' }}
+                  </fluent-button>
+                  <span class="passkey-chevron" :class="{ expanded: passkeyExpanded }" aria-hidden="true">
+                    <FluentIcon name="chevron" :size="16" />
+                  </span>
+                </div>
+                <div v-if="IS_WEB && !passkeyUsable" class="tiny muted passkey-tip">
+                  {{ passkeyReason || '当前环境不支持通行密钥' }}
+                </div>
+                <div v-if="passkeyError" class="tiny passkey-error">{{ passkeyError }}</div>
+                <Transition name="accent-collapse">
+                  <div v-if="passkeyExpanded" class="passkey-details">
+                    <div v-if="passkeyCredentials.length" class="passkey-list">
+                      <div v-for="c in passkeyCredentials" :key="c.id" class="passkey-row">
+                        <span class="passkey-id" :title="c.id">{{ c.id.slice(0, 18) }}…</span>
+                        <span class="tiny muted">{{ c.label }}</span>
+                        <fluent-button appearance="secondary" :disabled="passkeyBusy" @click="revokePasskey(c.id)">
+                          撤销
+                        </fluent-button>
+                      </div>
+                    </div>
+                    <div v-else class="tiny muted passkey-empty">尚未注册通行密钥</div>
+                  </div>
+                </Transition>
+              </div>
+            </div>
+
           </div>
         </div>
       </div>
@@ -439,6 +456,16 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
 
   fluent-button { --borderRadiusMedium: 8px; }
 }
+// 退出登录是危险操作：文字与描边统一用错误色，和普通次级按钮区分。
+.logout-button {
+  color: var(--error);
+  --neutralForegroundRest: var(--error);
+  --neutralForegroundHover: var(--error);
+  --neutralForegroundActive: var(--error);
+  --neutralStrokeRest: var(--error);
+  --neutralStrokeHover: var(--error);
+  --neutralStrokeActive: var(--error);
+}
 
 .setting-row {
   display: flex;
@@ -507,6 +534,34 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
   }
 }
 .passkey-empty { margin-top: 8px; }
+// 标题整块可点击展开/折叠列表；注册按钮单独拦截点击，避免误触折叠。
+.passkey-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  padding: 2px 0;
+  border-radius: 8px;
+  outline: none;
+
+  &:hover .passkey-head-text strong { color: var(--accent); }
+  &:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+}
+.passkey-head-text { flex: 1; min-width: 0; }
+.passkey-register { flex: none; --borderRadiusMedium: 8px; }
+.passkey-chevron {
+  flex: none;
+  display: inline-flex;
+  color: var(--text-2);
+  transition: transform 160ms var(--curveDecelerateMid, cubic-bezier(0.1, 0.9, 0.2, 1));
+
+  &.expanded { transform: rotate(90deg); }
+}
+.passkey-details {
+  display: grid;
+  grid-template-rows: 1fr;
+  overflow: hidden;
+}
 .path-field {
   width: 230px;
   height: 34px;
