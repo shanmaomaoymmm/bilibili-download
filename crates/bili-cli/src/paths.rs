@@ -4,13 +4,16 @@ use std::path::{Path, PathBuf};
 /// 兜底查找带 [workspace] 的 Cargo.toml。
 pub fn project_root() -> PathBuf {
     let mut starts = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        starts.push(cwd);
-    }
+    // 优先按 exe 所在目录定位：从任意 cwd 启动（例如 tauri dev 的 cargo run，
+    // 或带 bili-dl.json 的临时发布目录）都不能把数据根目录带偏。
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             starts.push(dir.to_path_buf());
         }
+    }
+    // exe 目录找不到标记时再退回 cwd，兼容直接在项目子目录里跑 CLI。
+    if let Ok(cwd) = std::env::current_dir() {
+        starts.push(cwd);
     }
     for start in starts {
         let mut dir = start;

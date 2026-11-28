@@ -87,13 +87,16 @@ struct TaskRecord {
 /// 向上查找项目根：发布包以 bili-dl.json 为标记，开发环境以 Cargo workspace 为标记。
 fn project_root() -> Option<PathBuf> {
     let mut starts = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        starts.push(cwd);
-    }
+    // 优先按 exe 所在目录定位：tauri dev 由 cargo run 启动，cwd 可能落在
+    // releases/.verify 等带 bili-dl.json 的临时目录，导致读到空配置、Cookie 和历史库。
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             starts.push(dir.to_path_buf());
         }
+    }
+    // exe 目录无法定位时再退回 cwd，兼容直接从源码目录运行。
+    if let Ok(cwd) = std::env::current_dir() {
+        starts.push(cwd);
     }
     for start in starts {
         let mut dir = start;
