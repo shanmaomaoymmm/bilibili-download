@@ -1,15 +1,20 @@
 /**
- * 构建 Linux 发布包：deb / rpm 安装版 + tgz 便携版。
- * 必须在 Linux（WSL / Ubuntu）上执行：node scripts/package-linux.mjs
+ * 构建 Linux 发布包：deb / rpm 安装版 + tar.gz 便携版。
+ * 必须在 Linux（WSL / Debian）上执行：node scripts/package-linux.mjs [架构...] [目标...]
  *
- * 用法：
- *   node scripts/package-linux.mjs            # 全部：deb + rpm + tgz
- *   node scripts/package-linux.mjs deb tgz    # 只打指定目标
+ * 用法（仓库根目录）：
+ *   node scripts/package-linux.mjs                      # x64 全部目标
+ *   node scripts/package-linux.mjs arm64                # arm64 全部目标
+ *   node scripts/package-linux.mjs i386 armhf riscv64   # 多架构
+ *   node scripts/package-linux.mjs arm64 tgz            # arm64 只打 tar.gz 便携版
  *
- * 产物（releases/）：
- *   bili-dl_<version>_linux_x64_setup.deb
- *   bili-dl_<version>_linux_x64_setup.rpm
- *   bili-dl_<version>_linux_x64_portable.tgz
+ * 架构名与 Rust target / Debian multiarch 的映射见 ARCH_CONFIG。
+ * 交叉编译需在 WSL 里先运行 setup-cross.sh <架构> 安装目标架构依赖。
+ *
+ * 产物：
+ *   releases/bili-dl_<version>_linux_<arch>_setup.deb
+ *   releases/bili-dl_<version>_linux_<arch>_setup.rpm
+ *   releases/bili-dl_<version>_linux_<arch>_portable.tar.gz
  *
  * 每个包含 GUI、Rust CLI、Web 前端、bili-dl.json 标记与 CLI-USAGE.md，无需 Node.js。
  */
@@ -37,10 +42,77 @@ const RELEASES = path.join(ROOT, 'releases');
 const CLI_NAME = 'bili-dl';
 const GUI_NAME = 'bili-desktop';
 const DOC_NAME = 'CLI-USAGE.md';
-const TRIPLE = 'x86_64-unknown-linux-gnu';
+
+/** 架构名 → Rust triple / Debian multiarch / 交叉工具。 */
+const ARCH_CONFIG = {
+  x64: {
+    triple: 'x86_64-unknown-linux-gnu',
+    pkgConfigDir: '/usr/share/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig',
+    cc: null, cxx: null,
+  },
+  i386: {
+    triple: 'i686-unknown-linux-gnu',
+    pkgConfigDir: '/usr/lib/i386-linux-gnu/pkgconfig',
+    cc: 'i686-linux-gnu-gcc', cxx: 'i686-linux-gnu-g++',
+  },
+  arm64: {
+    triple: 'aarch64-unknown-linux-gnu',
+    pkgConfigDir: '/usr/lib/aarch64-linux-gnu/pkgconfig',
+    cc: 'aarch64-linux-gnu-gcc', cxx: 'aarch64-linux-gnu-g++',
+  },
+  armhf: {
+    triple: 'armv7-unknown-linux-gnueabihf',
+    pkgConfigDir: '/usr/lib/arm-linux-gnueabihf/pkgconfig',
+    cc: 'arm-linux-gnueabihf-gcc', cxx: 'arm-linux-gnueabihf-g++',
+  },
+  riscv64: {
+    triple: 'riscv64gc-unknown-linux-gnu',
+    pkgConfigDir: '/usr/lib/riscv64-linux-gnu/pkgconfig',
+    cc: 'riscv64-linux-gnu-gcc', cxx: 'riscv64-linux-gnu-g++',
+  },
+  loongarch64: {
+    triple: 'loongarch64-unknown-linux-gnu',
+    // Debian trixie 官方源无 loong64 索引，GUI 依赖从官方 pool 下载后解压到独立 sysroot
+    pkgConfigDir: `${process.env.HOME}/loong64-sysroot/usr/lib/loongarch64-linux-gnu/pkgconfig:${process.env.HOME}/loong64-sysroot/usr/share/pkgconfig`,
+    sysroot: `${process.env.HOME}/loong64-sysroot`,
+    cc: 'loongarch64-linux-gnu-gcc', cxx: 'loongarch64-linux-gnu-g++',
+    // webkit 依赖链需沿 DT_NEEDED 解析间接符号，并显式链接仅提供静态库的 flite 组件
+    fliteLibs: ['flite', 'flite_cmulex', 'flite_usenglish', 'flite_cmu_us_awb',
+      'flite_cmu_us_kal', 'flite_cmu_us_kal16', 'flite_cmu_us_rms', 'flite_cmu_us_slt',
+      'flite_cmu_time_awb', 'flite_cmu_grapheme_lang', 'flite_cmu_grapheme_lex',
+      'flite_cmu_indic_lang', 'flite_cmu_indic_lex'],
+  },
+};
+
+const TARGETS = ['deb', 'rpm', 'tgz'];
 
 function log(msg) {
   process.stdout.write(`[package-linux] ${msg}\n`);
+}
+
+/** 交叉编译环境变量：cargo 与 tauri 都会继承。 */
+function crossEnv(cfg, { withFlite = true } = {}) {
+  const env = { ...process.env };
+  if (!cfg.cc) return env;
+  const tripleU = cfg.triple.toUpperCase().replace(/-/g, '_');
+  const tripleC = cfg.triple.replace(/-/g, '_');
+  env[`CARGO_TARGET_${tripleU}_LINKER`] = cfg.cc;
+  env[`CC_${tripleC}`] = cfg.cc;
+  env[`CXX_${tripleC}`] = cfg.cxx;
+  env.PKG_CONFIG_PATH = cfg.pkgConfigDir;
+  env.PKG_CONFIG_ALLOW_CROSS = '1';
+  if (cfg.sysroot) env.PKG_CONFIG_SYSROOT_DIR = cfg.sysroot;
+  if (cfg.fliteLibs && withFlite) {
+    const libDir = `${cfg.sysroot}/usr/lib/loongarch64-linux-gnu`;
+    const flags = [
+      `-Wl,-rpath-link,${libDir}`,
+      '-Wl,--no-as-needed',
+      `-L${libDir}`,
+      ...cfg.fliteLibs.map((name) => `-l${name}`),
+    ];
+    env.RUSTFLAGS = `${env.RUSTFLAGS ?? ''} ${flags.map((f) => `-C link-arg=${f}`).join(' ')}`.trim();
+  }
+  return env;
 }
 
 function run(cmd, args, options = {}) {
@@ -49,16 +121,17 @@ function run(cmd, args, options = {}) {
     cwd: options.cwd ?? ROOT,
     stdio: 'inherit',
     shell: options.shell ?? false,
+    env: options.env ?? process.env,
   });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`命令失败（退出码 ${r.status}）: ${cmd}`);
 }
 
-function stageRuntime(stage) {
+function stageRuntime(stage, cfg) {
   const runtime = path.join(stage, 'runtime');
   mkdirSync(runtime, { recursive: true });
 
-  const cliSrc = path.join(ROOT, 'target', TRIPLE, 'release', CLI_NAME);
+  const cliSrc = path.join(ROOT, 'target', cfg.triple, 'release', CLI_NAME);
   if (!existsSync(cliSrc)) throw new Error(`找不到 Rust CLI: ${cliSrc}`);
   const cliDst = path.join(runtime, CLI_NAME);
   copyFileSync(cliSrc, cliDst);
@@ -92,19 +165,19 @@ function writeTauriConfig(stage, runtime, targets) {
   return config;
 }
 
-function buildDebRpm(stage, runtime, targets) {
+function buildDebRpm(stage, runtime, cfg, targets, env) {
   const config = writeTauriConfig(stage, runtime, targets);
   const configAbs = config.split(path.sep).join('/');
   try {
     run('pnpm', [
       '--filter', '@bili/desktop', 'tauri', 'build',
-      '--bundles', targets.join(','), '--target', TRIPLE, '--config', configAbs,
-    ]);
+      '--bundles', targets.join(','), '--target', cfg.triple, '--config', configAbs,
+    ], { env });
   } finally {
     rmSync(config, { force: true });
   }
 
-  const bundleRoot = path.join(ROOT, 'target', TRIPLE, 'release', 'bundle');
+  const bundleRoot = path.join(ROOT, 'target', cfg.triple, 'release', 'bundle');
   const built = [];
   for (const target of targets) {
     const dir = path.join(bundleRoot, target);
@@ -117,66 +190,77 @@ function buildDebRpm(stage, runtime, targets) {
   return built;
 }
 
-function buildTgz(stage, runtime) {
-  const portable = path.join(stage, `bili-dl_${VERSION}_linux_x64`);
+function buildTgz(stage, runtime, cfg, arch) {
+  const portable = path.join(stage, `bili-dl_${VERSION}_linux_${arch}`);
   cpSync(runtime, portable, { recursive: true, dereference: true });
-  const guiSrc = path.join(ROOT, 'target', TRIPLE, 'release', GUI_NAME);
+  const guiSrc = path.join(ROOT, 'target', cfg.triple, 'release', GUI_NAME);
   if (!existsSync(guiSrc)) throw new Error(`找不到 GUI 可执行文件: ${guiSrc}`);
   copyFileSync(guiSrc, path.join(portable, GUI_NAME));
   chmodSync(path.join(portable, GUI_NAME), 0o755);
 
-  const tgz = path.join(RELEASES, `bili-dl_${VERSION}_linux_x64_portable.tgz`);
+  const tgz = path.join(RELEASES, `bili-dl_${VERSION}_linux_${arch}_portable.tar.gz`);
   run('tar', ['-czf', tgz, '-C', stage, path.basename(portable)]);
-  if (!existsSync(tgz)) throw new Error('tgz 便携版未生成');
+  if (!existsSync(tgz)) throw new Error('tar.gz 便携版未生成');
   return tgz;
 }
 
-const ALL = ['deb', 'rpm', 'tgz'];
-const requested = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-const targets = requested.length ? requested : ALL;
-const invalid = targets.filter((t) => !ALL.includes(t));
-if (invalid.length) throw new Error(`未知目标: ${invalid.join(', ')}；可用: ${ALL.join(', ')}`);
+// ---- 参数解析 ----
+const argv = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const archs = argv.filter((a) => a in ARCH_CONFIG);
+const targets = argv.filter((a) => TARGETS.includes(a));
+const invalid = argv.filter((a) => !(a in ARCH_CONFIG) && !TARGETS.includes(a));
+if (invalid.length) {
+  throw new Error(`未知参数: ${invalid.join(', ')}；架构: ${Object.keys(ARCH_CONFIG).join(', ')}；目标: ${TARGETS.join(', ')}`);
+}
+const selectedArchs = archs.length ? archs : ['x64'];
+const selectedTargets = targets.length ? targets : TARGETS;
 
 if (process.platform !== 'linux') {
   throw new Error('Linux 发布包必须在 Linux（如 WSL）上构建');
 }
 
 mkdirSync(RELEASES, { recursive: true });
-const stage = path.join(RELEASES, `.stage-linux-${VERSION}-${Date.now()}`);
-mkdirSync(stage, { recursive: true });
 
 const results = [];
-try {
-  log(`构建前端与 CLI（target ${TRIPLE}）…`);
-  run('pnpm', ['--filter', '@bili/desktop', 'build']);
-  run('rustup', ['target', 'add', TRIPLE]);
-  run('cargo', ['build', '-p', 'bili-cli', '--release', '--target', TRIPLE]);
+for (const arch of selectedArchs) {
+  const cfg = ARCH_CONFIG[arch];
+  const env = crossEnv(cfg);
+  const stage = path.join(RELEASES, `.stage-linux-${VERSION}-${arch}-${Date.now()}`);
+  mkdirSync(stage, { recursive: true });
+  log(`\n[${arch}] 开始构建（target ${cfg.triple}）`);
+  try {
+    run('pnpm', ['--filter', '@bili/desktop', 'build']);
+    run('rustup', ['target', 'add', cfg.triple]);
+    // CLI 不依赖 GUI 库：构建时排除 flite 链接参数，避免引入 webkit 传递依赖
+    const cliEnv = crossEnv(cfg, { withFlite: false });
+    run('cargo', ['build', '-p', 'bili-cli', '--release', '--target', cfg.triple], { env: cliEnv });
 
-  const runtime = stageRuntime(stage);
+    const runtime = stageRuntime(stage, cfg);
 
-  const pkgTargets = targets.filter((t) => t !== 'tgz');
-  if (pkgTargets.length) {
-    const built = buildDebRpm(stage, runtime, pkgTargets);
-    for (const { target, src } of built) {
-      const ext = target === 'deb' ? '.deb' : '.rpm';
-      const dest = path.join(RELEASES, `bili-dl_${VERSION}_linux_x64_setup${ext}`);
-      copyFileSync(src, dest);
-      results.push(dest);
-      log(`安装版: ${path.relative(ROOT, dest)}`);
+    const pkgTargets = selectedTargets.filter((t) => t !== 'tgz');
+    if (pkgTargets.length) {
+      const built = buildDebRpm(stage, runtime, cfg, pkgTargets, env);
+      for (const { target, src } of built) {
+        const ext = target === 'deb' ? '.deb' : '.rpm';
+        const dest = path.join(RELEASES, `bili-dl_${VERSION}_linux_${arch}_setup${ext}`);
+        copyFileSync(src, dest);
+        results.push({ arch, file: dest });
+        log(`[${arch}] 安装版: ${path.relative(ROOT, dest)}`);
+      }
     }
-  }
 
-  if (targets.includes('tgz')) {
-    const tgz = buildTgz(stage, runtime);
-    results.push(tgz);
-    log(`便携版: ${path.relative(ROOT, tgz)}`);
+    if (selectedTargets.includes('tgz')) {
+      const tgz = buildTgz(stage, runtime, cfg, arch);
+      results.push({ arch, file: tgz });
+      log(`[${arch}] 便携版: ${path.relative(ROOT, tgz)}`);
+    }
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
   }
-
-  log('--- 发布结果 ---');
-  for (const f of results) {
-    log(`${path.basename(f)}: ${(statSync(f).size / 1024 / 1024).toFixed(2)} MB`);
-  }
-  log('全部完成。');
-} finally {
-  rmSync(stage, { recursive: true, force: true });
 }
+
+log('--- 发布结果 ---');
+for (const { file } of results) {
+  log(`${path.basename(file)}: ${(statSync(file).size / 1024 / 1024).toFixed(2)} MB`);
+}
+log('全部完成。');
