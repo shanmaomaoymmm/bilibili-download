@@ -18,7 +18,9 @@ import './styles/layout.scss';
 const { nav, modalOpen, init, dispose } = useAppState();
 
 const session = ref<WebSession | null>(null);
-const ready = ref(!IS_WEB);
+// Web 模式需先通过会话门禁；Tauri 模式也必须从这里触发 init()，
+// 否则登录态/历史/配置不会加载，关闭窗口的事件监听也不会注册。
+const ready = ref(false);
 let sessionTimer: ReturnType<typeof setInterval> | null = null;
 
 async function start() {

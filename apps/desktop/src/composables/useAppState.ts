@@ -1682,6 +1682,12 @@ async function clearQueue() {
 // 生命周期：由 App.vue 调用
 // ---------------------------------------------------------------------------
 async function init() {
+  // 重新初始化（Web 会话过期后再次登录）时先清掉旧监听，避免重复注册。
+  unlistens.forEach((fn) => fn && fn());
+  unlistens = [];
+  // 关闭监听先注册：即使后续数据加载卡住/失败，窗口关闭按钮仍能正常工作。
+  const closeUnlisten = await listen('close-requested', requestClose);
+  unlistens.push(closeUnlisten);
   systemThemeQuery = window.matchMedia?.('(prefers-color-scheme: dark)') ?? null;
   if (systemThemeQuery) {
     onSystemThemeChange(systemThemeQuery);
@@ -1718,8 +1724,7 @@ async function init() {
     activeRunId.value = '';
     pumpQueue();
   });
-  const closeUnlisten = await listen('close-requested', requestClose);
-  unlistens = [lineUnlisten, doneUnlisten, closeUnlisten];
+  unlistens.push(lineUnlisten, doneUnlisten);
   try {
     maximized.value = await win.isMaximized();
   } catch {
@@ -1729,6 +1734,7 @@ async function init() {
 
 function dispose() {
   unlistens.forEach((fn) => fn && fn());
+  unlistens = [];
   stopQrPolling();
   systemThemeQuery?.removeEventListener?.('change', onSystemThemeChange);
   window.removeEventListener('focus', refreshSystemAccent);
