@@ -56,10 +56,11 @@ const systemAccent = ref('#0f6cbd');
 
 /** Web 端外观偏好只存当前浏览器的 localStorage，与远程主机的 config.json 隔离。 */
 const APPEARANCE_STORAGE_KEY = 'bili-dl.appearance.v1';
+/** 最近使用的主题色最多保留 9 个（桌面端与 Web 端一致）。 */
+const MAX_RECENT_ACCENTS = 9;
 
 interface LocalAppearance {
   themeMode?: ThemeMode;
-  accentMode?: AccentMode;
   customAccent?: string;
   recentAccents?: string[];
 }
@@ -89,12 +90,11 @@ function applyLocalAppearance(value: LocalAppearance) {
   if (value.themeMode === 'system' || value.themeMode === 'dark' || value.themeMode === 'light') {
     themeMode.value = value.themeMode;
   }
-  if (value.accentMode === 'system' || value.accentMode === 'custom') {
-    accentMode.value = value.accentMode;
-  }
+  // Web 端不提供「自动 / 手动」来源切换：主题色只能手动选择，旧数据里的 system 直接忽略。
+  accentMode.value = 'custom';
   if (isHexColor(value.customAccent)) customAccent.value = value.customAccent.toLowerCase();
   if (Array.isArray(value.recentAccents)) {
-    recentAccents.value = value.recentAccents.filter(isHexColor).slice(0, 4).map((c) => c.toLowerCase());
+    recentAccents.value = value.recentAccents.filter(isHexColor).slice(0, MAX_RECENT_ACCENTS).map((c) => c.toLowerCase());
   }
 }
 
@@ -126,7 +126,7 @@ const configRaw = ref<Record<string, unknown>>({});
 // Web 远程设置：桌面端可开关服务，Web 端只改账户密码。
 const webRemote = ref(false);
 const webRemotePort = ref(2636);
-const webRemoteUsername = ref('admin');
+const webRemoteUsername = ref('');
 const webRemotePassword = ref('');
 const webRemotePasswordConfirm = ref('');
 const webRemoteHasPassword = ref(false);
@@ -250,9 +250,9 @@ watch(
 const dark = computed(() =>
   themeMode.value === 'system' ? systemDark.value : themeMode.value === 'dark',
 );
-/** 实际强调色：自动时取系统色（Tauri 读取 Windows 注册表），手动时取色板/自定义色。 */
+/** 实际强调色：仅桌面端「自动」取系统色；Web 端始终用浏览器保存的手动颜色。 */
 const effectiveAccent = computed(() =>
-  accentMode.value === 'system' ? systemAccent.value : customAccent.value,
+  !IS_WEB && accentMode.value === 'system' ? systemAccent.value : customAccent.value,
 );
 const accentColors = computed(() => resolveAccent(effectiveAccent.value, dark.value));
 
@@ -1331,7 +1331,7 @@ async function loadConfig() {
       if (cfg.accentMode === 'system' || cfg.accentMode === 'custom') accentMode.value = cfg.accentMode;
       if (isHexColor(cfg.accentColor)) customAccent.value = cfg.accentColor.toLowerCase();
       if (Array.isArray(cfg.recentAccents)) {
-        recentAccents.value = cfg.recentAccents.filter(isHexColor).slice(0, 4).map((c: string) => c.toLowerCase());
+        recentAccents.value = cfg.recentAccents.filter(isHexColor).slice(0, MAX_RECENT_ACCENTS).map((c: string) => c.toLowerCase());
       }
     }
   } catch (e) {
@@ -1373,7 +1373,6 @@ async function saveSettings(options?: { silent?: boolean }) {
     delete next.recentAccents;
     writeLocalAppearance({
       themeMode: themeMode.value,
-      accentMode: accentMode.value,
       customAccent: customAccent.value,
       recentAccents: [...recentAccents.value],
     });
@@ -1401,6 +1400,7 @@ interface WebRemoteStatus {
   port: number;
   username: string;
   hasPassword: boolean;
+  credentialsRemoved?: number;
 }
 
 async function loadWebRemoteStatus() {
@@ -1415,13 +1415,54 @@ async function loadWebRemoteStatus() {
   }
 }
 
-async function saveWebRemote() {
-  if (!webRemoteUsername.value.trim()) {
-    notify('远程用户名不能为空');
+/// 恢复到未设置 Web 用户名密码的状态：删除登录账户与全部通行密钥。
+/// Tauri 侧会同时停止后台远程服务；Web 侧会清空会话，用户回到首次设置门禁。
+async function resetWebRemote(): Promise<boolean> {
+  try {
+    const status = await invoke<WebRemoteStatus>('web_remote_reset');
+    webRemote.value = false;
+    webRemotePort.value = status.port;
+    webRemoteUsername.value = '';
+    webRemotePassword.value = '';
+    webRemotePasswordConfirm.value = '';
+    webRemoteHasPassword.value = false;
+    if (!IS_WEB) {
+      await invoke('web_remote_stop').catch(() => undefined);
+    }
+    notify('已重置 Web 远程账户与全部通行密钥');
+    addLog('success', `Web 远程已恢复为未设置状态，清除 ${status.credentialsRemoved ?? 0} 个通行密钥`);
+    return true;
+  } catch (e) {
+    notify('重置 Web 远程失败');
+    addLog('error', `重置 Web 远程失败：${e}`);
+    return false;
+  }
+}
+
+/// Web 远程开关：立即启动/停止服务并持久化开关状态，与「保存远程设置」解耦。
+async function toggleWebRemote(enabled: boolean) {
+  if (enabled && (!webRemoteUsername.value.trim() || !webRemoteHasPassword.value)) {
+    webRemote.value = false;
+    notify('请先设置远程用户名和密码，再开启 Web 远程');
     return;
   }
-  if (!IS_WEB && webRemote.value && !webRemoteHasPassword.value && !webRemotePassword.value) {
-    notify('请先设置 Web 远程密码');
+  try {
+    const status = await invoke<WebRemoteStatus>('web_remote_set_enabled', { enabled });
+    webRemote.value = status.enabled;
+    notify(enabled ? 'Web 远程已开启' : 'Web 远程已关闭');
+    addLog('success', `Web 远程已${enabled ? '开启' : '关闭'}`);
+  } catch (e) {
+    webRemote.value = !enabled;
+    notify(enabled ? '开启 Web 远程失败' : '关闭 Web 远程失败');
+    addLog('error', `切换 Web 远程失败：${e}`);
+  }
+}
+
+/// 仅保存远程账户与端口配置；是否开启远程由开关独立控制。
+async function saveWebRemote() {
+  // 用户名为空即显式重置；弹框确认由设置页负责。
+  if (!webRemoteUsername.value.trim()) {
+    await resetWebRemote();
     return;
   }
   if (webRemotePassword.value) {
@@ -1440,7 +1481,6 @@ async function saveWebRemote() {
   }
   try {
     const status = await invoke<WebRemoteStatus>('web_remote_save_config', {
-      enabled: webRemote.value,
       port: webRemotePort.value,
       username: webRemoteUsername.value.trim(),
       password: webRemotePassword.value,
@@ -1451,13 +1491,10 @@ async function saveWebRemote() {
     webRemoteHasPassword.value = status.hasPassword;
     webRemotePassword.value = '';
     webRemotePasswordConfirm.value = '';
-    if (!IS_WEB) {
-      await invoke(status.enabled ? 'web_remote_start' : 'web_remote_stop');
-    }
-    notify('Web 远程设置已保存');
-    addLog('success', `Web 远程：${status.enabled ? '已开启' : '已关闭'}，端口 ${status.port}`);
+    notify('远程设置已保存');
+    addLog('success', `远程设置已保存，端口 ${status.port}`);
   } catch (e) {
-    notify('保存 Web 远程设置失败');
+    notify('保存远程设置失败');
     addLog('error', String(e));
   }
 }
@@ -1499,10 +1536,12 @@ function applyAppearance() {
   document.documentElement.dataset.theme = dark.value ? 'dark' : 'light';
   applyAccentVars(accentColors.value);
   applyFluentTheme(dark.value, accentColors.value);
-  // system 交给窗口自己跟随系统；显式浅/深时覆盖标题栏。
-  void win.setTheme(themeMode.value === 'system' ? null : themeMode.value).catch(() => {
-    // 浏览器预览模式下忽略
-  });
+  // 仅桌面端覆盖窗口标题栏；Web 端外观完全由浏览器 CSS 变量驱动，不调用窗口 API。
+  if (!IS_WEB) {
+    void win.setTheme(themeMode.value === 'system' ? null : themeMode.value).catch(() => {
+      // 浏览器预览模式下忽略
+    });
+  }
 }
 
 watch([dark, accentColors], applyAppearance);
@@ -1524,7 +1563,7 @@ function chooseAccent(hex: string) {
   const value = hex.toLowerCase();
   accentMode.value = 'custom';
   customAccent.value = value;
-  recentAccents.value = [value, ...recentAccents.value.filter((c) => c !== value)].slice(0, 4);
+  recentAccents.value = [value, ...recentAccents.value.filter((c) => c !== value)].slice(0, MAX_RECENT_ACCENTS);
   void saveSettings({ silent: true });
 }
 
@@ -1538,8 +1577,9 @@ async function refreshMaxCache() {
   }
 }
 
-/** 读取 Windows 当前强调色（Explorer\Accent 的 AccentColorMenu，DWM 兜底）。 */
+/** 读取 Windows 当前强调色（Explorer\Accent 的 AccentColorMenu，DWM 兜底）。Web 端主题色只来自浏览器。 */
 async function refreshSystemAccent() {
+  if (IS_WEB) return;
   try {
     const hex = await invoke<string | null>('system_accent_color');
     if (isHexColor(hex)) systemAccent.value = hex.toLowerCase();
@@ -1693,13 +1733,16 @@ async function init() {
     onSystemThemeChange(systemThemeQuery);
     systemThemeQuery.addEventListener?.('change', onSystemThemeChange);
   }
-  // 回到窗口时复查系统强调色：用户在 Windows 设置里改色不必重启本应用。
-  window.addEventListener('focus', refreshSystemAccent);
-  await Promise.all([loadHistory(), loadQueue(), refreshLoginState(), refreshSystemAccent(), refreshMaxCache()]);
+  // 回到窗口时复查系统强调色：仅桌面端需要，Web 端主题色只来自浏览器。
+  if (!IS_WEB) window.addEventListener('focus', refreshSystemAccent);
+  await Promise.all([
+    loadHistory(), loadQueue(), refreshLoginState(), refreshMaxCache(),
+    ...(IS_WEB ? [] : [refreshSystemAccent()]),
+  ]);
   await reconcileRunningState();
   await loadConfig();
   await loadWebRemoteStatus();
-  if (!IS_WEB && webRemote.value && webRemoteHasPassword.value) {
+  if (!IS_WEB && webRemote.value && webRemoteUsername.value.trim() && webRemoteHasPassword.value) {
     await invoke('web_remote_start').catch((e) => addLog('warn', `自动启动 Web 远程失败：${e}`));
   }
   applyAppearance();
@@ -1774,7 +1817,7 @@ const state = {
   pauseTask, resumeTask, redownloadTask, deleteTasks,
   markTask, handleCliLine, loadConfig, changeDownloadDir,
   setThemeMode, setAccentMode, chooseAccent, refreshSystemAccent, refreshMaxCache, windowAction,
-  loadWebRemoteStatus, saveWebRemote,
+  loadWebRemoteStatus, saveWebRemote, resetWebRemote, toggleWebRemote,
   loadQueue, clearQueue,
   init, dispose,
 };

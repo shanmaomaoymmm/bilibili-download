@@ -6,14 +6,15 @@
 use crate::api::BiliApi;
 use crate::auth::{clear_cookies, create_qr_login, get_login_state, load_cookies, poll_qr_login};
 use crate::config::{
-    hash_password, load_config, save_config, validate_password, verify_password, DEFAULT_WEB_PORT,
+    hash_password, has_web_credentials, load_config, reset_web_credentials, save_config,
+    validate_password, verify_password, DEFAULT_WEB_PORT,
 };
 use crate::http::{header_pairs_owned, Http, UA};
 use crate::inspect::{inspect, inspect_items};
 use crate::paths::{data_dir, ensure_layout, project_root, resolve_path, tmp_dir, web_dir};
 use crate::webauthn::{
-    add_credential, list_credentials, revoke_credential, rp_id_usable, update_counter,
-    webauthn_for_request,
+    add_credential, clear_credentials, list_credentials, revoke_credential, rp_id_usable,
+    update_counter, webauthn_for_request,
 };
 use anyhow::{anyhow, Result};
 use axum::{
@@ -113,6 +114,13 @@ fn session_token(headers: &HeaderMap) -> Option<String> {
 }
 
 fn authorized(state: &SharedState, headers: &HeaderMap) -> bool {
+    // 账户被 CLI / GUI 在另一个进程重置后，旧会话必须立即失效。
+    if !load_config().map(|c| has_web_credentials(&c)).unwrap_or(false) {
+        if let Ok(mut sessions) = state.sessions.lock() {
+            sessions.clear();
+        }
+        return false;
+    }
     let Some(token) = session_token(headers) else {
         return false;
     };
@@ -170,7 +178,7 @@ fn issue_session(state: &SharedState) -> Response {
 
 fn has_password() -> bool {
     load_config()
-        .map(|c| !c.web_password_hash.is_empty())
+        .map(|c| has_web_credentials(&c))
         .unwrap_or(false)
 }
 
@@ -189,10 +197,11 @@ async fn session_handler(State(state): State<SharedState>, headers: HeaderMap) -
     } else {
         None
     };
+    // 未登录时绝不返回用户名：登录页会在用户填写前把它显示出来，等于泄露账户名。
+    // 已登录客户端需要用户名时走鉴权后的 web_remote_status，不放进公开会话端点。
     Json(json!({
-        "firstRun": cfg.as_ref().map(|c| c.web_password_hash.is_empty()).unwrap_or(true),
+        "firstRun": cfg.as_ref().map(|c| !has_web_credentials(c)).unwrap_or(true),
         "authenticated": authenticated,
-        "username": cfg.as_ref().map(|c| c.web_username.clone()).unwrap_or_else(|| "admin".into()),
         "expiresAt": expires_at,
         "webAuthnAvailable": list_credentials().map(|c| !c.is_empty()).unwrap_or(false),
     }))
@@ -225,6 +234,10 @@ async fn setup_handler(
     cfg.web_password_hash = hash_password(password);
     if let Err(e) = save_config(&cfg) {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response();
+    }
+    // 重置后重新设置账户：旧令牌一律作废。
+    if let Ok(mut sessions) = state.sessions.lock() {
+        sessions.clear();
     }
     issue_session(&state)
 }
@@ -316,6 +329,17 @@ fn arg_strings(args: &Value, key: &str) -> Vec<String> {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
         .unwrap_or_default()
+}
+
+/// 与 Tauri web_remote_status 同形，供 Web 设置页与重置流程共用。
+fn web_remote_status_json() -> Result<Value> {
+    let cfg = load_config()?;
+    Ok(json!({
+        "enabled": cfg.web_remote,
+        "port": cfg.web_port,
+        "username": cfg.web_username,
+        "hasPassword": !cfg.web_password_hash.is_empty(),
+    }))
 }
 
 async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value> {
@@ -411,16 +435,34 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
             let removed = revoke_credential(id)?;
             Ok(json!({ "id": removed.id }))
         }
-        "web_remote_status" => {
-            let cfg = load_config()?;
-            Ok(json!({
-                "enabled": cfg.web_remote,
-                "port": cfg.web_port,
-                "username": cfg.web_username,
-                "hasPassword": !cfg.web_password_hash.is_empty(),
-            }))
+        "web_remote_status" => web_remote_status_json(),
+        "web_remote_reset" => {
+            let removed = clear_credentials()?;
+            reset_web_credentials()?;
+            // 账户重置后旧会话立即失效，浏览器会回到首次设置门禁。
+            if let Ok(mut sessions) = state.sessions.lock() {
+                sessions.clear();
+            }
+            let mut status = web_remote_status_json()?;
+            if let Some(obj) = status.as_object_mut() {
+                obj.insert("credentialsRemoved".into(), json!(removed));
+            }
+            Ok(status)
         }
         "web_remote_save_config" => {
+            // 用户名为空是显式重置：删除 Web 登录账户与全部通行密钥。
+            if args.get("username").and_then(Value::as_str).map(|v| v.trim().is_empty()).unwrap_or(false) {
+                let removed = clear_credentials()?;
+                reset_web_credentials()?;
+                if let Ok(mut sessions) = state.sessions.lock() {
+                    sessions.clear();
+                }
+                let mut status = web_remote_status_json()?;
+                if let Some(obj) = status.as_object_mut() {
+                    obj.insert("credentialsRemoved".into(), json!(removed));
+                }
+                return Ok(status);
+            }
             let mut cfg = load_config()?;
             if let Some(v) = args.get("enabled").and_then(Value::as_bool) {
                 cfg.web_remote = v;
@@ -431,9 +473,7 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
                 }
             }
             if let Some(v) = args.get("username").and_then(Value::as_str) {
-                if !v.trim().is_empty() {
-                    cfg.web_username = v.trim().into();
-                }
+                cfg.web_username = v.trim().into();
             }
             if let Some(v) = args.get("password").and_then(Value::as_str) {
                 if !v.is_empty() {
@@ -445,12 +485,7 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
             }
             save_config(&cfg)?;
             // 会话中的旧密码不再有效，但令牌仍有效；刷新页面会重新校验。
-            Ok(json!({
-                "enabled": cfg.web_remote,
-                "port": cfg.web_port,
-                "username": cfg.web_username,
-                "hasPassword": !cfg.web_password_hash.is_empty(),
-            }))
+            web_remote_status_json()
         }
         "run_cli" => run_cli(state, args),
         "cancel_cli" => cancel_cli(state),

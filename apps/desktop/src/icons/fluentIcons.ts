@@ -31,6 +31,7 @@ import dragSvg from '@fluentui/svg-icons/icons/drag_20_regular.svg?raw';
 import pauseSvg from '@fluentui/svg-icons/icons/pause_20_regular.svg?raw';
 import deleteSvg from '@fluentui/svg-icons/icons/delete_20_regular.svg?raw';
 import redoSvg from '@fluentui/svg-icons/icons/arrow_redo_20_regular.svg?raw';
+import signOutSvg from '@fluentui/svg-icons/icons/sign_out_20_regular.svg?raw';
 
 /** 项目内图标名 → 官方 SVG 字符串。 */
 export const FLUENT_ICONS: Record<string, string> = {
@@ -60,6 +61,7 @@ export const FLUENT_ICONS: Record<string, string> = {
   pause: pauseSvg,
   delete: deleteSvg,
   redo: redoSvg,
+  signout: signOutSvg,
 };
 
 /** 取官方图标 SVG；未知名回退到 info，避免出现空白图标。 */

@@ -171,4 +171,10 @@ function kindIcon(k: string): string {
   &.kind-series { background: rgba(201, 123, 29, 0.14); color: #c97b1d; }
 }
 .history-time { flex: none; }
+
+@media (max-width: 720px) {
+  // 手机端历史记录也走单页信息流，不在卡片内单独滚动。
+  .history-inline { flex: none; }
+  .history-list { overflow: visible; }
+}
 </style>

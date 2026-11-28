@@ -413,7 +413,7 @@ fn web_remote_status() -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
         "enabled": cfg.get("webRemote").and_then(|v| v.as_bool()).unwrap_or(false),
         "port": cfg.get("webPort").and_then(|v| v.as_u64()).unwrap_or(2636),
-        "username": cfg.get("webUsername").and_then(|v| v.as_str()).unwrap_or("admin"),
+        "username": cfg.get("webUsername").and_then(|v| v.as_str()).unwrap_or(""),
         "hasPassword": cfg.get("webPasswordHash").and_then(|v| v.as_str()).map(|v| !v.is_empty()).unwrap_or(false),
     }))
 }
@@ -481,11 +481,34 @@ fn web_remote_save_config(value: serde_json::Value) -> Result<serde_json::Value,
     web_remote_status()
 }
 
+/// 重置 Web 远程账户：清空用户名、密码哈希与全部通行密钥，并停止已启动的远程服务。
 #[tauri::command]
-fn web_remote_start(state: State<'_, AppState>) -> Result<bool, String> {
+fn web_remote_reset(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let events = run_cli_json(&["web-remote", "reset"])?;
+    let event = require_event(&events, "web-remote-reset")?;
+    if let Ok(mut guard) = state.web_child.lock() {
+        if let Some(child) = guard.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+            *guard = None;
+        }
+    }
+    let mut status = web_remote_status()?;
+    if let Some(obj) = status.as_object_mut() {
+        obj.insert(
+            "credentialsRemoved".into(),
+            event.get("credentialsRemoved").cloned().unwrap_or_else(|| serde_json::json!(0)),
+        );
+    }
+    Ok(status)
+}
+
+/// 实际启动远程服务；接受裸引用，便于命令与开关命令共用。
+fn spawn_web_service(state: &AppState) -> Result<bool, String> {
     let status = web_remote_status()?;
-    if !status.get("hasPassword").and_then(|v| v.as_bool()).unwrap_or(false) {
-        return Err("请先在设置中设置 Web 远程用户名和密码".to_string());
+    let username = status.get("username").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if username.is_empty() || !status.get("hasPassword").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Err("请先设置 Web 远程用户名和密码，再开启 Web 远程".to_string());
     }
     let port = status.get("port").and_then(|v| v.as_u64()).unwrap_or(2636);
     let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
@@ -522,8 +545,8 @@ fn web_remote_start(state: State<'_, AppState>) -> Result<bool, String> {
     }
 }
 
-#[tauri::command]
-fn web_remote_stop(state: State<'_, AppState>) -> Result<bool, String> {
+/// 实际停止远程服务；接受裸引用，便于命令与开关命令共用。
+fn kill_web_service(state: &AppState) -> Result<bool, String> {
     let mut guard = state.web_child.lock().map_err(|e| e.to_string())?;
     if let Some(child) = guard.as_mut() {
         let killed = child.kill().is_ok();
@@ -533,6 +556,41 @@ fn web_remote_stop(state: State<'_, AppState>) -> Result<bool, String> {
     } else {
         Ok(false)
     }
+}
+
+#[tauri::command]
+fn web_remote_start(state: State<'_, AppState>) -> Result<bool, String> {
+    spawn_web_service(&state)
+}
+
+#[tauri::command]
+fn web_remote_stop(state: State<'_, AppState>) -> Result<bool, String> {
+    kill_web_service(&state)
+}
+
+/// 仅切换 Web 远程开关：立即启动或停止服务，并把开关状态写回配置。
+/// 与「保存远程设置」（账户/端口）解耦，勾选后立刻生效。
+#[tauri::command]
+fn web_remote_set_enabled(state: State<'_, AppState>, enabled: bool) -> Result<serde_json::Value, String> {
+    if enabled {
+        spawn_web_service(&state)?;
+    } else {
+        kill_web_service(&state)?;
+    }
+    let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
+    let mut cfg = read_config_value(&root);
+    let obj = cfg
+        .as_object_mut()
+        .ok_or_else(|| "配置格式错误".to_string())?;
+    obj.insert("webRemote".into(), serde_json::json!(enabled));
+    let dir = root.join("data");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建 data 目录失败：{e}"))?;
+    std::fs::write(
+        dir.join("config.json"),
+        format!("{}\n", serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?),
+    )
+    .map_err(|e| format!("保存配置失败：{e}"))?;
+    web_remote_status()
 }
 
 /// 调用 CLI 的 webauthn 管理命令并解析 NDJSON 事件。
@@ -1257,6 +1315,8 @@ fn main() {
             cli_path,
             web_remote_status,
             web_remote_save_config,
+            web_remote_reset,
+            web_remote_set_enabled,
             web_remote_start,
             web_remote_stop,
             webauthn_list,

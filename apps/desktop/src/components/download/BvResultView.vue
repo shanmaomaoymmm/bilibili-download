@@ -42,4 +42,16 @@ const { videoInfo } = useAppState();
   .result-side { height: auto; }
   .result-side .batch-card { flex: none; }
 }
+
+@media (max-width: 720px) {
+  // 与投稿列表一致：手机端批量操作在分 P 列表上方，整页统一滚动。
+  .result-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+  }
+  .result-side { order: -1; }
+  .pages-card { min-width: 0; }
+}
 </style>

@@ -43,7 +43,7 @@ impl Default for Config {
             ffmpeg_path: String::new(),
             web_remote: false,
             web_port: 2636,
-            web_username: "admin".into(),
+            web_username: String::new(),
             web_password_hash: String::new(),
             extra: BTreeMap::new(),
         }

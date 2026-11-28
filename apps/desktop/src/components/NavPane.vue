@@ -5,6 +5,9 @@ import FluentIcon from './FluentIcon.vue';
 import FluentEmoji from './FluentEmoji.vue';
 
 const { nav, activeCount, user, openUserSpace } = useAppState();
+
+/** 仅 Web 模式传入：手机端作为顶栏图标退出远程会话，桌面端不显示。 */
+defineProps<{ webLogoutAction?: () => void }>();
 </script>
 
 <template>
@@ -31,6 +34,16 @@ const { nav, activeCount, user, openUserSpace } = useAppState();
       <span v-if="item.key === 'queue' && activeCount" class="nav-count">{{ activeCount }}</span>
     </button>
     <div class="nav-spacer"></div>
+    <button
+      v-if="webLogoutAction"
+      class="nav-logout"
+      type="button"
+      title="退出 Web 登录（不影响 B 站登录）"
+      aria-label="退出 Web 登录"
+      @click="webLogoutAction()"
+    >
+      <FluentIcon name="signout" :size="18" />
+    </button>
   </nav>
 </template>
 
@@ -89,6 +102,8 @@ const { nav, activeCount, user, openUserSpace } = useAppState();
   font-variant-numeric: tabular-nums;
 }
 .nav-spacer { flex: 1; }
+// Web 退出登录在桌面端仍是 App.vue 右上角的文字按钮；这里仅为手机顶栏准备。
+.nav-logout { display: none; }
 
 @media (max-width: 720px) {
   .nav-pane {
@@ -98,22 +113,37 @@ const { nav, activeCount, user, openUserSpace } = useAppState();
     align-items: center;
     gap: 4px;
     padding: 8px;
-    overflow-x: auto;
+    overflow: visible;
+    position: sticky;
+    top: 8px;
+    z-index: 10;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
   }
 
-  .nav-user {
-    width: auto;
-    margin: 0;
-    padding: 4px 8px 4px 4px;
-  }
-
-  .nav-user-text { display: none; }
+  // 手机顶栏不展示头像/账户，腾出空间给导航与退出图标。
+  .nav-user { display: none; }
 
   .nav-item {
     flex: none;
     height: 36px;
     margin: 0;
-    padding: 0 10px;
+    padding: 0 8px;
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  .nav-logout {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    margin-left: auto;
+    border-radius: 8px;
+    color: var(--text-2);
+
+    &:hover { background: var(--hover); color: var(--accent); }
   }
 
   .nav-spacer { display: none; }

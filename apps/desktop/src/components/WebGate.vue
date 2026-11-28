@@ -8,7 +8,8 @@ import FluentIcon from './FluentIcon.vue';
 const props = defineProps<{ session: WebSession }>();
 const emit = defineEmits<{ (e: 'done'): void }>();
 
-const username = ref(props.session.username === 'admin' ? '' : props.session.username);
+// 登录页绝不预填用户名：会话端点不再返回用户名，账户名只能由用户自己输入。
+const username = ref('');
 const password = ref('');
 const confirmPassword = ref('');
 const busy = ref(false);
@@ -61,6 +62,13 @@ async function submit() {
   }
 }
 
+/** 通行密钥错误不直接暴露浏览器/Rust 的原始异常，避免把权限细节和信息量泄露给用户。 */
+function passkeyErrorMessage(e: unknown): string {
+  const name = (e as { name?: string } | null)?.name;
+  if (name === 'NotAllowedError') return '通行密钥登录已取消或未获授权，请重试或使用密码登录';
+  return '通行密钥登录失败，请重试或使用密码登录';
+}
+
 async function loginWithPasskey() {
   passkeyBusy.value = true;
   error.value = '';
@@ -68,7 +76,7 @@ async function loginWithPasskey() {
     await webAuthnLogin();
     emit('done');
   } catch (e) {
-    error.value = String(e);
+    error.value = passkeyErrorMessage(e);
   } finally {
     passkeyBusy.value = false;
   }
@@ -88,11 +96,11 @@ async function loginWithPasskey() {
       <form @submit.prevent="submit">
         <label>
           <span>用户名</span>
-          <input v-model="username" type="text" autocomplete="username" placeholder="admin" />
+          <input v-model="username" type="text" autocomplete="username" placeholder="请输入用户名" />
         </label>
         <label>
           <span>密码</span>
-          <input v-model="password" type="password" autocomplete="current-password" :placeholder="PASSWORD_HINT" />
+          <input v-model="password" type="password" autocomplete="current-password" placeholder="请输入密码" />
         </label>
         <label v-if="session.firstRun">
           <span>确认密码</span>

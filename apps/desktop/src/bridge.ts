@@ -13,7 +13,6 @@ export const IS_WEB = !('__TAURI_INTERNALS__' in window) && !('__TAURI__' in win
 export interface WebSession {
   firstRun: boolean;
   authenticated: boolean;
-  username: string;
   /** 当前会话过期时间（Unix 秒），24 小时后需重新登录。 */
   expiresAt?: number | null;
   /** 是否已注册通行密钥。 */
@@ -34,20 +33,102 @@ export async function webAuthnCapability(): Promise<{
   return readJson(res);
 }
 
+/** Rust 把 WebAuthn 二进制字段序列化为 base64url 字符串，交给浏览器前需还原为 Uint8Array。 */
+function decodeBase64Url(value: string): Uint8Array {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/** 浏览器返回的 ArrayBuffer 要编码成 base64url，Rust 的 webauthn-rs 才能反序列化。 */
+function encodeBase64Url(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** webauthn-rs 的 challenge 响应形如 { publicKey: {...} }，不能把外层直接传给 create()。 */
+function toCreationOptions(challenge: any): PublicKeyCredentialCreationOptions {
+  const options = challenge?.publicKey;
+  if (!options) throw new Error('注册挑战缺少 publicKey');
+  options.challenge = decodeBase64Url(options.challenge);
+  options.user.id = decodeBase64Url(options.user.id);
+  if (Array.isArray(options.excludeCredentials)) {
+    options.excludeCredentials = options.excludeCredentials.map((c: any) => ({
+      ...c,
+      id: decodeBase64Url(c.id),
+    }));
+  }
+  return options as PublicKeyCredentialCreationOptions;
+}
+
+function toRequestOptions(challenge: any): PublicKeyCredentialRequestOptions {
+  const options = challenge?.publicKey;
+  if (!options) throw new Error('认证挑战缺少 publicKey');
+  options.challenge = decodeBase64Url(options.challenge);
+  if (Array.isArray(options.allowCredentials)) {
+    options.allowCredentials = options.allowCredentials.map((c: any) => ({
+      ...c,
+      id: decodeBase64Url(c.id),
+    }));
+  }
+  return options as PublicKeyCredentialRequestOptions;
+}
+
+/** JSON.stringify(PublicKeyCredential) 在浏览器里只会得到 {}，必须显式展开二进制字段。 */
+function serializeRegistrationCredential(credential: PublicKeyCredential) {
+  const response = credential.response as AuthenticatorAttestationResponse;
+  const transports = typeof (response as any).getTransports === 'function'
+    ? (response as any).getTransports() as string[]
+    : undefined;
+  return {
+    id: credential.id,
+    rawId: encodeBase64Url(credential.rawId),
+    type: credential.type,
+    response: {
+      attestationObject: encodeBase64Url(response.attestationObject),
+      clientDataJSON: encodeBase64Url(response.clientDataJSON),
+      ...(transports?.length ? { transports } : {}),
+    },
+  };
+}
+
+function serializeAuthenticationCredential(credential: PublicKeyCredential) {
+  const response = credential.response as AuthenticatorAssertionResponse;
+  return {
+    id: credential.id,
+    rawId: encodeBase64Url(credential.rawId),
+    type: credential.type,
+    response: {
+      authenticatorData: encodeBase64Url(response.authenticatorData),
+      clientDataJSON: encodeBase64Url(response.clientDataJSON),
+      signature: encodeBase64Url(response.signature),
+      userHandle: response.userHandle ? encodeBase64Url(response.userHandle) : null,
+    },
+  };
+}
+
 /** 注册通行密钥：需已登录。返回新凭据摘要。 */
 export async function webAuthnRegister(): Promise<WebAuthnCredential> {
-  const begin = await readJson<{ state: string; challenge: object }>(
+  const begin = await readJson<{ state: string; challenge: unknown }>(
     await fetch('/api/webauthn/register/begin', { method: 'POST' }),
   );
   const credential = await navigator.credentials.create({
-    publicKey: begin.challenge as PublicKeyCredentialCreationOptions,
+    publicKey: toCreationOptions(begin.challenge),
   });
   if (!credential) throw new Error('未生成通行密钥');
   const result = await readJson<{ id: string; label: string }>(
     await fetch('/api/webauthn/register/finish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ state: begin.state, credential }),
+      body: JSON.stringify({
+        state: begin.state,
+        credential: serializeRegistrationCredential(credential as PublicKeyCredential),
+      }),
     }),
   );
   return { id: result.id, label: result.label, createdAt: Math.floor(Date.now() / 1000) };
@@ -55,17 +136,20 @@ export async function webAuthnRegister(): Promise<WebAuthnCredential> {
 
 /** 使用通行密钥登录，成功后携带会话 Cookie。 */
 export async function webAuthnLogin(): Promise<void> {
-  const begin = await readJson<{ state: string; challenge: object }>(
+  const begin = await readJson<{ state: string; challenge: unknown }>(
     await fetch('/api/webauthn/login/begin', { method: 'POST' }),
   );
   const credential = await navigator.credentials.get({
-    publicKey: begin.challenge as PublicKeyCredentialRequestOptions,
+    publicKey: toRequestOptions(begin.challenge),
   });
   if (!credential) throw new Error('未读取到通行密钥');
   await readJson(await fetch('/api/webauthn/login/finish', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ state: begin.state, credential }),
+    body: JSON.stringify({
+      state: begin.state,
+      credential: serializeAuthenticationCredential(credential as PublicKeyCredential),
+    }),
   }));
 }
 
@@ -128,7 +212,7 @@ export const appWindow = IS_WEB ? webWindow : getCurrentWindow();
 
 export async function getWebSession(): Promise<WebSession> {
   if (!IS_WEB) {
-    return { firstRun: false, authenticated: true, username: '' };
+    return { firstRun: false, authenticated: true };
   }
   return readJson<WebSession>(await fetch('/api/session'));
 }

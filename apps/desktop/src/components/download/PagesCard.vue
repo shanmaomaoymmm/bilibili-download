@@ -153,4 +153,22 @@ function codecOpts(p: Page) {
 @media (max-width: 900px) {
   .select-sm { max-width: none; }
 }
+
+@media (max-width: 720px) {
+  // 单页信息流：取消分 P 卡片内部滚动，让列表自然展开由外层页面滚动。
+  .pages-list { max-height: none; overflow: visible; padding: 0 12px 8px; }
+  .card-head { flex-wrap: wrap; }
+  .head-actions { flex-wrap: wrap; gap: 8px; }
+  .page-item { gap: 10px; }
+  .page-no { min-width: 28px; }
+  // 与投稿列表一致：两列放下拉，下载按钮独占整行，避免窄屏重叠。
+  .page-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 10px 0 0;
+  }
+  .select-sm { min-width: 0; max-width: none; }
+  .page-download { grid-column: 1 / -1; width: 100%; }
+}
 </style>

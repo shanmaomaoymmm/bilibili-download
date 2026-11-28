@@ -273,4 +273,20 @@ const codecOpts = computed(() => [
 @media (max-width: 900px) {
   .select-sm, .page-menu { max-width: none; }
 }
+
+@media (max-width: 720px) {
+  .item-top { gap: 10px; }
+  // 用两列网格替代 flex：下拉各占半行，下载按钮独占整行；
+  // 有多 P 时「分 P」下拉自动落到第二行，绝不与其它控件叠在一起。
+  .item-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 10px 0 0;
+  }
+  .select-sm, .page-menu { min-width: 0; max-width: none; }
+  .item-download { grid-column: 1 / -1; width: 100%; }
+  // 分 P 弹层按视口收敛，避免在窄屏上横向溢出。
+  .page-popover { min-width: 190px; max-width: calc(100vw - 48px); }
+}
 </style>

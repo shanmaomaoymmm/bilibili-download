@@ -71,6 +71,17 @@ pub fn revoke_credential(prefix: &str) -> Result<StoredCredential> {
     Ok(removed)
 }
 
+/// 删除全部已注册通行密钥（重置 Web 登录账户时一并调用）。
+/// 直接移除凭据文件，避免留下空文件或残留条目。
+pub fn clear_credentials() -> Result<usize> {
+    let count = load_store()?.credentials.len();
+    let path = webauthn_file();
+    if path.is_file() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(count)
+}
+
 /// 保存新凭据；相同 credential id 会覆盖，避免重复注册。
 pub fn add_credential(credential: Credential, label: String) -> Result<StoredCredential> {
     let id = base64::Engine::encode(

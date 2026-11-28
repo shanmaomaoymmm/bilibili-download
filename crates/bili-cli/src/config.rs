@@ -45,6 +45,21 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
     actual == expected
 }
 
+/// 是否已完成 Web 远程账户初始化：用户名与密码哈希必须同时存在。
+pub fn has_web_credentials(cfg: &Config) -> bool {
+    !cfg.web_username.trim().is_empty() && !cfg.web_password_hash.is_empty()
+}
+
+/// 清空 Web 登录账户，恢复到首次访问时由浏览器设置用户名密码的状态。
+/// 不改动端口等其它配置；关闭开关避免下次启动 GUI 时自动拉起未初始化的服务。
+pub fn reset_web_credentials() -> Result<()> {
+    let mut cfg = load_config()?;
+    cfg.web_username.clear();
+    cfg.web_password_hash.clear();
+    cfg.web_remote = false;
+    save_config(&cfg)
+}
+
 pub fn load_config() -> Result<Config> {
     ensure_layout()?;
     let path = config_file();
@@ -96,9 +111,8 @@ pub fn load_config() -> Result<Config> {
             cfg.web_port = v as u16;
         }
         if let Some(v) = value.get("webUsername").and_then(|v| v.as_str()) {
-            if !v.trim().is_empty() {
-                cfg.web_username = v.into();
-            }
+            // 空字符串是有效的「未设置」状态，不能被默认值覆盖回 admin。
+            cfg.web_username = v.trim().into();
         }
         if let Some(v) = value.get("webPasswordHash").and_then(|v| v.as_str()) {
             cfg.web_password_hash = v.into();

@@ -2,7 +2,7 @@ use anyhow::{anyhow, Result};
 use bili_cli::api::BiliApi;
 use bili_cli::auth::{authenticate, clear_cookies, create_qr_login, get_login_state, load_cookies, poll_qr_login};
 use bili_cli::codec::{codecs_from_value, parse_codecs};
-use bili_cli::config::{config_json, load_config, set_config};
+use bili_cli::config::{config_json, load_config, reset_web_credentials, set_config};
 use bili_cli::download::run_download;
 use bili_cli::inspect::{cover_display, inspect, inspect_items};
 use bili_cli::paths::{resolve_path, tmp_dir};
@@ -63,6 +63,8 @@ enum Commands {
     Config { key: Option<String>, values: Vec<String> },
     /// 管理 WebAuthn 通行密钥：webauthn list / webauthn revoke <id前缀>。
     Webauthn { action: String, arg: Option<String> },
+    /// 重置 Web 远程账户：web-remote reset（清空用户名、密码与全部通行密钥）。
+    WebRemote { action: String },
     /// 内部命令：给 Tauri 下载封面图到本地缓存。
     Cover { url: String, dest: String },
 }
@@ -202,6 +204,20 @@ async fn run() -> Result<()> {
                     }
                 }
                 _ => return Err(anyhow!("用法：webauthn list | webauthn revoke <id前缀>")),
+            }
+        }
+        Commands::WebRemote { action } => {
+            match action.as_str() {
+                "reset" => {
+                    let removed = bili_cli::webauthn::clear_credentials()?;
+                    reset_web_credentials()?;
+                    if cli.json {
+                        reporter.emit(json!({ "type": "web-remote-reset", "credentialsRemoved": removed }));
+                    } else {
+                        reporter.success(format!("已重置 Web 远程账户，清除 {removed} 个通行密钥"));
+                    }
+                }
+                _ => return Err(anyhow!("用法：web-remote reset")),
             }
         }
         Commands::Cover { url, dest } => {

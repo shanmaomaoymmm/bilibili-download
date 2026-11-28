@@ -131,3 +131,15 @@
   .workspace { grid-template-columns: 1fr; }
   .col.side { display: flex; flex-direction: column; }
 }
+
+// 手机端统一为单页信息流：取消卡片内滚动与固定高度，由外层内容区统一滚动。
+@media (max-width: 720px) {
+  .page { min-height: 0; }
+  .page.download-page {
+    height: auto;
+    overflow: visible;
+  }
+  .workspace { display: block; }
+  .workspace.single .hero-body { min-height: 0; }
+  .col { gap: 12px; }
+}

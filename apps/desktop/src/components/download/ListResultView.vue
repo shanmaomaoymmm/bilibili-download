@@ -89,4 +89,19 @@ const unitLabel = computed(() =>
   .result-side { height: auto; }
   .result-side .batch-card { flex: none; }
 }
+
+@media (max-width: 720px) {
+  // 手机端改为单列信息流：批量操作置于列表上方，卡片内不再滚动。
+  .result-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+  }
+  .result-side { order: -1; }
+  .list-card { min-width: 0; }
+  .list-body { overflow: visible; padding: 0 12px 8px; }
+  .card-head { flex-wrap: wrap; }
+  .head-actions { flex-wrap: wrap; gap: 8px; }
+}
 </style>
