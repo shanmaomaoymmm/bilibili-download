@@ -72,7 +72,7 @@ const ARCH_CONFIG = {
   },
   loongarch64: {
     triple: 'loongarch64-unknown-linux-gnu',
-    // Debian trixie 官方源无 loong64 索引，GUI 依赖从官方 pool 下载后解压到独立 sysroot
+    // Debian trixie 源无 loong64 索引，GUI 依赖由 sid loong64 源解析后解压到独立 sysroot
     pkgConfigDir: `${process.env.HOME}/loong64-sysroot/usr/lib/loongarch64-linux-gnu/pkgconfig:${process.env.HOME}/loong64-sysroot/usr/share/pkgconfig`,
     sysroot: `${process.env.HOME}/loong64-sysroot`,
     cc: 'loongarch64-linux-gnu-gcc', cxx: 'loongarch64-linux-gnu-g++',
@@ -194,6 +194,13 @@ function buildTgz(stage, runtime, cfg, arch) {
   const portable = path.join(stage, `bili-dl_${VERSION}_linux_${arch}`);
   cpSync(runtime, portable, { recursive: true, dereference: true });
   const guiSrc = path.join(ROOT, 'target', cfg.triple, 'release', GUI_NAME);
+  if (!existsSync(guiSrc)) {
+    // loongarch64 不走 tauri-bundler（它不认该 triple），GUI 需直接 cargo 构建。
+    // 用带 flite 链接参数的 crossEnv，确保 webkit 依赖链的间接符号能解析。
+    log(`GUI 未构建，直接 cargo 构建: ${cfg.triple}`);
+    run('cargo', ['build', '-p', 'bili-desktop', '--release', '--target', cfg.triple],
+      { env: crossEnv(cfg) });
+  }
   if (!existsSync(guiSrc)) throw new Error(`找不到 GUI 可执行文件: ${guiSrc}`);
   copyFileSync(guiSrc, path.join(portable, GUI_NAME));
   chmodSync(path.join(portable, GUI_NAME), 0o755);

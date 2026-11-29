@@ -1,101 +1,101 @@
 #!/usr/bin/env bash
-# 构建 loongarch64 交叉编译 sysroot。
+# 构建 loongarch64 交叉编译 sysroot（供 tauri/cargo 交叉编译 bili-desktop）。
 #
-# Debian trixie 官方源没有 loong64 的 Packages 索引，apt 无法交叉安装 GUI 依赖；
-# 而 mirrors.loong64.com 速度极慢。本脚本改为：从 deb.debian.org 官方 pool 直接
-# 下载所需 .deb（速度快），dpkg-deb -x 解压到独立 sysroot，再用 pkg-config 的
-# PKG_CONFIG_SYSROOT_DIR 指向它。
+# Debian trixie 的 amd64 源没有 loong64 的 Packages 索引，但 sid 源有
+# （dists/sid/main/binary-loong64/Packages）。本脚本：
+#   1) 用 sid loong64 源 + apt-get download 拉取 webkit2gtk 的整棵依赖树（含 .pc 和 .so）；
+#   2) 全部 dpkg-deb -x 解压到独立 sysroot（不污染宿主 multiarch）；
+#   3) 补 flite（webkit 的 TTS 依赖，apt 依赖树未列出）与 ALSA（flite 依赖）；
+#   4) 修复 flite 的 SONAME 链接（Debian 包实体为 .so.2.2，webkit 引用 .so.1）
+#      以及 libc.so 链接脚本为相对路径。
 #
-# 用法：在 WSL（Debian trixie）里执行  bash scripts/setup-loong-sysroot.sh
-# 前置：sudo apt install gcc-loongarch64-linux-gnu g++-loongarch64-linux-gnu
-#       rustup target add loongarch64-unknown-linux-gnu
+# 全程不安装任何 loong64 包到宿主 dpkg 数据库，规避 multiarch 的 Breaks 冲突。
+# 用法：在镜像构建阶段（有网络）执行  bash /opt/setup-loong-sysroot.sh
 set -uo pipefail
 
 SYSROOT="$HOME/loong64-sysroot"
-CACHE="$HOME/loong-debs"
-POOL="https://deb.debian.org/debian/pool/main"
-LOONG_POOL="https://mirrors.loong64.com/debian/pool/main"
+CACHE="$HOME/loong-debs-sid"
+D="$SYSROOT/usr/lib/loongarch64-linux-gnu"
+SID="https://mirrors.ustc.edu.cn/debian"
+POOL="$SID/pool/main"
 
 mkdir -p "$SYSROOT" "$CACHE"
 
-echo "=== 下载并解压源码包目录下的所有 loong64 .deb ==="
-# 参数：pool 路径（如 libs/libsoup3）；用 $2 可指定备用源（官方 pool 无 loong64 包时）
-fetch() {
-  local path="$1" base="$POOL" html names name dst
-  html=$(curl -sL --max-time 60 "$base/$path/" 2>/dev/null)
-  names=$(echo "$html" | grep -oE 'href="[^"]+_loong64\.deb"' | sed 's/href="//;s/"//' | grep -vE 'dbgsym|-tests|_gir' | sort -u)
-  if [ -z "$names" ]; then
-    base="$LOONG_POOL"
-    html=$(curl -sL --max-time 120 "$base/$path/" 2>/dev/null)
-    names=$(echo "$html" | grep -oE 'href="[^"]+_loong64\.deb"' | sed 's/href="//;s/"//' | grep -vE 'dbgsym|-tests|_gir' | sort -u)
-  fi
-  [ -z "$names" ] && { echo "  [跳过] $path（无 loong64 包）"; return; }
-  echo "$names" | while read -r name; do
-    [ -z "$name" ] && continue
-    dst="$CACHE/$name"
-    [ -s "$dst" ] || curl -sL -C - --max-time 300 --retry 3 -o "$dst" "$base/$path/$name"
-    dpkg-deb -x "$dst" "$SYSROOT" 2>/dev/null && echo "  $name"
+echo "=== 1. 配置 sid loong64 源 ==="
+echo "deb [arch=loong64] $SID sid main" > /etc/apt/sources.list.d/loong64-sid.list
+dpkg --add-architecture loong64
+apt-get update -o Acquire::Retries=5
+
+echo "=== 2. 解析 webkit2gtk 依赖闭包 ==="
+apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
+  --no-breaks --no-replaces --no-enhances \
+  libwebkit2gtk-4.1-0:loong64 libjavascriptcoregtk-4.1-0:loong64 \
+  libwebkit2gtk-4.1-dev:loong64 libjavascriptcoregtk-4.1-dev:loong64 \
+  2>/dev/null | grep -E '^\w' | sed 's/:loong64//' | sort -u > /tmp/loong-pkglist.txt
+echo "候选包数: $(wc -l < /tmp/loong-pkglist.txt)"
+
+echo "=== 3. 逐个下载 loong64 .deb（跳过冲突/架构无关包）==="
+cd "$CACHE"
+n=0
+while read -r pkg; do
+  [ -z "$pkg" ] && continue
+  # 这些由交叉工具链 sysroot 提供；从 Debian 下载会与宿主 multiarch 冲突或无用。
+  case "$pkg" in
+    libc6|libc6-dev|libgcc-s1|libstdc++6|libatomic1|libssl3*|libgnutls*) continue ;;
+  esac
+  apt-get download "${pkg}:loong64" >/dev/null 2>&1 && n=$((n+1))
+done < /tmp/loong-pkglist.txt
+echo "下载成功: $n 个"
+
+echo "=== 4. 补 flite 与 ALSA（webkit DT_NEEDED 需要，但不在 apt 依赖树中）==="
+# flite：webkit 的语音合成后端；ALSA：flite.so 依赖 libasound.so.2。
+# soname 为 .so.2.2，而 webkit 引用 .so.1，第 6 步统一修复。
+fetch_pool() {
+  local path="$1" name html
+  html=$(curl -sL --max-time 60 "$POOL/$path/")
+  for name in $(echo "$html" | grep -oE "href=\"[^\"]+_loong64\.deb\"" \
+      | sed 's/href="//;s/"//' | grep -E "(libflite1|flite1-dev|libasound2t64|libasound2-dev|libatopology2t64)" | sort -u); do
+    [ -s "$CACHE/$name" ] || curl -sL --max-time 300 --retry 3 -o "$CACHE/$name" "$POOL/$path/$name"
   done
 }
+fetch_pool f/flite
+fetch_pool a/alsa-lib
 
-# GUI 依赖闭包（路径为 Debian pool 的 <段>/<源码包>）
-for src in \
-  libs/libwebkit2gtk libs/libayatana-appindicator3 libr/librsvg \
-  g/glib2.0 a/atk1.0 a/at-spi2-core d/dbus g/gtk+3.0 p/pango1.0 f/fontconfig \
-  f/freetype c/cairo g/gdk-pixbuf g/glycin l/libpng1.6 j/jpeg-xl l/libjpeg-turbo \
-  l/libwebp l/libtiff l/libavif d/dav1d a/aom s/svt-av1 l/libgav1 \
-  l/libx11 libx/libxcb libx/libxext libx/libxrender libx/libxft libx/libxi \
-  libx/libxres libx/libxtst libx/libxrandr libx/libxcomposite libx/libxdamage \
-  libx/libxfixes libx/libxcursor libx/libxinerama libx/libxscrnsaver \
-  libx/libxxf86vm libx/libxv libx/libxkbcommon libx/libxshmfence libx/libxau \
-  libx/libxdmcp w/wayland libe/libepoxy libc/libcloudproviders \
-  l/libsecret libs/libseccomp libs/libselinux p/pcre2 f/fribidi g/graphite2 \
-  i/icu l/libffi l/libidn2 l/libtasn1 l/libthai l/libunistring libd/libdatrie \
-  l/libgcrypt20 libg/libgpg-error e/e2fsprogs m/mit-krb5 o/openssl \
-  l/libxml2 libx/libxslt libd/libdrm l/libmount u/util-linux l/libnl-3.0 \
-  l/libcap2 h/hidapi libi/libidn2 libe/libevdev e/enchant libm/libmanette \
-  libu/libunistring n/nghttp2 g/glibc l/libseccomp l/libpsl; do
-  fetch "$src"
+echo "=== 5. 全部解压到 sysroot ==="
+u=0
+for deb in "$CACHE"/*_loong64.deb; do
+  [ -f "$deb" ] || continue
+  dpkg-deb -x "$deb" "$SYSROOT" 2>/dev/null && u=$((u+1))
 done
+echo "解压: $u 个"
 
-# libsoup3 官方 pool 无 loong64 包，从 loong64 源单独取（包小，慢但可接受）
-for deb in libsoup-3.0-0_3.6.5-3_loong64.deb libsoup-3.0-dev_3.6.5-3_loong64.deb; do
-  dst="$CACHE/$deb"
-  [ -s "$dst" ] || curl -sL -C - --max-time 300 --retry 3 -o "$dst" "$LOONG_POOL/libs/libsoup3/$deb"
-  dpkg-deb -x "$dst" "$SYSROOT" 2>/dev/null && echo "  $deb"
-done
-
-echo "=== 统一 webkit 到 2.52.6（loong64 原生完整版，避免混用 2.54.3 残缺库）==="
-D="$SYSROOT/usr/lib/loongarch64-linux-gnu"
-for deb in libwebkit2gtk-4.1-dev_2.52.6-1_loong64.deb \
-           libjavascriptcoregtk-4.1-dev_2.52.6-1_loong64.deb \
-           libwebkit2gtk-4.1-0_2.52.6-1_loong64.deb \
-           libjavascriptcoregtk-4.1-0_2.52.6-1_loong64.deb; do
-  [ -f "$CACHE/$deb" ] && dpkg-deb -x "$CACHE/$deb" "$SYSROOT" 2>/dev/null
-done
-rm -f "$D/libwebkit2gtk-4.1.so.0.24.6" "$D/libjavascriptcoregtk-4.1.so.0.11.10"
-ln -sfn libwebkit2gtk-4.1.so.0.21.10 "$D/libwebkit2gtk-4.1.so.0"
-ln -sfn libjavascriptcoregtk-4.1.so.0.10.14 "$D/libjavascriptcoregtk-4.1.so.0"
-ln -sfn libwebkit2gtk-4.1.so.0 "$D/libwebkit2gtk-4.1.so"
-ln -sfn libjavascriptcoregtk-4.1.so.0 "$D/libjavascriptcoregtk-4.1.so"
-
-echo "=== 修复 libc.so 链接脚本为相对路径（脚本内绝对路径会指向工具链旧 libc）==="
+echo "=== 6. 修复 SONAME 链接与 libc.so ==="
+(cd "$D"
+# flite 实体为 libflite*.so.2.2，webkit 引用 .so.1，链接器 -l 需要 .so。
+for f in libflite*.so.2.2; do
+  [ -f "$f" ] || continue
+  ln -sfn "$f" "${f%.2.2}.1"
+  ln -sfn "$f" "${f%.so.2.2}.so"
+done)
 cat > "$D/libc.so" <<'EOF'
 /* GNU ld script */
 OUTPUT_FORMAT(elf64-loongarch)
 GROUP ( libc.so.6 libc_nonshared.a AS_NEEDED ( ld-linux-loongarch-lp64d.so.1 ) )
 EOF
 
-echo "=== 修复 flite 符号链接（Debian 包 SONAME 与实际文件版本不一致）==="
-(cd "$D"
-for f in libflite*.so.2.2; do
-  [ -f "$f" ] || continue
-  ln -sfn "$f" "${f%.2.2}.1"
-done)
-
-echo "=== 校验 ==="
-PKG_CONFIG_ALLOW_CROSS=1 \
-PKG_CONFIG_PATH="$D/pkgconfig:$SYSROOT/usr/share/pkgconfig" \
-PKG_CONFIG_SYSROOT_DIR="$SYSROOT" \
-  pkg-config --modversion webkit2gtk-4.1 2>&1 || echo "pkg-config FAILED"
+echo "=== 7. 校验 ==="
+export PKG_CONFIG_ALLOW_CROSS=1
+export PKG_CONFIG_PATH="$D/pkgconfig:$SYSROOT/usr/share/pkgconfig"
+export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
+pkg-config --modversion webkit2gtk-4.1 2>&1 || echo "pkg-config FAILED"
+miss=0
+for lib in $(loongarch64-linux-gnu-readelf -d "$D/libwebkit2gtk-4.1.so.0" 2>/dev/null \
+    | grep NEEDED | sed 's/.*\[\(.*\)\]/\1/'); do
+  found=0
+  for dd in "$D" /usr/lib/loongarch64-linux-gnu /usr/loongarch64-linux-gnu/lib; do
+    for f in "$dd/$lib" "$dd/$lib."*; do [ -e "$f" ] && found=1 && break 2; done
+  done
+  [ "$found" -eq 0 ] && { echo "MISSING: $lib"; miss=$((miss+1)); }
+done
+echo "DT_NEEDED 缺失数: $miss（libstdc++/libgcc_s 由工具链提供，可忽略）"
 echo "=== sysroot 就绪：$SYSROOT ==="

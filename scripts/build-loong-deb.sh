@@ -10,7 +10,10 @@ DEB_ARCH=loong64
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
 REL="$ROOT/releases"
-STAGE="$REL/.loong-deb-stage"
+# 构建暂存目录必须放在真正的 Linux 文件系统上：/work 若为 Windows/NTFS 挂载，
+# 目录权限恒为 777 且 chmod 无效，dpkg-deb 会拒绝（control dir bad permissions）。
+# 用 /tmp（容器内 ext4）组装，最后把 deb 拷回 releases。
+STAGE="${BUILD_STAGE:-/tmp}/.loong-deb-stage"
 TGZ="$REL/bili-dl_${VERSION}_linux_${ARCH}_portable.tar.gz"
 APPDIR="Bilibili Downloader"
 
@@ -49,7 +52,12 @@ EOF
 (cd "$DEBROOT" && find usr -type f -exec md5sum {} \; > DEBIAN/md5sums)
 
 echo "=== 构建 deb ==="
+# /work 从 Windows/NTFS 挂载时目录权限是 777，dpkg-deb 要求 DEBIAN 在 0755~0775。
+chmod 755 "$DEBROOT" "$DEBROOT/DEBIAN"
 DEBOUT="$REL/bili-dl_${VERSION}_linux_${ARCH}_setup.deb"
-dpkg-deb --root-owner-group -b "$DEBROOT" "$DEBOUT"
+if ! dpkg-deb --root-owner-group -b "$DEBROOT" "$DEBOUT"; then
+  echo "dpkg-deb 构建失败" >&2
+  exit 1
+fi
 rm -rf "$STAGE"
 echo "完成: $DEBOUT ($(dpkg-deb -f "$DEBOUT" Architecture))"

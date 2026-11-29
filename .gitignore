@@ -27,6 +27,7 @@ cookies.json
 *.pem
 .env
 .env.*
+scripts/container/wsl-builder.config.json
 
 # tests and fixtures are NOT committed
 tests/

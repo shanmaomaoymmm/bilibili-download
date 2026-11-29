@@ -76,6 +76,22 @@ x86 / arm64 构建需要对应的 MSVC 链接工具链。arm64 还需安装 **MS
 
 > 绿色版的 `data\`、`download\` 都写在解压目录；安装版写在 `%LOCALAPPDATA%\Bilibili Downloader\`。`pnpm package` 会生成每轮独立的 `.stage-*` 临时目录，验证无误后可手动删除。
 
+### Linux 多架构包
+
+```bash
+# Windows：创建专用 WSL + 容器内打包（推荐）
+powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1
+
+# Linux / WSL：全流程（建镜像 + 打全部架构）
+bash scripts/container/build.sh
+bash scripts/container/build.sh --arch arm64    # 只打指定架构
+bash scripts/container/build.sh --package-only  # 跳过建镜像，直接打包
+```
+
+产出 6 个架构：`x64` / `i386` / `arm64` / `armhf` / `riscv64` / `loongarch64`，每个包包含 GUI、Rust CLI 与 Web 前端，目标机无需 Node.js。方案通过容器隔离各架构的 GUI dev 依赖，打包时断网、不依赖 Docker Hub，镜像由脚本在本地自构建（不分发）。loongarch64 不生成 rpm。
+
+完整设计、镜像分层、依赖来源与排障见 [`docs/LINUX-PACKAGE.md`](docs/LINUX-PACKAGE.md)。
+
 ## 依赖
 
 - Node.js ≥ 20、pnpm ≥ 10（仓库锁定 `packageManager: pnpm@12.23.0`）——**仅源码构建/开发需要**，发布包不需要
@@ -233,6 +249,7 @@ crates/bili-core/  Rust 下载引擎（分片下载 / 校验 / FFmpeg 合成）
 apps/desktop/      Tauri + Vue 图形界面（已实现，见 docs/GUI-DESIGN.md）
 docs/DESIGN.md     CLI / core 设计文档与踩坑记录
 docs/GUI-DESIGN.md 桌面端架构、登录、SQLite、三类解析与样式体系
+docs/LINUX-PACKAGE.md Linux 多架构容器化打包（镜像分层、离线构建、loongarch64）
 data/              运行时配置、Cookie、状态、临时文件（不提交）
 download/          默认成品目录（不提交）
 tests/             测试用例（不提交）

@@ -1,0 +1,86 @@
+# 共享基础镜像：交叉工具链 + Rust + Node + 依赖缓存。
+# 基础 rootfs 由 build.sh 用 USTC 源 debootstrap 后 docker import 得到（不依赖 Docker Hub）。
+ARG ROOTFS_IMAGE=bili-dl-rootfs:local
+FROM ${ROOTFS_IMAGE}
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    CARGO_HOME=/root/.cargo \
+    RUSTUP_HOME=/root/.rustup \
+    PNPM_HOME=/root/.local/share/pnpm \
+    RUSTUP_DIST_SERVER=https://mirrors.ustc.edu.cn/rust-static \
+    RUSTUP_UPDATE_ROOT=https://mirrors.ustc.edu.cn/rust-static/rustup \
+    npm_config_registry=https://registry.npmmirror.com
+
+# 基础系统 + 打包工具。多架构 dev 包不在这里装（放架构层），避免 /usr/share 冲突。
+RUN set -eux; \
+    rm -f /etc/apt/sources.list; \
+    printf 'Types: deb\nURIs: https://mirrors.ustc.edu.cn/debian\nSuites: trixie\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' \
+      > /etc/apt/sources.list.d/debian.sources; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates curl git build-essential pkg-config \
+      make binutils xz-utils zip unzip \
+      tar dpkg-dev rpm \
+      python3 perl \
+    ; \
+    rm -rf /var/lib/apt/lists/*
+
+# 五套交叉 gcc/g++（host 工具，互不冲突）+ 各自的 cross libc 头文件。
+# loong64 官方 apt 无索引，其编译器在架构层用独立方式处理。
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      gcc-i686-linux-gnu g++-i686-linux-gnu \
+      gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
+      gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
+      gcc-riscv64-linux-gnu g++-riscv64-linux-gnu \
+      gcc-loongarch64-linux-gnu g++-loongarch64-linux-gnu \
+      libssl-dev pkg-config \
+    ; \
+    rm -rf /var/lib/apt/lists/*
+
+# Node 20 + pnpm（trixie 自带 nodejs 20，无需 NodeSource）。
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends nodejs npm; \
+    npm install -g pnpm; \
+    rm -rf /var/lib/apt/lists/* /root/.npm
+
+# Rust 1.100.1 + 6 个 target，全部走 USTC rustup 镜像。
+# crates.io 也指向 USTC sparse 镜像，避免容器内直连官方源超时。
+RUN set -eux; \
+    mkdir -p /root/.cargo; \
+    printf '[source.crates-io]\nreplace-with = "ustc"\n[source.ustc]\nregistry = "sparse+https://mirrors.ustc.edu.cn/crates.io-index/"\n[net]\ngit-fetch-with-cli = true\n' \
+      > /root/.cargo/config.toml; \
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --profile minimal --default-toolchain 1.100.1; \
+    . /root/.cargo/env; \
+    for t in \
+      x86_64-unknown-linux-gnu \
+      i686-unknown-linux-gnu \
+      aarch64-unknown-linux-gnu \
+      armv7-unknown-linux-gnueabihf \
+      riscv64gc-unknown-linux-gnu \
+      loongarch64-unknown-linux-gnu; do \
+      rustup target add "$t"; \
+    done
+
+# 依赖缓存：cargo registry + pnpm store。改代码不触发重建，改 lockfile 才触发。
+WORKDIR /tmp/warm
+COPY Cargo.toml Cargo.lock /tmp/warm/
+COPY crates /tmp/warm/crates
+COPY packages/native /tmp/warm/packages/native
+COPY apps/desktop/src-tauri /tmp/warm/apps/desktop/src-tauri
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml /tmp/warm/
+COPY apps/desktop/package.json /tmp/warm/apps/desktop/
+COPY packages/cli/package.json /tmp/warm/packages/cli/
+COPY packages/core/package.json /tmp/warm/packages/core/
+COPY packages/native/package.json /tmp/warm/packages/native/
+RUN set -eux; \
+    . /root/.cargo/env; \
+    cargo fetch --locked; \
+    pnpm fetch; \
+    rm -rf /tmp/warm
+
+WORKDIR /
