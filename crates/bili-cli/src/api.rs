@@ -233,8 +233,14 @@ impl BiliApi {
     pub async fn play_url(&self, bvid: &str, cid: u64, choice: &QualityChoice, codecs: &[String]) -> Result<PlayUrlInfo> {
         let wanted = crate::quality::candidates(choice);
         let req_qn = if wanted.is_empty() { 127 } else { wanted.iter().copied().max().unwrap_or(120).max(120) };
+        // 没有 ffmpeg 的宿主（鸿蒙端）强制走 B 站合流 MP4：fnval=0 只返回 durl，
+        // 不返回 dash，因此下载链路不会进入音视频分离与合成。
+        let force_merged = std::env::var("BILI_FORCE_MERGED_MP4")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        let fnval = if force_merged { 0 } else { 4048 };
         let url = format!(
-            "https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={cid}&qn={req_qn}&fnval=4048&fnver=0&fourk=1"
+            "https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={cid}&qn={req_qn}&fnval={fnval}&fnver=0&fourk=1"
         );
         let headers = self.http.auth_headers(&self.cookies, Some(&format!("https://www.bilibili.com/video/{bvid}/")));
         let r = self.http.get_json(&url, &header_pairs(&headers)).await?;

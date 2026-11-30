@@ -1,6 +1,7 @@
 use crate::types::{DownloadItemEvent, DownloadPlanItem, DownloadProgressEvent};
 use serde_json::{json, Value};
 use std::io::{self, Write};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Level {
@@ -24,14 +25,25 @@ impl Level {
 #[derive(Clone)]
 pub struct Reporter {
     pub json: bool,
+    /// 进程内调用时把 NDJSON 事件交给宿主，而不是写到 stdout。
+    sink: Option<Arc<dyn Fn(Value) + Send + Sync>>,
 }
 
 impl Reporter {
     pub fn new(json: bool) -> Self {
-        Self { json }
+        Self { json, sink: None }
+    }
+
+    /// 构造一个把事件转发给宿主的 Reporter。json 参数保留给 log/data 的分支语义。
+    pub fn with_sink(json: bool, sink: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
+        Self { json, sink: Some(sink) }
     }
 
     pub fn emit(&self, value: Value) {
+        if let Some(sink) = &self.sink {
+            sink(value);
+            return;
+        }
         let mut out = io::stdout().lock();
         let _ = serde_json::to_writer(&mut out, &value);
         let _ = out.write_all(b"\n");

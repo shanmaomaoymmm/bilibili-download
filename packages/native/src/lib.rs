@@ -1,10 +1,12 @@
 #![deny(clippy::all)]
 
-use napi::bindgen_prelude::*;
-use napi_derive::napi;
-use std::sync::Arc;
+use napi_derive_ohos::napi;
+use napi_ohos::bindgen_prelude::*;
+use std::sync::{Arc, Mutex, OnceLock};
 
+use bili_cli::web::NativeRuntime;
 use bili_core::{download, mux, sha256_file, DownloadOptions, MuxOptions};
+use serde_json::Value;
 
 #[napi(object)]
 pub struct JsDownloadRequest {
@@ -106,4 +108,70 @@ pub async fn file_sha256(path: String) -> Result<String> {
         Ok(Err(e)) => Err(Error::from_reason(format!("{:#}", e))),
         Err(e) => Err(Error::from_reason(format!("任务失败: {}", e))),
     }
+}
+
+// ---------------------------------------------------------------------------
+// HarmonyOS 进程内命令桥：桌面端同一份 Vue UI 的 invoke 命令直接走 Rust CLI 核心。
+// ---------------------------------------------------------------------------
+
+static RUNTIME: OnceLock<NativeRuntime> = OnceLock::new();
+static EVENT_RX: Mutex<Option<tokio::sync::broadcast::Receiver<String>>> = Mutex::new(None);
+
+fn cli_runtime() -> Result<&'static NativeRuntime> {
+    if let Some(runtime) = RUNTIME.get() {
+        return Ok(runtime);
+    }
+    let runtime = NativeRuntime::new()
+        .map_err(|e| Error::from_reason(format!("初始化 Rust 核心失败: {e:#}")))?;
+    let rx = runtime.subscribe();
+    let _ = RUNTIME.set(runtime);
+    *EVENT_RX
+        .lock()
+        .map_err(|e| Error::from_reason(format!("事件总线锁失败: {e}")))? = Some(rx);
+    Ok(RUNTIME.get().expect("runtime 刚写入"))
+}
+
+/// 宿主必须最先调用：把应用私有目录注入 Rust 侧，config/cookies/下载都写这里。
+#[napi]
+pub fn set_data_dir(path: String) -> Result<()> {
+    let dir = std::path::PathBuf::from(&path);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| Error::from_reason(format!("创建数据目录失败: {e}")))?;
+    // edition 2021 下 set_var 是安全 API；只在 App 启动时调用一次。
+    std::env::set_var("BILI_DATA_DIR", dir);
+    // 鸿蒙端已随包分发 LGPL FFmpeg 动态库，走 DASH + 进程内 stream-copy 合流。
+    std::env::set_var("BILI_FORCE_MERGED_MP4", "0");
+    Ok(())
+}
+
+/// 与桌面端 `window.__TAURI_INTERNALS__.invoke(cmd, args)` 同形。
+/// args 为 JSON 字符串，返回值也是 JSON 字符串（null 返回 "null"）。
+#[napi]
+pub async fn invoke(cmd: String, args_json: String) -> Result<String> {
+    let args: Value = serde_json::from_str(&args_json)
+        .map_err(|e| Error::from_reason(format!("参数不是合法 JSON: {e}")))?;
+    let value = cli_runtime()?
+        .invoke(&cmd, &args)
+        .await
+        .map_err(|e| Error::from_reason(format!("{cmd} 失败: {e:#}")))?;
+    Ok(value.to_string())
+}
+
+/// 进程内 CLI 通过 Reporter 产出的 NDJSON 事件，由前端轮询后转成 Tauri event。
+#[napi]
+pub fn take_events() -> Result<Vec<String>> {
+    let _ = cli_runtime()?;
+    let mut guard = EVENT_RX
+        .lock()
+        .map_err(|e| Error::from_reason(format!("事件总线锁失败: {e}")))?;
+    let mut events = Vec::new();
+    if let Some(rx) = guard.as_mut() {
+        loop {
+            match rx.try_recv() {
+                Ok(event) => events.push(event),
+                Err(_) => break,
+            }
+        }
+    }
+    Ok(events)
 }

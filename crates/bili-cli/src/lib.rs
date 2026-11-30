@@ -10,6 +10,7 @@ pub mod paths;
 pub mod quality;
 pub mod reporter;
 pub mod resolver;
+pub mod runtime;
 pub mod selection;
 pub mod types;
 pub mod web;

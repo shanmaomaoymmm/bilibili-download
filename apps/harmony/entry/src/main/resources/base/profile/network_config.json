@@ -1,0 +1,21 @@
+{
+  "network-security-config": {
+    "base-config": {
+      "cleartextTrafficPermitted": true
+    },
+    "domain-config": [
+      {
+        "domains": [
+          {
+            "name": "10.0.2.2",
+            "include-subdomains": false
+          }
+        ],
+        "cleartextTrafficPermitted": true
+      }
+    ],
+    "component-config": {
+      "ArkWeb": false
+    }
+  }
+}

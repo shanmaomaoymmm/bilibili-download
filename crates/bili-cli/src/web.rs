@@ -35,14 +35,15 @@ use std::path::{Component, Path as FsPath};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
+use tokio::task::JoinHandle;
 use webauthn_rs_core::proto::{PublicKeyCredential, RegisterPublicKeyCredential};
 
 const COOKIE_NAME: &str = "bili_dl_session";
 /// 浏览器凭据有效期：24 小时，超时需要重新登录。
 const SESSION_TTL_SECS: i64 = 24 * 60 * 60;
 
-struct WebState {
+pub(crate) struct WebState {
     /// 已登录浏览器会话令牌 → 过期时间戳（Unix 秒）。进程重启后失效，需重新登录。
     sessions: Mutex<HashMap<String, i64>>,
     /// WebAuthn 注册 ceremony 状态：state token → (序列化的 RegistrationState, 过期时间戳)。
@@ -88,6 +89,181 @@ impl WebState {
 }
 
 type SharedState = Arc<WebState>;
+
+/// 进程内宿主（鸿蒙 NAPI）复用的运行时。
+/// 与 Web 模式共用同一份命令分发与事件总线，但 `run_cli` 不再 spawn 子进程，
+/// 而是在当前进程调用 `runtime::run_with_args`，把 Reporter 的 NDJSON 转成 cli-line 事件。
+/// 进程内 Web 远程服务的生命周期句柄。
+/// `shutdown` 发出停止信号，`task` 用于避免重复启动。
+struct WebServerHandle {
+    shutdown: oneshot::Sender<()>,
+    task: JoinHandle<()>,
+}
+
+pub struct NativeRuntime {
+    state: SharedState,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+    web: Mutex<Option<WebServerHandle>>,
+}
+
+impl NativeRuntime {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            state: Arc::new(WebState::new()?),
+            cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            web: Mutex::new(None),
+        })
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<String> {
+        self.state.tx.subscribe()
+    }
+
+    pub async fn invoke(&self, cmd: &str, args: &Value) -> Result<Value> {
+        match cmd {
+            "run_cli" => self.run_cli_in_process(args),
+            "cancel_cli" => {
+                self.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(json!(true))
+            }
+            "cli_status" => {
+                let run_id = self.state.active_run.lock()
+                    .ok()
+                    .and_then(|g| g.clone())
+                    .unwrap_or_default();
+                Ok(json!({ "runId": run_id, "running": !run_id.is_empty() }))
+            }
+            "web_remote_start" => self.start_web().await,
+            "web_remote_stop" => self.stop_web(),
+            "web_remote_set_enabled" => {
+                let enabled = args.get("enabled").and_then(Value::as_bool)
+                    .ok_or_else(|| anyhow!("缺少参数 enabled"))?;
+                let mut cfg = load_config()?;
+                cfg.web_remote = enabled;
+                save_config(&cfg)?;
+                if enabled { self.start_web().await } else { self.stop_web() }
+            }
+            _ => dispatch(&self.state, cmd, args).await,
+        }
+    }
+
+    fn run_cli_in_process(&self, args: &Value) -> Result<Value> {
+        let cli_args = arg_strings(args, "args");
+        let run_id = args
+            .get("runId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+
+        if let Ok(mut active) = self.state.active_run.lock() {
+            if active.is_some() {
+                return Err(anyhow!("已有任务正在下载"));
+            }
+            *active = Some(run_id.clone());
+        }
+
+        self.cancelled.store(false, std::sync::atomic::Ordering::SeqCst);
+        let tx = self.state.tx.clone();
+        let active_run = self.state.active_run.clone();
+        let cancelled = self.cancelled.clone();
+        let rid = run_id.clone();
+
+        tokio::spawn(async move {
+            let tx_emit = tx.clone();
+            let emit = Arc::new(move |value: Value| {
+                let msg = json!({
+                    "event": "cli-line",
+                    "payload": { "run_id": rid, "line": value.to_string() },
+                });
+                let _ = tx_emit.send(msg.to_string());
+            });
+            let mut raw = vec!["bili-dl".to_string(), "--json".to_string()];
+            raw.extend(cli_args);
+            // 目前 download 层尚未接入 cancel token；取消仅置位，后续任务可据此中断。
+            let _ = cancelled.load(std::sync::atomic::Ordering::SeqCst);
+            let code = match crate::runtime::run_with_args(raw, Some(emit)).await {
+                Ok(_) => 0,
+                Err(e) => {
+                    let msg = json!({
+                        "event": "cli-line",
+                        "payload": {
+                            "run_id": run_id,
+                            "line": json!({ "type": "error", "message": format!("{e:#}") }).to_string(),
+                        },
+                    });
+                    let _ = tx.send(msg.to_string());
+                    1
+                }
+            };
+            if let Ok(mut active) = active_run.lock() {
+                if active.as_deref() == Some(run_id.as_str()) {
+                    *active = None;
+                }
+            }
+            let done = json!({
+                "event": "cli-done",
+                "payload": { "run_id": run_id, "code": code },
+            });
+            let _ = tx.send(done.to_string());
+        });
+
+        Ok(json!(null))
+    }
+
+    /// 进程内启动 Web 远程服务；与 CLI 的 `serve` 共用 WebState，
+    /// 因此命令行下载事件也能被局域网浏览器收到。
+    async fn start_web(&self) -> Result<Value> {
+        let cfg = load_config()?;
+        if let Some(guard) = self.web.lock().ok() {
+            if let Some(handle) = guard.as_ref() {
+                if !handle.task.is_finished() {
+                    let mut status = web_remote_status_json()?;
+                    if let Some(obj) = status.as_object_mut() {
+                        obj.insert("running".into(), json!(true));
+                        obj.insert("port".into(), json!(cfg.web_port));
+                    }
+                    return Ok(status);
+                }
+            }
+        }
+
+        // 先绑定端口，启动失败可以同步返回给前端，而不是静默丢弃任务。
+        let (listener, port) = bind_web_listener(cfg.web_port).await?;
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+        let state = self.state.clone();
+        let task = tokio::spawn(async move {
+            let shutdown = async move {
+                let _ = shutdown_rx.await;
+            };
+            if let Err(e) = serve_listener(listener, state, shutdown).await {
+                eprintln!("[bili-dl] Web 远程服务退出: {e:#}");
+            }
+        });
+        if let Ok(mut guard) = self.web.lock() {
+            *guard = Some(WebServerHandle { shutdown: shutdown_tx, task });
+        }
+
+        let mut status = web_remote_status_json()?;
+        if let Some(obj) = status.as_object_mut() {
+            obj.insert("running".into(), json!(true));
+            obj.insert("port".into(), json!(port));
+        }
+        Ok(status)
+    }
+
+    fn stop_web(&self) -> Result<Value> {
+        if let Ok(mut guard) = self.web.lock() {
+            if let Some(handle) = guard.take() {
+                let _ = handle.shutdown.send(());
+            }
+        }
+        let mut status = web_remote_status_json()?;
+        if let Some(obj) = status.as_object_mut() {
+            obj.insert("running".into(), json!(false));
+        }
+        Ok(status)
+    }
+}
 
 // ---------------------------------------------------------------------------
 // 鉴权辅助
@@ -1187,9 +1363,27 @@ fn parse_range(value: &str) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
+/// 绑定 Web 远程监听端口，返回实际使用的端口。
+pub async fn bind_web_listener(port: u16) -> Result<(TcpListener, u16)> {
+    let port = if port == 0 { DEFAULT_WEB_PORT } else { port };
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let listener = TcpListener::bind(addr).await?;
+    Ok((listener, port))
+}
+
 /// 启动 Web 远程服务，监听 0.0.0.0 方便手机在同一局域网访问。
 pub async fn serve(port: u16) -> Result<()> {
     let state = Arc::new(WebState::new()?);
+    let (listener, port) = bind_web_listener(port).await?;
+    println!("[bili-dl] Web 远程已启动：http://0.0.0.0:{port}");
+    serve_listener(listener, state, std::future::pending()).await
+}
+
+/// 使用给定 WebState 与关闭信号运行服务，供进程内宿主（鸿蒙 NAPI）复用。
+pub(crate) async fn serve_listener<F>(listener: TcpListener, state: SharedState, shutdown: F) -> Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
     let app = Router::new()
         .route("/api/session", get(session_handler))
         .route("/api/setup", post(setup_handler))
@@ -1208,10 +1402,8 @@ pub async fn serve(port: u16) -> Result<()> {
         .fallback(static_handler)
         .with_state(state);
 
-    let port = if port == 0 { DEFAULT_WEB_PORT } else { port };
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    let listener = TcpListener::bind(addr).await?;
-    println!("[bili-dl] Web 远程已启动：http://0.0.0.0:{port}");
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await?;
     Ok(())
 }

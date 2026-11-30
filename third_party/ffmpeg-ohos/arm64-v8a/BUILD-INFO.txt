@@ -1,0 +1,33 @@
+package : ffmpeg-n9.0-ohos-arm64-v8a
+library : FFmpeg n9.0 (commit d32b387), LGPL-2.1-or-later
+abi     : arm64-v8a
+target  : aarch64-linux-ohos / x86_64-linux-ohos (musl)
+
+components:
+  decoders : aac ac3 eac3 alac ape dca flac mp3 mp3float opus pcm_s16le pcm_s24le pcm_s32le wmav2 h264_oh hevc_oh h264 hevc png mjpeg srt subrip ass webvtt
+  encoders : aac alac flac libmp3lame opus pcm_s16le pcm_s24le h264_oh hevc_oh
+  muxers   : mp4 mov ipod mp3 flac wav matroska adts ogg opus mpegts flv
+  demuxers : mov matroska ogg flac ape dsf wav mp3 aac tta wv caf asf mpegts flv image2 srt ass webvtt
+  bsf      : aac_adtstoasc extract_extradata h264_mp4toannexb
+  parsers  : aac ac3 dca flac h264 hevc mpegaudio opus srt ass webvtt
+  notes    : MP3 编码走 libmp3lame（LGPL-2.1）；Opus 编码为 FFmpeg 原生实验性实现，需 strict_std_compliance=EXPERIMENTAL
+
+release_tag : v0.3.2
+release_notes: v0.3.2 · 字幕/libass + VideoPlan/PiP + 变速时间轴 + 合规重链接材料。
+
+files:
+  lib/libavcodec.so.63  sha256=027a80b682888f999d1200f6356063f292cd79456c2e312c1e19876c9f87f76b  size=6211656
+  lib/libavfilter.so.12  sha256=73b22318e07888dddeae0b7240a103edd8f9690ae2cf8bbf123d534242b16692  size=4271952
+  lib/libavformat.so.63  sha256=2efa2f013e3912022712a0291fd6b75b19eb2b07d9c353108ade71d0fd8b237c  size=4023016
+  lib/libavutil.so.61  sha256=048ca6a997e0fa39d63b2020d6371658e319f346528aa49b6dfdecb559e3f589  size=3630344
+  lib/libffz.so.1  sha256=7575db0cb5e965f621e333d24ae7e5bd18a65e75eff2af74c563a42b60f934aa  size=106744
+  lib/libmp3lame.so.0  sha256=966e6195e13763a4411fd2f465506756dc945ce473d05db6559d69fc0920a1db  size=336808
+  lib/libswresample.so.7  sha256=be9a1641dc7ab5a1d5ee52f00203d5bfe4fa9453ebfb08c6abc21eaf542fa23d  size=3093752
+  lib/libswscale.so.10  sha256=c0b208a17dade10ea5dcba54d8c178fb8d5f872bb026c6e9122e4dfb207c81f8  size=3930752
+
+notes:
+  * 链接时请使用带大版本号的文件名（SONAME 一致），不要改名成 libxxx.so
+  * 运行时把同名 .so 放到 HAP 的 libs/<abi>/ 目录
+  * 页对齐 16KB（PT_LOAD align = 0x4000）
+  * CMake：list(APPEND CMAKE_PREFIX_PATH <解压目录>) 后 find_package(ffmpeg_ohos REQUIRED)
+  * 许可证全文见 LICENSES/FFmpeg-LGPL-2.1.txt，声明见 NOTICE.md

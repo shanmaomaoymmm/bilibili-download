@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "BiliDL 鸿蒙远程客户端"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "BiliDL Web 远程界面"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "BiliDL"
+    }
+  ]
+}
