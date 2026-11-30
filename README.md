@@ -78,19 +78,64 @@ x86 / arm64 构建需要对应的 MSVC 链接工具链。arm64 还需安装 **MS
 
 ### Linux 多架构包
 
-```bash
-# Windows：创建专用 WSL + 容器内打包（推荐）
-powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1
+Windows 入口 `build.ps1` 同时支持 Windows PowerShell 5.1 与 PowerShell 7（`pwsh`）：
 
-# Linux / WSL：全流程（建镜像 + 打全部架构）
-bash scripts/container/build.sh
-bash scripts/container/build.sh --arch arm64    # 只打指定架构
-bash scripts/container/build.sh --package-only  # 跳过建镜像，直接打包
+```powershell
+# PowerShell 7（推荐，无需 -ExecutionPolicy）
+pwsh -File scripts/container/build.ps1
+pwsh -File scripts/container/build.ps1 -Arch x64 arm64 -Type deb tgz   # 空格分隔
+pwsh -File scripts/container/build.ps1 -Arch x64,arm64 -Type deb,tgz   # 逗号分隔
+pwsh -File scripts/container/build.ps1 -BuildJobs 4 -DownloadJobs 16   # 手动指定并发
+pwsh -File scripts/container/build.ps1 -BuildJobs auto -DownloadJobs auto  # 自动推导（默认）
+
+# Windows PowerShell 5.1
+powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1
+powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1 -Arch arm64 -Type tgz
 ```
 
-产出 6 个架构：`x64` / `i386` / `arm64` / `armhf` / `riscv64` / `loongarch64`，每个包包含 GUI、Rust CLI 与 Web 前端，目标机无需 Node.js。方案通过容器隔离各架构的 GUI dev 依赖，打包时断网、不依赖 Docker Hub，镜像由脚本在本地自构建（不分发）。loongarch64 不生成 rpm。
+Linux / WSL 直接运行 `build.sh`：
+
+```bash
+bash scripts/container/build.sh                          # 默认全部架构 + 全部包类型
+bash scripts/container/build.sh --arch x64 arm64         # 指定架构，空格/逗号分隔或重复传入
+bash scripts/container/build.sh --type deb tgz           # 指定包类型，空格/逗号分隔或重复传入
+bash scripts/container/build.sh --arch arm64 --type tgz  # 只打 arm64 便携版
+bash scripts/container/build.sh --build-jobs 4 --download-jobs 16  # 手动指定并发
+bash scripts/container/build.sh --images-only            # 只构建缺失镜像，不打包
+bash scripts/container/build.sh --network host           # 临时放行容器网络（默认 none）
+
+# 并发也可通过环境变量设置；未指定时自动推导（等价于 auto）
+BILI_BUILD_JOBS=4 BILI_DOWNLOAD_JOBS=16 bash scripts/container/build.sh
+```
+
+- `--arch` / `-A` 可选 `x64` / `i386` / `arm64` / `armhf` / `riscv64` / `loongarch64`，`--type` / `-T` 可选 `deb` / `rpm` / `tgz`（便携版 tar.gz）；两者都支持 `all`，默认全打。两边都支持空格分隔、逗号分隔或重复传入：Shell 如 `--arch x64 arm64` / `--arch x64,arm64` / `--arch x64 --arch arm64`，PowerShell 如 `-Arch x64 arm64` / `-Arch x64,arm64` / `-Arch x64 -Arch arm64`（PowerShell 参数由脚本手工解析，不受 `-File` 绑定限制）。loongarch64 的 deb/rpm 均由手工脚本从便携版 tar.gz 构造（rpm 使用 rpmbuild，BuildArch 为 loongarch64），六种架构现在都产出 deb / rpm / tar.gz。
+- 直接运行即可，不再需要显式设置 `--package-only`（旧参数会被忽略并提示）：工具或镜像缺失时才联网下载，已齐备时全流程可离线完成；无网络会给出明确提示。
+- `releases/` 中同名安装包**默认覆盖**，重复打包无需手动删除旧文件；构建前也会清理 tauri bundle 目录里的旧 deb/rpm，避免误取过期产物。
+- 旧的 `-Args @('--arch','arm64')` 转发方式仍可用，但现在有等价的 `-Arch` / `-Type` 专用参数。
+- 加速参数：`BILI_BUILD_JOBS`（同时构建的架构镜像数）和 `BILI_DOWNLOAD_JOBS`（单个镜像内并发下载线程数）；两边都支持正整数或 `auto`，优先级为命令行 > 环境变量 > 自动推导。未指定时自动推导：构建并发取 CPU 核数的一半（上限 4，并按约 4 GB/并发受内存限制，最少 1），下载线程取 CPU 核数 ×2（限制在 4～8，避免镜像站限流）。PowerShell 对应 `-BuildJobs` / `-B` 与 `-DownloadJobs` / `-D`，`build.sh` 对应 `--build-jobs` / `-B` 与 `--download-jobs` / `-D`。loongarch64 的 .deb 下载按 Size/SHA256 校验，单次构建内的重试/补漏会命中缓存，完成后清理，不在镜像中保留约 460 MB 的旧包。
+- 镜像源多候选自动探测（`scripts/container/lib/mirrors.sh`，USTC 已因整机 IP 403 降至末位兜底）：apt / loong64 索引 / `.deb` 候选顺序为清华 → 阿里云 → 北外 → 华为 → USTC；crates 候选为清华 → rsproxy → 阿里云 → 华为 → USTC；rustup 为 rsproxy → 官方源 → USTC。各类均可用 `BILI_APT_MIRROR` / `BILI_CARGO_REGISTRY` / `BILI_RUSTUP_SET` 覆盖首选源，探测到的第一个可达源才实际使用。镜像齐全时不会联网。
+- 容器脚本按用途整理在 `scripts/container/{linux,macos,lib}/`；根目录的 `build.sh` / `build.ps1` 保留为兼容转发，旧命令路径仍有效。
+
+产出 6 个架构：`x64` / `i386` / `arm64` / `armhf` / `riscv64` / `loongarch64`，每个包包含 GUI、Rust CLI 与 Web 前端，目标机无需 Node.js。方案通过容器隔离各架构的 GUI dev 依赖，打包时断网、不依赖 Docker Hub，镜像由脚本在本地按需自构建（不分发）。
 
 完整设计、镜像分层、依赖来源与排障见 [`docs/LINUX-PACKAGE.md`](docs/LINUX-PACKAGE.md)。
+
+### macOS 分发包（纯 Linux 容器交叉打包）
+
+```bash
+# Linux / WSL：容器内交叉编译 + 自签 + dmg/zip，默认三架构
+bash scripts/container/macos/build.sh
+bash scripts/container/macos/build.sh --arch arm64 --version 0.1.0
+bash scripts/container/macos/build.sh --dry-run
+```
+
+Windows 入口：
+
+```powershell
+pwsh -File scripts/container/macos/build.ps1 -Args @('--arch','arm64','x64')
+```
+
+产出 `bili-dl_<版本>_macos_{arm64,x64,universal}_setup.dmg` 与 `bili-dl_<版本>_macos_{arm64,x64,universal}_portable.zip`（dmg 不可用时降级为 portable zip），命名规则与 Win/Linux 同步；另有 `SHA256SUMS`、`BUILD_REPORT.md` 与安装说明。ad-hoc 签名，无需 Apple ID，首次打开右键「打开」→「仍要打开」。macOS 数据写在 `~/Library/Application Support/com.bilidler.qisato`，不写进已签名的 bundle。方案、约束与验收清单见 [`docs/MACOS-PACKAGE.md`](docs/MACOS-PACKAGE.md)。
 
 ## 依赖
 

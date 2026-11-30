@@ -168,6 +168,20 @@ function writeTauriConfig(stage, runtime, targets) {
 function buildDebRpm(stage, runtime, cfg, targets, env) {
   const config = writeTauriConfig(stage, runtime, targets);
   const configAbs = config.split(path.sep).join('/');
+  const bundleRoot = path.join(ROOT, 'target', cfg.triple, 'release', 'bundle');
+  // 构建前清掉同类型旧 bundle，避免 readdirSync 取到过期产物（同名包默认覆盖，
+  // 不保留旧副本）。必须放在 tauri build 之前，否则新产物也会被一起删掉。
+  for (const target of targets) {
+    const dir = path.join(bundleRoot, target);
+    if (!existsSync(dir)) continue;
+    const ext = target === 'deb' ? '.deb' : '.rpm';
+    for (const old of readdirSync(dir)) {
+      if (old.endsWith(ext)) {
+        rmSync(path.join(dir, old), { force: true });
+        log(`清理旧 bundle: ${path.relative(ROOT, path.join(dir, old))}`);
+      }
+    }
+  }
   try {
     run('pnpm', [
       '--filter', '@bili/desktop', 'tauri', 'build',
@@ -177,7 +191,6 @@ function buildDebRpm(stage, runtime, cfg, targets, env) {
     rmSync(config, { force: true });
   }
 
-  const bundleRoot = path.join(ROOT, 'target', cfg.triple, 'release', 'bundle');
   const built = [];
   for (const target of targets) {
     const dir = path.join(bundleRoot, target);
@@ -206,6 +219,10 @@ function buildTgz(stage, runtime, cfg, arch) {
   chmodSync(path.join(portable, GUI_NAME), 0o755);
 
   const tgz = path.join(RELEASES, `bili-dl_${VERSION}_linux_${arch}_portable.tar.gz`);
+  if (existsSync(tgz)) {
+    log(`覆盖已有产物: ${path.basename(tgz)}`);
+    rmSync(tgz, { force: true });
+  }
   run('tar', ['-czf', tgz, '-C', stage, path.basename(portable)]);
   if (!existsSync(tgz)) throw new Error('tar.gz 便携版未生成');
   return tgz;
@@ -250,6 +267,10 @@ for (const arch of selectedArchs) {
       for (const { target, src } of built) {
         const ext = target === 'deb' ? '.deb' : '.rpm';
         const dest = path.join(RELEASES, `bili-dl_${VERSION}_linux_${arch}_setup${ext}`);
+        if (existsSync(dest)) {
+          log(`覆盖已有产物: ${path.basename(dest)}`);
+          rmSync(dest, { force: true });
+        }
         copyFileSync(src, dest);
         results.push({ arch, file: dest });
         log(`[${arch}] 安装版: ${path.relative(ROOT, dest)}`);

@@ -11,7 +11,7 @@ Linux GUI 依赖 WebKitGTK。Debian multiarch 下，多个架构的 `*-dev` 包�
 - 每个架构一个独立镜像，只装该架构的 dev 包，从根上消除冲突。
 - 交叉编译器、Rust targets、Node/pnpm、依赖缓存放在共享 base 层，只构建一次。
 - 打包时容器 `--network none`，cargo/pnpm 全部离线，**不访问外网**。
-- 基础 rootfs 由 debootstrap 从 USTC 源构建，**不依赖 Docker Hub**（本机与国内镜像站通常拉不到 Docker Hub 镜像）。
+- 基础 rootfs 由 debootstrap 从探测到的可达 Debian 镜像构建，**不依赖 Docker Hub**（本机与国内镜像站通常拉不到 Docker Hub 镜像）。
 
 ## 2. 产物
 
@@ -24,7 +24,7 @@ Linux GUI 依赖 WebKitGTK。Debian multiarch 下，多个架构的 `*-dev` 包�
 | arm64 | `aarch64-unknown-linux-gnu` | ✅ | ✅ | ✅ |
 | armhf | `armv7-unknown-linux-gnueabihf` | ✅ | ✅ | ✅ |
 | riscv64 | `riscv64gc-unknown-linux-gnu` | ✅ | ✅ | ✅ |
-| loongarch64 | `loongarch64-unknown-linux-gnu` | ✅ | — | ✅ |
+| loongarch64 | `loongarch64-unknown-linux-gnu` | ✅ | ✅ | ✅ |
 
 命名规则：
 
@@ -34,25 +34,35 @@ bili-dl_<version>_linux_<arch>_setup.rpm
 bili-dl_<version>_linux_<arch>_portable.tar.gz
 ```
 
-loongarch64 无 rpm：`tauri-bundler` 不认识该 triple，deb 与 tar.gz 由脚本手工构造。
+loongarch64 的 tar.gz 由 `package-linux.mjs` 手工组装，deb/rpm 分别由 `build-loong-deb.sh` 与 `build-loong-rpm.sh` 从 tar.gz 构造（rpm 用 `rpmbuild`，BuildArch 为 `loongarch64`）。
 
 每个包都包含 GUI（`bili-desktop`）、Rust CLI（`bili-dl`）、Web 前端、`bili-dl.json` 与 `CLI-USAGE.md`，**无需在目标机安装 Node.js**。
 
 ## 3. 使用方法
 
-### 3.1 Windows（推荐，PowerShell）
+### 3.1 Windows（推荐，PowerShell 5.1 或 PowerShell 7）
+
+`build.ps1` 同时兼容 Windows PowerShell 5.1 与 PowerShell 7（`pwsh`）；PowerShell 7 无需 `-ExecutionPolicy`。
 
 ```powershell
+pwsh -File scripts/container/build.ps1
+pwsh -File scripts/container/build.ps1 -Arch x64 arm64 -Type deb tgz   # 空格分隔
+pwsh -File scripts/container/build.ps1 -Arch x64,arm64 -Type deb,tgz   # 逗号分隔
+pwsh -File scripts/container/build.ps1 -BuildJobs auto -DownloadJobs auto  # 自动推导（默认）
+
 powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1
-powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1 -Args @('--arch','arm64')
-powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1 -Args @('--package-only')
+powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1 -Arch arm64 -Type tgz
 ```
+
+- `-Arch` / `-Type` 由脚本手工解析 `$args`，因此 `-File` 下支持**空格分隔** `-Arch x64 arm64 -Type deb tgz`、**逗号分隔** `-Arch x64,arm64 -Type deb,tgz`，以及重复写同一参数 `-Arch x64 -Arch arm64`；默认全打。`-Arch` 可选 `x64`/`i386`/`arm64`/`armhf`/`riscv64`/`loongarch64`/`all`，`-Type` 可选 `deb`/`rpm`/`tgz`/`all`，最终归一化后转发给 `build.sh` 的 `--arch` / `--type`。
+- 旧的 `-Args @('--arch','arm64')` 仍可透传其他参数（如 `-Args @('--images-only','--network','host')`）。
+- `-BuildJobs N` / `-DownloadJobs N`（短别名 `-B` / `-D`）控制并发，接受正整数或 `auto`；也可用环境变量 `BILI_BUILD_JOBS` / `BILI_DOWNLOAD_JOBS`。优先级：命令行 > 环境变量 > 自动推导。`auto` 时不注入环境变量，由 `build.sh` 按本机 CPU/内存决定。
 
 `build.ps1` 会：
 
-1. 在脚本同目录生成 `wsl-builder.config.json`（含 root/builder 的**随机密码**，已 gitignore，不会回显到控制台）。
-2. 若专用 WSL `bili-dl-builder` 不存在，从网络下载**干净的 Debian trixie rootfs**（优先清华 LXC 镜像，回退 Debian 官方 cloud image）并 `wsl --import`——不会复用现有 Debian WSL。
-3. 创建 builder 用户、开启 systemd、把 apt 指向 USTC。
+1. 在脚本同目录生成 `wsl-builder.config.json`（含 root/builder 的**随机密码**，UTF-8 无 BOM，已 gitignore，不会回显到控制台）。
+2. 若专用 WSL `bili-dl-builder` 不存在，**先检查网络连通性并明确提示**，再下载**干净的 Debian trixie rootfs**（优先清华 LXC 镜像；仅当清华不可达时回退 Debian 官方 cloud image，这是整条链路里唯一的境外下载点，国内暂无对应镜像）并 `wsl --import`——不会复用现有 Debian WSL。WSL 已存在时不做网络检查，交由 `build.sh` 按需判断。若需完全避免境外流量，可自行准备 rootfs 放到 `%LOCALAPPDATA%\bili-dl-wsl\cache\debian-trixie-rootfs.tar.xz`，脚本会直接复用。
+3. 创建 builder 用户、开启 systemd、把 apt 指向可达镜像（默认清华）。
 4. 把项目路径转成 WSL 路径，调用 `build.sh`。
 
 > rootfs 缓存在 `%LOCALAPPDATA%\bili-dl-wsl\cache\`，WSL 安装在 `%LOCALAPPDATA%\bili-dl-wsl\bili-dl-builder\`。
@@ -60,13 +70,24 @@ powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1 -Args @('--
 ### 3.2 Linux / WSL（直接运行 sh）
 
 ```bash
-bash scripts/container/build.sh                    # 全流程：建镜像 + 打全部架构
-bash scripts/container/build.sh --arch arm64       # 只处理指定架构
-bash scripts/container/build.sh --images-only      # 只构建镜像
-bash scripts/container/build.sh --package-only     # 只用已有镜像打包
-bash scripts/container/build.sh --network host     # 临时放行容器网络（默认 none）
+bash scripts/container/build.sh                          # 默认全部架构 + 全部包类型
+bash scripts/container/build.sh --arch x64 arm64         # 指定架构，空格/逗号分隔或重复传入
+bash scripts/container/build.sh --type deb tgz           # 指定包类型，空格/逗号分隔或重复传入
+bash scripts/container/build.sh --arch arm64 --type tgz  # 只打 arm64 便携版
+bash scripts/container/build.sh --build-jobs 4 --download-jobs 16  # 手动指定并发
+bash scripts/container/build.sh --images-only            # 只构建缺失镜像，不打包
+bash scripts/container/build.sh --network host           # 临时放行容器网络（默认 none）
+BILI_BUILD_JOBS=4 BILI_DOWNLOAD_JOBS=16 bash scripts/container/build.sh  # 并发加速（等价环境变量）
 bash scripts/container/build.sh --help
 ```
+
+`--arch` / `-A` 可选 `x64`/`i386`/`arm64`/`armhf`/`riscv64`/`loongarch64`，`--type` / `-T` 可选 `deb`/`rpm`/`tgz`（`tgz` 即 `portable.tar.gz`）；两者都支持 `all`，默认全打，且与 PowerShell 版一样支持空格分隔、逗号分隔、重复传入三种写法。六种架构都支持三种包类型；loongarch64 的 rpm 由手工脚本生成。
+
+`build.sh` 也提供 `--build-jobs` / `-B` 与 `--download-jobs` / `-D`，取值同样是正整数或 `auto`；未指定时自动推导，规则见 4.1 节。非法值（如 `--build-jobs abc`）会立即报错退出。
+
+脚本直接运行即可，**不需要显式设置 `--package-only`**（旧参数保留兼容，会被忽略并提示）：缺少基础工具或镜像时才联网下载，镜像齐全时全流程可离线完成；确实需要网络但所有候选镜像都不可达时会给出明确提示。`BILI_APT_MIRROR` 指定首选源；构建时按候选顺序探测第一个可达源（清华 → 阿里云 → 北外 → 华为 → USTC），USTC 因整机 IP 403 已降至末位兜底，同一顺序也用于 loong64 的 sid 索引和 `.deb` 下载。强制重建镜像需先 `docker rmi` 对应镜像。
+
+`releases/` 中的同名安装包**默认覆盖**，重复打包无需先手动删除旧文件：`package-linux.mjs` 在构建前清理 tauri bundle 目录中的旧 deb/rpm，落盘前删除同名产物；loongarch64 的手工 deb/rpm 同样先删除旧文件再生成。日志会打印 `覆盖已有产物` / `清理旧 bundle`。
 
 前置条件：Debian/Ubuntu 系 Linux（含 WSL）root 权限。脚本会自动安装 `docker.io`、`docker-cli`、`debootstrap`、`curl`。apt 源可用 `BILI_APT_MIRROR` 覆盖。
 
@@ -75,42 +96,67 @@ bash scripts/container/build.sh --help
 ```bash
 node scripts/package-linux.mjs <架构> [deb|rpm|tgz]   # 产物构建
 bash scripts/build-loong-deb.sh                      # 仅 loongarch64 手工 deb
+bash scripts/build-loong-rpm.sh                      # 仅 loongarch64 手工 rpm
 ```
+
+注意：loongarch64 的 `deb` / `rpm` 不要直接传给 `package-linux.mjs`（`tauri-bundler` 不支持该 triple），请用上面的两个手工脚本或容器内入口。
 
 ## 4. 镜像分层
 
 | 层 | 镜像名 | 内容 |
 |---|---|---|
-| 1 | `bili-dl-rootfs:local` | USTC debootstrap 的 Debian trixie minbase，`docker import` 得到 |
-| 2 | `bili-builder-base:local` | 通用工具链：5 套交叉 gcc/g++、Rust 1.100.1 + 6 targets、Node 20 + pnpm、rpm/deb 打包工具、cargo registry 与 pnpm store 预热缓存 |
+| 1 | `bili-dl-rootfs:local` | debootstrap 构建的 Debian trixie minbase（从候选镜像中选第一个可达源），`docker import` 得到 |
+| 2 | `bili-builder-base:local` | 通用工具链：5 套交叉 gcc/g++、Rust 1.100.1 + 6 targets、Node 20 + pnpm、dpkg-dev/rpm（Debian 的 `rpm` 包提供 `rpmbuild`）打包工具、cargo registry 与 pnpm store 预热缓存 |
 | 3 | `bili-builder:<arch>` | 仅该架构的 GUI dev 包（`libwebkit2gtk-4.1-dev` 等）；loongarch64 为独立 sysroot |
 
 要点：
 
 - base 层放所有架构无关的东西；multiarch 冲突源（GUI `*-dev`）隔离在第 3 层。
-- cargo USTC sparse registry、rustup USTC、npmmirror registry 都写在 base 里；crates.io 直连在国内容器内极慢。
+- base 镜像在构建时探测可达的镜像写进配置：cargo sparse 候选为清华 / rsproxy / 阿里云 / 华为 / USTC，rustup 候选为 rsproxy / 官方源 / USTC，npm 候选为 npmmirror / 官方源；crates.io 直连在国内容器内极慢。rustup-init 不再经过 `sh.rustup.rs`。USTC 已被实测整机 IP 403（crates/rustup/apt 全部不可用），仅保留为末位兜底。
+- 仓库根目录的 `.cargo/config.toml` 默认清华源（source 名 `bili`），优先级高于镜像内的 `~/.cargo/config.toml`；若构建时探测换用了别的源，两者不一致会导致离线解析失败。`entrypoint.sh` 在容器内放置 `cargo` 包装器，给所有 cargo 调用（包括 tauri 内部调用）注入 `--config 'source.crates-io.replace-with="bili"'`，并从镜像内配置提取实际 registry 一并注入，统一使用预热缓存对应的源。
+- 镜像候选与探测逻辑统一放在 `scripts/container/lib/mirrors.sh`；`BILI_APT_MIRROR` 可覆盖首选源，其后依次为清华 → 阿里云 → 北外 → 华为 → USTC。USTC 曾出现整机 IP 403 和 pool 目录 403，单源失效不会阻断构建。各类源还可用 `BILI_CARGO_REGISTRY` / `BILI_RUSTUP_SET` 覆盖。
 - 前端依赖缓存用 `pnpm fetch` 预热；打包时 `pnpm install --offline --store-dir /root/.local/share/pnpm/store` 显式指定镜像内 store——`/work` 是挂载卷，跨文件系统无法硬链接，不指定会缓存未命中。
-- `build.sh` 会把宿主机的 `entrypoint.sh` 挂载进容器覆盖镜像内版本，改入口脚本不必重建 6 个镜像。
+- `build.sh` 会把宿主机的 `scripts/container/linux/entrypoint.sh` 挂载进容器覆盖镜像内版本，改入口脚本不必重建 6 个镜像。
 
 镜像只在本地构建，不推送到任何 registry。
+
+### 4.1 并发下载与缓存
+
+- **架构镜像并行构建**：`BILI_BUILD_JOBS`（`build.sh --build-jobs` / `-B`，`build.ps1 -BuildJobs` / `-B`）控制同时 `docker build` 的架构数。**未指定时自动推导**：取 CPU 核数的一半（上限 4），并按约 4 GB/并发受可用内存限制，最少 1。注意磁盘与带宽占用会随并发上升，机械盘/小带宽可显式降到 1～2。
+- **loong64 依赖并发下载**：`BILI_DOWNLOAD_JOBS`（`build.sh --download-jobs` / `-D`，`build.ps1 -DownloadJobs` / `-D`）控制 `setup-loong-sysroot.sh` 内并发 `curl` 的线程数。**未指定时自动推导**：CPU 核数 ×2，限制在 4～8（镜像站限流时高并发反而更慢）。脚本从 Packages 索引读取 `Filename`/`Size`/`SHA256`，替代原逐包 `apt-get download` 的串行进程开销（约 400 个包）。
+- 两边都接受 `auto` 作为显式“自动”值；优先级：命令行 > 环境变量 > 自动推导。脚本启动时会打印最终采用的线程数及是否为自动推导。
+- **文件级缓存**：下载与解压在同一个构建层内完成，`.deb` 缓存（`~/loong-debs-sid`）用于本次构建的重试与补漏，完成后即删除，不留在最终镜像里（约省 460 MB）。跨构建的复用依赖 Docker layer cache；索引解析失败会自动回退到原串行路径。
+- **缓存复用的边界**：镜像已存在时 `build.sh` 完全跳过构建（最强的缓存层）；镜像层一旦因 Dockerfile 变化失效，只有该层内的下载会重来。Docker 自身的 layer cache 同样生效——不改 Dockerfile 就不会重下 apt/cargo/pnpm。
+- 单包下载 worker 先校验缓存（Size + SHA256），未命中时按镜像候选列表逐个换主机重试；另有两轮低并发补漏，专门应对镜像站对高并发的限流。
+
+> 提示：并发越高并非越快。带宽有限时把 `BILI_DOWNLOAD_JOBS` 降到 4～8； loongarch64 单个包最大约 29 MB，8 线程通常已能吃满国内镜像带宽。
+
+### 4.2 镜像体积优化
+
+裁剪必须在产生数据的**同一个 RUN 层**内完成，否则 Docker 的白外文件不会回收下层空间。已实施的优化：
+
+- apt 安装后立即 `apt-get clean` 并清除 `/var/lib/apt/lists/*`，避免每层残留 570～760 MB 的 `.deb` 缓存。
+- 删除 `/usr/share/doc`、`/usr/share/man` 和 npm 缓存；这些文档不参与编译与链接。
+- loongarch64 sysroot 只保留交叉链接真正需要的 `usr/lib/loongarch64-linux-gnu`、`usr/include` 和 `usr/share/pkgconfig`；交叉架构可执行文件（约 500 MB）、locale/doc（约 780 MB）、ispell/python 等辅助数据全部删除。`.so`/`.a`、头文件、pkgconfig、SONAME 修复均保留。
+- 上述裁剪只影响构建期缓存；打包容器仍以 `--network none` 运行，所有编译/链接依赖预置在镜像内，离线打包能力不变。
 
 ## 5. loongarch64 的特殊处理
 
 `tauri-bundler` 不认识 `loongarch64-unknown-linux-gnu`，因此：
 
 - **不跑 `tauri build`**：CLI 和 GUI 都用 `cargo build --target loongarch64-unknown-linux-gnu` 直接编译。
-- tar.gz 由 `package-linux.mjs` 手工组装；deb 由 `scripts/build-loong-deb.sh` 用 `dpkg-deb` 构造（输出到 `releases/`）。
+- tar.gz 由 `package-linux.mjs` 手工组装；deb 由 `scripts/build-loong-deb.sh` 用 `dpkg-deb` 构造，rpm 由 `scripts/build-loong-rpm.sh` 用 `rpmbuild` 构造（均输出到 `releases/`）。
 
 依赖来源的特殊性：
 
-- Debian **trixie** 源没有 loong64 的 `Packages` 索引，但 **sid** 源有（`dists/sid/main/binary-loong64/Packages.xz`）。
-- `scripts/setup-loong-sysroot.sh` 用 sid loong64 源 + `apt-get download`（不做依赖解析，避开 multiarch `Breaks` 冲突）拉取 webkit2gtk 的**整棵依赖树**，全部 `dpkg-deb -x` 解压到独立 sysroot，不污染宿主 dpkg 数据库。
+- Debian **trixie** 源没有 loong64 的 `Packages` 索引，但 **sid** 源有（`dists/sid/main/binary-loong64/Packages.xz`）。sid 的 glib 依赖 `GLIBC_2.43`，所以 loong64 的交叉 gcc/libc 也从 sid amd64 安装，避免链接期 `free_sized@GLIBC_2.43` 未定义。
+- `scripts/setup-loong-sysroot.sh` 用 sid loong64 源解析 webkit2gtk 的**整棵依赖树**（避开 multiarch `Breaks` 冲突），按 Packages 索引并发下载 `.deb` 并用 Size/SHA256 校验，全部 `dpkg-deb -x` 解压到独立 sysroot，不污染宿主 dpkg 数据库。索引解析失败时回退串行 `apt-get download`。
 - flite（webkit 的 TTS 后端）和 ALSA（flite 依赖 `libasound.so.2`）不在 apt 依赖树里，需从 pool 单独补；flite 实体为 `.so.2.2` 而 webkit 引用 `.so.1`，脚本会修 SONAME 符号链接和 `libc.so` 链接脚本。
 - `PKG_CONFIG_SYSROOT_DIR` 会把 `.pc` 里的路径重写到 sysroot，链接时仍用 loong64 的实际 `.so`。
 
 > 历史坑：曾用"从 x64 镜像导出 `.pc` 文本合并进 loong sysroot"的 hack，那会让编译期通过但链接期失败（缺少真实 `.so`）。改为 sid 源 apt 方案后已完全移除，`.pc` 全部是 loong64 原生开发包提供的。
 
-`build-loong-deb.sh` 的 deb 构建暂存目录默认 `/tmp`；因为 `/work` 从 Windows/NTFS 挂载时权限恒为 777，`dpkg-deb` 会拒绝 control 目录。如需覆盖：`BUILD_STAGE=<路径> bash scripts/build-loong-deb.sh`。
+`build-loong-deb.sh` / `build-loong-rpm.sh` 的暂存目录默认 `/tmp`；因为 `/work` 从 Windows/NTFS 挂载时权限恒为 777，`dpkg-deb` 会拒绝 control 目录，`rpmbuild` 的目录约定也会受影响。如需覆盖：`BUILD_STAGE=<路径> bash scripts/build-loong-deb.sh`（rpm 同理）。rpm spec 设置 `BuildArch: loongarch64`、`AutoReqProv: no`，依赖改为手工声明 `webkit2gtk4.1` 与 `gtk3`，避免交叉构建时依赖生成器误扫 x86 工具。校验：`rpm -qp --qf '%{ARCH}\n' <rpm>` 应为 `loongarch64`。
 
 ## 6. 验证与排障
 
@@ -124,16 +170,20 @@ bash scripts/build-loong-deb.sh                      # 仅 loongarch64 手工 de
 
 ```
 scripts/container/
-  build.ps1            Windows 入口：创建专用 WSL + 调用 build.sh
-  build.sh             Linux/WSL 主脚本：镜像构建 + 打包
-  Dockerfile.base      共享工具链层
-  Dockerfile.builder   架构层
-  entrypoint.sh        容器内打包入口（离线 pnpm + package-linux.mjs）
-  .dockerignore        排除 node_modules/target/releases/.git/敏感文件
+  build.sh / build.ps1     兼容转发入口（旧命令路径继续有效）
+  lib/mirrors.sh           镜像源候选与探测（apt / crates / rustup / npm，USTC 末位兜底）
+  linux/
+    build.sh / build.ps1   Linux/WSL 主脚本与 Windows 入口
+    Dockerfile.base        共享工具链层
+    Dockerfile.builder     架构层
+    entrypoint.sh          容器内打包入口（离线 pnpm + 按 BILI_TYPES 选择 package-linux.mjs 目标）
+    .dockerignore          排除 node_modules/target/releases/.git/敏感文件
+  macos/                   纯 Linux 构建 macOS 包的镜像与入口（见 MACOS-PACKAGE.md）
   wsl-builder.config.json  随机密码（gitignore，不提交）
 scripts/
   package-linux.mjs    deb/rpm/tar.gz 构建
   setup-loong-sysroot.sh   loong64 sysroot 构建
   build-loong-deb.sh   loong64 deb 手工构造
+  build-loong-rpm.sh   loong64 rpm 手工构造（rpmbuild）
   setup-cross.sh       非容器方式安装交叉依赖（旧路径，容器方案不需要）
 ```

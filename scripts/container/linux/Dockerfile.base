@@ -1,0 +1,147 @@
+# 共享基础镜像：交叉工具链 + Rust + Node + 依赖缓存。
+# 基础 rootfs 由 build.sh 用探测到的可达 Debian 镜像 debootstrap 后 docker import 得到
+# （不依赖 Docker Hub）。镜像源多候选见 scripts/container/lib/mirrors.sh。
+ARG ROOTFS_IMAGE=bili-dl-rootfs:local
+FROM ${ROOTFS_IMAGE}
+
+# 由 build.sh 探测可达镜像后通过 --build-arg 传入；以下仅为兜底默认，
+# 单一镜像失效（如 USTC 403）时 build.sh 会自动换用候选列表中的其他源。
+ARG BILI_APT_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian
+ARG BILI_CARGO_REGISTRY=https://mirrors.tuna.tsinghua.edu.cn/crates.io-index
+ARG BILI_NPM_REGISTRY=https://registry.npmmirror.com
+ARG BILI_RUSTUP_DIST=https://rsproxy.cn
+ARG BILI_RUSTUP_UPDATE=https://rsproxy.cn/rustup
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    CARGO_HOME=/root/.cargo \
+    RUSTUP_HOME=/root/.rustup \
+    PNPM_HOME=/root/.local/share/pnpm
+
+# bili-apt：逐候选改写 deb822/list 源并 apt-get update，第一个成功即用。
+# 后续 RUN 统一调用它，避免某次 apt update 因主源 403 整体失败。
+RUN set -eux; \
+    rm -f /etc/apt/sources.list; \
+    printf '%s\n' "$BILI_APT_MIRROR" \
+      "https://mirrors.tuna.tsinghua.edu.cn/debian" \
+      "https://mirrors.aliyun.com/debian" \
+      "https://mirrors.bfsu.edu.cn/debian" \
+      "https://mirrors.huaweicloud.com/debian" \
+      "https://mirrors.ustc.edu.cn/debian" > /etc/bili-apt-mirrors; \
+    printf '%s\n' \
+      '#!/bin/bash' \
+      'set -e' \
+      'mapfile -t M < /etc/bili-apt-mirrors' \
+      'for m in "${M[@]}"; do' \
+      '  printf "Types: deb\\nURIs: %s\\nSuites: trixie\\nComponents: main\\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\\n" "$m" > /etc/apt/sources.list.d/debian.sources' \
+      '  rm -f /etc/apt/sources.list' \
+      '  if apt-get update -o Acquire::Retries=2; then printf "%s\n" "$m" > /etc/bili-apt-current; exit 0; fi' \
+      'done' \
+      'echo "所有 Debian 镜像均不可用" >&2; exit 1' \
+      > /usr/local/bin/bili-apt; \
+    chmod +x /usr/local/bin/bili-apt; \
+    printf 'Types: deb\nURIs: %s\nSuites: trixie\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' "$BILI_APT_MIRROR" \
+      > /etc/apt/sources.list.d/debian.sources; \
+    bili-apt; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates curl git build-essential pkg-config \
+      make binutils xz-utils zip unzip \
+      tar dpkg-dev rpm file \
+      python3 perl \
+    ; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/*
+
+# 五套交叉 gcc/g++（host 工具，互不冲突）+ 各自的 cross libc 头文件。
+# loong64 官方 apt 无索引，其编译器在架构层用独立方式处理。
+RUN set -eux; \
+    bili-apt; \
+    apt-get install -y --no-install-recommends \
+      gcc-i686-linux-gnu g++-i686-linux-gnu \
+      gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
+      gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
+      gcc-riscv64-linux-gnu g++-riscv64-linux-gnu \
+      gcc-loongarch64-linux-gnu g++-loongarch64-linux-gnu \
+      libssl-dev pkg-config \
+    ; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/*
+
+# Node 20 + pnpm（trixie 自带 nodejs 20，无需 NodeSource）。
+RUN set -eux; \
+    bili-apt; \
+    apt-get install -y --no-install-recommends nodejs npm; \
+    for r in "$BILI_NPM_REGISTRY" https://registry.npmmirror.com; do \
+      if curl -fsSL --max-time 10 -o /dev/null "$r/pnpm"; then \
+        printf 'registry=%s/\n' "$r" > /root/.npmrc; break; \
+      fi; \
+    done; \
+    [ -s /root/.npmrc ] || printf 'registry=https://registry.npmmirror.com/\n' > /root/.npmrc; \
+    npm install -g pnpm; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /root/.npm /root/.cache
+
+# Rust 1.100.1 + 6 个 target；crates / rustup 均从可达的国内镜像中挑选，
+# 不经过 sh.rustup.rs，也不直连 crates.io。
+RUN set -eux; \
+    mkdir -p /root/.cargo; \
+    CARGO_OK=0; \
+    for r in "$BILI_CARGO_REGISTRY" \
+             https://mirrors.tuna.tsinghua.edu.cn/crates.io-index \
+             https://rsproxy.cn/index \
+             https://mirrors.aliyun.com/crates.io-index \
+             https://mirrors.huaweicloud.com/repository/rust/crates.io-index \
+             https://mirrors.ustc.edu.cn/crates.io-index; do \
+      if curl -fsSL --max-time 10 -o /dev/null "$r/config.json"; then \
+        printf '[source.crates-io]\nreplace-with = "bili"\n[source.bili]\nregistry = "sparse+%s/"\n[net]\ngit-fetch-with-cli = true\n' "$r" \
+          > /root/.cargo/config.toml; \
+        CARGO_OK=1; break; \
+      fi; \
+    done; \
+    [ "$CARGO_OK" -eq 1 ] || { echo "所有 crates 镜像均不可用" >&2; exit 1; }; \
+    RUSTUP_OK=0; \
+    for pair in "$BILI_RUSTUP_DIST|$BILI_RUSTUP_UPDATE" \
+                "https://rsproxy.cn|https://rsproxy.cn/rustup" \
+                "https://static.rust-lang.org|https://static.rust-lang.org" \
+                "https://mirrors.ustc.edu.cn/rust-static|https://mirrors.ustc.edu.cn/rust-static/rustup"; do \
+      dist="${pair%%|*}"; update="${pair#*|}"; \
+      if curl -fsSL --max-time 20 -o /tmp/rustup-init "$update/dist/x86_64-unknown-linux-gnu/rustup-init"; then \
+        printf 'export RUSTUP_DIST_SERVER=%s\nexport RUSTUP_UPDATE_ROOT=%s\n' "$dist" "$update" \
+          > /root/.cargo/env; \
+        export RUSTUP_DIST_SERVER="$dist" RUSTUP_UPDATE_ROOT="$update"; \
+        RUSTUP_OK=1; break; \
+      fi; \
+    done; \
+    [ "$RUSTUP_OK" -eq 1 ] || { echo "所有 rustup 镜像均不可用" >&2; exit 1; }; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.100.1; \
+    rm -f /tmp/rustup-init; \
+    . /root/.cargo/env; \
+    for t in \
+      x86_64-unknown-linux-gnu \
+      i686-unknown-linux-gnu \
+      aarch64-unknown-linux-gnu \
+      armv7-unknown-linux-gnueabihf \
+      riscv64gc-unknown-linux-gnu \
+      loongarch64-unknown-linux-gnu; do \
+      rustup target add "$t"; \
+    done
+
+# 依赖缓存：cargo registry + pnpm store。改代码不触发重建，改 lockfile 才触发。
+WORKDIR /tmp/warm
+COPY Cargo.toml Cargo.lock /tmp/warm/
+COPY crates /tmp/warm/crates
+COPY packages/native /tmp/warm/packages/native
+COPY apps/desktop/src-tauri /tmp/warm/apps/desktop/src-tauri
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml /tmp/warm/
+COPY apps/desktop/package.json /tmp/warm/apps/desktop/
+COPY packages/cli/package.json /tmp/warm/packages/cli/
+COPY packages/core/package.json /tmp/warm/packages/core/
+COPY packages/native/package.json /tmp/warm/packages/native/
+RUN set -eux; \
+    . /root/.cargo/env; \
+    cargo fetch --locked; \
+    pnpm fetch; \
+    rm -rf /tmp/warm
+
+WORKDIR /

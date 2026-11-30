@@ -1,0 +1,12 @@
+node_modules
+target
+releases
+data
+download
+.git
+*.png
+*.mp4
+*.m4s
+*.part
+cookies.json
+.chrome-profile

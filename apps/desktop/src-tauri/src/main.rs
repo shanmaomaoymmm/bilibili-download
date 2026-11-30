@@ -84,8 +84,45 @@ struct TaskRecord {
     demo: bool,
 }
 
+/// macOS .app 从 /Applications 启动时，可执行文件位于 Contents/MacOS，
+/// 上一级就是带签名的 bundle。配置、Cookie、SQLite 与临时下载必须写到
+/// ~/Library/Application Support，否则会破坏签名密封且普通用户无写权限。
+#[cfg(target_os = "macos")]
+fn macos_data_root() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    let root = home
+        .join("Library")
+        .join("Application Support")
+        .join("com.bilidler.qisato");
+    let _ = std::fs::create_dir_all(&root);
+    root
+}
+
+#[cfg(target_os = "macos")]
+fn in_app_bundle() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .map(|dir| {
+            dir.file_name().and_then(|s| s.to_str()) == Some("MacOS")
+                && dir
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .and_then(|s| s.to_str())
+                    == Some("Contents")
+        })
+        .unwrap_or(false)
+}
+
 /// 向上查找项目根：发布包以 bili-dl.json 为标记，开发环境以 Cargo workspace 为标记。
 fn project_root() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    if in_app_bundle() {
+        return Some(macos_data_root());
+    }
+
     let mut starts = Vec::new();
     // 优先按 exe 所在目录定位：tauri dev 由 cargo run 启动，cwd 可能落在
     // releases/.verify 等带 bili-dl.json 的临时目录，导致读到空配置、Cookie 和历史库。
@@ -123,6 +160,16 @@ fn cli_binary(root: &Path) -> PathBuf {
     let name = "bili-dl.exe";
     #[cfg(not(windows))]
     let name = "bili-dl";
+
+    // 发布包（macOS .app / Windows 便携版）与开发模式下 CLI 都在 exe 同级，
+    // 优先从 exe 定位可避免数据根目录变化时找不到 sidecar。
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(sibling) = exe.parent().map(|dir| dir.join(name)) {
+            if sibling.is_file() {
+                return sibling;
+            }
+        }
+    }
 
     let candidates = [
         root.join(name),
@@ -419,7 +466,20 @@ fn web_remote_status() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-fn web_remote_save_config(value: serde_json::Value) -> Result<serde_json::Value, String> {
+fn web_remote_save_config(
+    enabled: Option<bool>,
+    port: Option<u64>,
+    username: Option<String>,
+    password: Option<String>,
+) -> Result<serde_json::Value, String> {
+    // Tauri 按参数名绑定前端 invoke 的字段；Web 端 HTTP 接口也使用同一组平铺字段。
+    // 若此处收成单个 `value`，桌面端传入的 port/username/password 会绑定失败。
+    let value = serde_json::json!({
+        "enabled": enabled,
+        "port": port,
+        "username": username,
+        "password": password,
+    });
     let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
     let mut cfg = read_config_value(&root);
     let obj = cfg

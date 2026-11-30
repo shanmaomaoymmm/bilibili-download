@@ -1,8 +1,16 @@
+# crates.io 镜像配置。
+# USTC 镜像曾对整机 IP 返回 403（crates / rustup / apt 均不可用），
+# 因此默认改用清华源。构建脚本通过 scripts/container/lib/mirrors.sh
+# 探测候选并按可达性覆盖 source.bili.registry，单一镜像失效不会阻断构建。
+# 手工覆盖：BILI_CARGO_REGISTRY=<url> 传给 scripts/container/*/build.sh。
 [source.crates-io]
-replace-with = 'ustc'
+replace-with = "bili"
 
-[source.ustc]
-registry = "sparse+https://mirrors.ustc.edu.cn/crates.io-index/"
+[source.bili]
+registry = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
 
-[registries.ustc]
-index = "sparse+https://mirrors.ustc.edu.cn/crates.io-index/"
+[registries.bili]
+index = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
+
+[net]
+git-fetch-with-cli = true

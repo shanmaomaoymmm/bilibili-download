@@ -55,6 +55,10 @@ echo "=== 构建 deb ==="
 # /work 从 Windows/NTFS 挂载时目录权限是 777，dpkg-deb 要求 DEBIAN 在 0755~0775。
 chmod 755 "$DEBROOT" "$DEBROOT/DEBIAN"
 DEBOUT="$REL/bili-dl_${VERSION}_linux_${ARCH}_setup.deb"
+if [ -f "$DEBOUT" ]; then
+  echo "覆盖已有产物: $(basename "$DEBOUT")"
+  rm -f "$DEBOUT"
+fi
 if ! dpkg-deb --root-owner-group -b "$DEBROOT" "$DEBOUT"; then
   echo "dpkg-deb 构建失败" >&2
   exit 1
