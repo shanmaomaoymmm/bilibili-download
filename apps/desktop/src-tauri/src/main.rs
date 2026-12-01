@@ -1575,17 +1575,15 @@ fn main() {
                 // UnderWindowBackground：桌面壁纸透出的模糊底，等效 Win11 mica；
                 // 一次性应用，AppKit 会随系统外观自动切换明暗。setup 在主线程，满足 vibrancy 要求。
                 if let Some(win) = app.get_webview_window("main") {
-                    if let Ok(view) = win.ns_view() {
-                        if let Some(view) = std::ptr::NonNull::new(view) {
-                            unsafe {
-                                let _ = window_vibrancy::apply_vibrancy(
-                                    view,
-                                    window_vibrancy::NSVisualEffectMaterial::UnderWindowBackground,
-                                    None,
-                                    None,
-                                );
-                            }
-                        }
+                    unsafe {
+                        // window-vibrancy 0.8 起直接接受实现 HasWindowHandle 的窗口句柄；
+                        // tauri::WebviewWindow 已实现该 trait，无需再传 ns_view 裸指针。
+                        let _ = window_vibrancy::apply_vibrancy(
+                            &win,
+                            window_vibrancy::NSVisualEffectMaterial::UnderWindowBackground,
+                            None,
+                            None,
+                        );
                     }
                 }
             }

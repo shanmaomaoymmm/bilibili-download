@@ -75,7 +75,7 @@ MIRROR_TIMEOUT="${BILI_MIRROR_PROBE_TIMEOUT:-10}"
 # 候选去重并把环境变量覆盖项插到最前。
 # $1=候选数组名 $2=覆盖值（可空）；结果写入全局 MIRROR_ORDERED。
 _mirror_order() {
-  local name="$1" override="${2:-}" item seen
+  local name="$1" override="${2:-}" item seen=""
   MIRROR_ORDERED=()
   if [ -n "$override" ]; then
     MIRROR_ORDERED+=("${override%/}")

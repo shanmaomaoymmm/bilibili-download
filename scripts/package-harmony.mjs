@@ -9,6 +9,9 @@
  *   node scripts/package-harmony.mjs --type app        # 打 .app（应用市场分发）
  *   node scripts/package-harmony.mjs --sign            # 用环境变量里的签名材料签名
  *   node scripts/package-harmony.mjs --arch x86_64     # 模拟器 x86_64
+ *   node scripts/package-harmony.mjs --build-mode debug  # 调试包：CDP + 页面调试面板
+ *   node scripts/package-harmony.mjs --web-debug --debug-panel
+ *                                                # release 包临时打开调试（排障用）
  *   node scripts/package-harmony.mjs --dry-run         # 只打印计划，不写文件
  *
  * 签名材料通过环境变量提供（DevEco 自动签名导出的材料即可）：
@@ -43,7 +46,7 @@ const WEB_SRC = path.join(ROOT, 'apps', 'desktop', 'dist');
 const WEB_DEST = path.join(HARMONY, 'entry', 'src', 'main', 'resources', 'rawfile', 'www');
 const RELEASES = path.join(ROOT, 'releases');
 const VERSION = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
-const DEFAULT_TOOLS = 'C:\\Users\\Qisato\\command-line-tools';
+const DEBUG_CONFIG = path.join(HARMONY, 'entry', 'src', 'main', 'ets', 'service', 'DebugConfig.ets');
 
 /** 鸿蒙电脑为 ARM64；x86_64 仅用于模拟器。 */
 const ARCHES = {
@@ -65,14 +68,17 @@ function usage() {
   node scripts/package-harmony.mjs [选项]
 
 选项：
-  --tools <dir>       命令行工具根目录（默认 %COMMAND_LINE_TOOLS_HOME% 或 ${DEFAULT_TOOLS}）
+  --tools <dir>       命令行工具根目录（不传则自动探测 DevEco Studio / 命令行工具）
   --arch arm64|x86_64 目标架构，默认 arm64（鸿蒙电脑）
-  --build-mode release|debug  构建模式，默认 release
+  --build-mode release|debug  构建模式，默认 release；debug 自动开启 CDP 与调试面板
   --type hap|app      产物类型，默认 hap；app 用于应用市场分发
   --sign              使用签名材料（见文件头环境变量说明）
   --skip-native       跳过 Rust NAPI 构建（已有 libbili_native.so 时使用）
   --skip-web          不同步桌面端 dist 到鸿蒙 rawfile/www
-  --install-target    缺少 Rust OHOS target 时自动 rustup target add
+  --install-target    缺少 OHOS Rust target 时自动安装（默认行为，保留兼容）
+  --no-install-target 不自动安装 OHOS Rust target
+  --web-debug         release 包也开启 WebView/CDP 调试（排障用，默认关闭）
+  --debug-panel       release 包也显示页面调试面板（排障用，默认关闭）
   --dry-run           只打印执行计划，不修改任何文件
   --help              显示本帮助
 `);
@@ -82,14 +88,17 @@ function usage() {
 // 参数解析
 // ---------------------------------------------------------------------------
 const opts = {
-  tools: process.env.COMMAND_LINE_TOOLS_HOME || DEFAULT_TOOLS,
+  tools: process.env.BILI_HARMONY_TOOLS || process.env.COMMAND_LINE_TOOLS_HOME || '',
+  toolsExplicit: false,
   arch: 'arm64',
   buildMode: 'release',
   type: 'hap',
   sign: false,
   skipNative: false,
   skipWeb: false,
-  installTarget: false,
+  installTarget: true,
+  webDebug: false,
+  debugPanel: false,
   dryRun: false,
 };
 const argv = process.argv.slice(2);
@@ -104,12 +113,18 @@ for (let i = 0; i < argv.length; i += 1) {
   else if (a === '--skip-native') opts.skipNative = true;
   else if (a === '--skip-web') opts.skipWeb = true;
   else if (a === '--install-target') opts.installTarget = true;
+  else if (a === '--no-install-target') opts.installTarget = false;
+  else if (a === '--web-debug') opts.webDebug = true;
+  else if (a === '--debug-panel') opts.debugPanel = true;
+  else if (a === '--debug') opts.buildMode = 'debug';
   else if (a === '--dry-run') opts.dryRun = true;
   else if (['--tools', '--arch', '--build-mode', '--type'].includes(a)) {
     const value = argv[++i];
     if (!value || value.startsWith('--')) fail(`${a} 缺少参数值`);
-    if (a === '--tools') opts.tools = value;
-    else if (a === '--arch') opts.arch = value;
+    if (a === '--tools') {
+      opts.tools = value;
+      opts.toolsExplicit = true;
+    } else if (a === '--arch') opts.arch = value;
     else if (a === '--build-mode') opts.buildMode = value;
     else if (a === '--type') opts.type = value;
   } else {
@@ -124,10 +139,74 @@ const arch = ARCHES[opts.arch];
 // ---------------------------------------------------------------------------
 // 工具链定位
 // ---------------------------------------------------------------------------
-const TOOLS = path.resolve(opts.tools);
-const NODE_EXE = path.join(TOOLS, 'tool', 'node', process.platform === 'win32' ? 'node.exe' : 'bin/node');
-const HVIGORW = path.join(TOOLS, 'hvigor', 'bin', 'hvigorw.js');
-const SDK_ROOT = path.join(TOOLS, 'sdk');
+/**
+ * 命令行工具有两种常见布局：
+ *   1. 独立 command-line-tools：<root>/tool/node、<root>/hvigor、<root>/sdk
+ *   2. DevEco Studio：<DevEco>/tools/node、<DevEco>/tools/hvigor、<DevEco>/sdk
+ * 新机器不该依赖某个 developer 的绝对路径，这里按 env → 常见安装目录依次探测。
+ */
+function toolLayout(rootInput) {
+  const root = path.resolve(rootInput);
+  const nodeCandidates = [
+    path.join(root, 'tool', 'node', process.platform === 'win32' ? 'node.exe' : 'bin/node'),
+    path.join(root, 'node', process.platform === 'win32' ? 'node.exe' : 'bin/node'),
+    path.join(root, 'bin', 'node'),
+  ];
+  const hvigorCandidates = [
+    path.join(root, 'hvigor', 'bin', 'hvigorw.js'),
+    path.join(root, 'tools', 'hvigor', 'bin', 'hvigorw.js'),
+  ];
+  const sdkCandidates = [
+    process.env.DEVECO_SDK_HOME,
+    process.env.OHOS_SDK_HOME,
+    path.join(root, 'sdk'),
+    path.join(root, '..', 'sdk'),
+    path.join(root, '..', '..', 'sdk'),
+  ].filter(Boolean);
+  const node = nodeCandidates.find((p) => existsSync(p));
+  const hvigor = hvigorCandidates.find((p) => existsSync(p));
+  const sdk = sdkCandidates.find((p) => existsSync(p));
+  return node && hvigor && sdk ? { root, node, hvigor, sdk } : null;
+}
+
+function discoverTools() {
+  const candidates = [];
+  const push = (p) => { if (p && !candidates.includes(p)) candidates.push(p); };
+  push(opts.tools);
+  if (process.platform === 'win32') {
+    const pf = process.env.ProgramFiles ?? 'C:\\Program Files';
+    const pf86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+    const local = process.env.LOCALAPPDATA ?? path.join(process.env.USERPROFILE ?? '', 'AppData', 'Local');
+    for (const base of [pf, pf86, path.join(local, 'Programs')]) {
+      push(path.join(base, 'Huawei', 'DevEco Studio', 'tools'));
+      push(path.join(base, 'Huawei', 'DevEco Studio'));
+    }
+    // 兼容本项目早期在本机手工安装的 command-line-tools；不作为默认硬编码路径。
+    push(path.join(process.env.USERPROFILE ?? 'C:\\Users', 'command-line-tools'));
+  } else {
+    push('/opt/huawei/DevEco Studio/tools');
+    push('/opt/huawei/DevEco Studio');
+    push(path.join(process.env.HOME ?? '', 'command-line-tools'));
+  }
+  for (const candidate of candidates) {
+    const layout = toolLayout(candidate);
+    if (layout) return layout;
+  }
+  fail(
+    '未找到鸿蒙命令行工具。请安装 DevEco Studio / command-line-tools，或用 --tools <dir> / BILI_HARMONY_TOOLS 指定根目录。'
+    + ` 已探测: ${candidates.join(' | ') || '(无)'}`,
+  );
+}
+
+const LAYOUT = opts.toolsExplicit ? toolLayout(opts.tools) : discoverTools();
+if (!LAYOUT) {
+  fail(`--tools ${opts.tools} 不是完整的鸿蒙工具根目录（需包含 node、hvigor 与 sdk）`);
+}
+const TOOLS = LAYOUT.root;
+const NODE_EXE = LAYOUT.node;
+const HVIGORW = LAYOUT.hvigor;
+const SDK_ROOT = LAYOUT.sdk;
+const NODE_HOME = path.dirname(NODE_EXE);
 
 function findOhosSdk() {
   if (existsSync(path.join(SDK_ROOT, 'default', 'openharmony'))) {
@@ -174,6 +253,17 @@ requireFile(path.join(NDK, 'llvm', 'bin', process.platform === 'win32' ? 'clang.
 requireFile(path.join(NDK, 'llvm', 'bin', process.platform === 'win32' ? 'llvm-ar.exe' : 'llvm-ar'), 'OHOS NDK llvm-ar');
 requireFile(SYSROOT, 'OHOS NDK sysroot');
 
+/** Windows 下 RUSTFLAGS 是空格分隔的字符串，含空格的 sysroot 会被切断；换成 8.3 短路径。 */
+function shortPath(p) {
+  if (process.platform !== 'win32' || !/\s/.test(p)) return p;
+  const r = spawnSync('cmd.exe', ['/c', `for %I in ("${p}") do @echo %~sI`], {
+    encoding: 'utf8', shell: false,
+  });
+  const short = String(r.stdout ?? '').trim().split(/\r?\n/).pop()?.trim() ?? '';
+  return short && existsSync(short) ? short : p;
+}
+const SYSROOT_ARG = shortPath(SYSROOT);
+
 // 鸿蒙电脑对应 2in1；配置缺失时给出提示，不擅自改用户源码。
 const moduleConfig = readFileSync(path.join(HARMONY, 'entry', 'src', 'main', 'module.json5'), 'utf8');
 if (!/"2in1"/.test(moduleConfig)) {
@@ -187,7 +277,28 @@ log(`目标设备：鸿蒙电脑（2in1）/${opts.arch} · ${opts.buildMode} · 
 // ---------------------------------------------------------------------------
 // 1. 同步桌面端前端（单文件内联，resource://rawfile 下相对路径会被 CORS 拦截）
 // ---------------------------------------------------------------------------
+function listFiles(base, dir = '', out = []) {
+  for (const entry of readdirSync(path.join(base, dir), { withFileTypes: true })) {
+    const rel = dir ? `${dir}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) listFiles(base, rel, out);
+    else out.push(rel);
+  }
+  return out;
+}
+
+function ensureFrontend() {
+  if (existsSync(path.join(WEB_SRC, 'index.html'))) return;
+  if (opts.dryRun) {
+    log('[dry-run] 桌面端 dist 缺失，将自动执行 pnpm install + pnpm --filter @bili/desktop build');
+    return;
+  }
+  log('桌面端 dist 缺失，自动构建前端');
+  run('pnpm', ['install', '--frozen-lockfile']);
+  run('pnpm', ['--filter', '@bili/desktop', 'build']);
+}
+
 function syncWeb() {
+  ensureFrontend();
   requireFile(path.join(WEB_SRC, 'index.html'), '桌面端 dist');
   requireFile(path.join(WEB_DEST, 'tauri-bridge.js'), '鸿蒙端 tauri-bridge.js');
   const assets = path.join(WEB_SRC, 'assets');
@@ -204,13 +315,19 @@ function syncWeb() {
     `<script type="module">${readFileSync(path.join(assets, js), 'utf8')}</script></head>` +
     '<body><div id="app"></div></body></html>';
   if (opts.dryRun) {
-    log(`[dry-run] 同步 dist → ${WEB_DEST}，重建内联 index.html（保留 tauri-bridge.js 与 remote/）`);
+    log(`[dry-run] 同步 dist → ${WEB_DEST}，重建内联 index.html 与 remote/ 资源清单`);
     return;
   }
   rmSync(path.join(WEB_DEST, 'assets'), { recursive: true, force: true });
   cpSync(assets, path.join(WEB_DEST, 'assets'), { recursive: true });
+  // Web 远程模式需要原始 dist（非内联）；同步生成 manifest，避免新克隆缺少 remote/。
+  const remote = path.join(WEB_DEST, 'remote');
+  rmSync(remote, { recursive: true, force: true });
+  cpSync(WEB_SRC, remote, { recursive: true });
+  const files = listFiles(WEB_SRC);
+  writeFileSync(path.join(remote, 'files.json'), `${JSON.stringify(files)}\n`, 'utf8');
   writeFileSync(path.join(WEB_DEST, 'index.html'), html, 'utf8');
-  log(`已同步前端：${path.relative(ROOT, WEB_DEST)}/index.html（${(html.length / 1024).toFixed(0)} KiB）`);
+  log(`已同步前端：${path.relative(ROOT, WEB_DEST)}/index.html（${(html.length / 1024).toFixed(0)} KiB），remote/ ${files.length} 个文件`);
 }
 if (!opts.skipWeb) syncWeb();
 else log('跳过前端同步（--skip-web）');
@@ -225,14 +342,14 @@ function buildNative() {
   const env = {
     OHOS_NDK_HOME: NDK,
     DEVECO_SDK_HOME: SDK_ROOT,
-    DEVECO_NODE_HOME: path.join(TOOLS, 'tool', 'node'),
+    DEVECO_NODE_HOME: NODE_HOME,
     [`CARGO_TARGET_${target.toUpperCase().replace(/-/g, '_')}_LINKER`]: linker,
     [`CC_${target.replace(/-/g, '_')}`]: linker,
     [`AR_${target.replace(/-/g, '_')}`]: ar,
-    RUSTFLAGS: `-C link-arg=--target=${target} -C link-arg=--sysroot=${SYSROOT} -C link-arg=-fuse-ld=lld`,
+    RUSTFLAGS: `-C link-arg=--target=${target} -C link-arg=--sysroot=${SYSROOT_ARG} -C link-arg=-fuse-ld=lld`,
   };
-  if (/\s/.test(SYSROOT)) {
-    log(`警告：sysroot 路径含空格（${SYSROOT}），RUSTFLAGS 可能被切断，建议使用 8.3 短路径。`);
+  if (SYSROOT_ARG !== SYSROOT) {
+    log(`sysroot 含空格，已改用 8.3 短路径: ${SYSROOT_ARG}`);
   }
   if (!opts.dryRun) {
     const installed = spawnSync('rustup', ['target', 'list', '--installed'], { encoding: 'utf8' });
@@ -303,14 +420,39 @@ function injectSigning() {
 if (opts.sign) injectSigning();
 
 // ---------------------------------------------------------------------------
+// 3b. 调试开关：debug 模式由 BuildProfile.DEBUG 控制；release 下可通过参数临时打开。
+// ---------------------------------------------------------------------------
+let originalDebugConfig = null;
+
+function injectDebugFlags() {
+  if (!opts.webDebug && !opts.debugPanel) return;
+  originalDebugConfig = readFileSync(DEBUG_CONFIG, 'utf8');
+  let next = originalDebugConfig;
+  if (opts.webDebug) {
+    next = next.replace('const FORCE_WEB_DEBUG: boolean = false;', 'const FORCE_WEB_DEBUG: boolean = true;');
+  }
+  if (opts.debugPanel) {
+    next = next.replace('const FORCE_PANEL: boolean = false;', 'const FORCE_PANEL: boolean = true;');
+  }
+  if (next === originalDebugConfig) fail(`无法在 ${DEBUG_CONFIG} 中定位调试开关常量`);
+  if (opts.dryRun) {
+    log('[dry-run] 临时注入调试开关（构建后恢复原文件）');
+  } else {
+    writeFileSync(DEBUG_CONFIG, next, 'utf8');
+    log(`已临时开启调试开关：web-debug=${opts.webDebug}，debug-panel=${opts.debugPanel}`);
+  }
+}
+injectDebugFlags();
+
+// ---------------------------------------------------------------------------
 // 4. hvigor 打包
 // ---------------------------------------------------------------------------
 function buildHap() {
   const task = opts.type === 'app' ? 'assembleApp' : 'assembleHap';
   const env = {
     DEVECO_SDK_HOME: SDK_ROOT,
-    DEVECO_NODE_HOME: path.join(TOOLS, 'tool', 'node'),
-    NODE_HOME: path.join(TOOLS, 'tool', 'node'),
+    DEVECO_NODE_HOME: NODE_HOME,
+    NODE_HOME: NODE_HOME,
     OHOS_SDK_HOME: OHOS_SDK,
   };
   run(
@@ -357,6 +499,10 @@ try {
   if (originalProfile !== null && !opts.dryRun) {
     writeFileSync(PROFILE_FILE, originalProfile, 'utf8');
     log('已恢复 build-profile.json5 原始签名配置');
+  }
+  if (originalDebugConfig !== null && !opts.dryRun) {
+    writeFileSync(DEBUG_CONFIG, originalDebugConfig, 'utf8');
+    log('已恢复 DebugConfig.ets 原始调试开关');
   }
 }
 log('鸿蒙电脑打包流程结束');

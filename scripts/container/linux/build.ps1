@@ -52,7 +52,12 @@
   powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1 -Arch arm64 -Type tgz
 #>
 
-$ErrorActionPreference = 'Stop'
+# Native tools (wsl.exe, docker, rpm/strip) may write warnings to stderr even
+# when they succeed. Do not let that stderr turn into a terminating error.
+$ErrorActionPreference = 'Continue'
+if (Test-Path variable:PSNativeCommandUseErrorActionPreference) {
+  $PSNativeCommandUseErrorActionPreference = $false
+}
 
 # WSL distro name and config path (English-only source to stay encoding-safe on PS 5.1)
 $DistroName = 'bili-dl-builder'
@@ -315,6 +320,10 @@ printf '[boot]\nsystemd=true\n[user]\ndefault=builder\n' > /etc/wsl.conf
   # Create builder user if missing. Pass credentials as base64 via stdin to avoid
   # PS 5.1 pipe encoding/newline corruption; decode inside WSL then feed chpasswd.
   & wsl.exe -d $DistroName -u root -- sh -c "id -u builder >/dev/null 2>&1 || useradd -m -s /bin/bash builder"
+  if ($LASTEXITCODE -ne 0) {
+    Write-Err "Failed to create builder user"
+    exit $LASTEXITCODE
+  }
   $cred = "root:$password`nbuilder:$password`n"
   $credB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($cred))
   & wsl.exe -d $DistroName -u root -- sh -c "echo '$credB64' | base64 -d | chpasswd"
@@ -331,6 +340,10 @@ printf '[boot]\nsystemd=true\n[user]\ndefault=builder\n' > /etc/wsl.conf
   Write-Info "apt source pointed at $aptMirror"
 
   & wsl.exe --shutdown
+  if ($LASTEXITCODE -ne 0) {
+    Write-Err "Failed to shut down WSL after setup"
+    exit $LASTEXITCODE
+  }
   Write-Info "WSL created and configured"
 } else {
   Write-Info "Reusing existing WSL '$DistroName'"

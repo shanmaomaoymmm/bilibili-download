@@ -1,6 +1,7 @@
 import { invoke as rustInvoke, setDataDir, takeEvents } from 'libbili_native.so';
 import { window } from '@kit.ArkUI';
 import { TauriBridge } from './TauriBridge';
+import { DebugConfig } from './DebugConfig';
 
 interface InvokeEnvelope {
   cmd: string;
@@ -45,6 +46,16 @@ interface OkEnvelope {
   data: Object | null;
 }
 
+interface DebugInfo {
+  buildMode: string;
+  webDebugging: boolean;
+  dataDir: string;
+  commands: number;
+  errors: number;
+  events: number;
+  pending: number;
+}
+
 interface ErrorEnvelope {
   ok: boolean;
   error: string;
@@ -63,6 +74,9 @@ export class NativeBridge {
   private results: Map<string, PendingResult> = new Map<string, PendingResult>();
   private seq: number = 0;
   private pumpTimer: number = -1;
+  private commandCount: number = 0;
+  private errorCount: number = 0;
+  private eventCount: number = 0;
 
   constructor(backend: TauriBridge) {
     this.backend = backend;
@@ -83,6 +97,8 @@ export class NativeBridge {
 
     const cmd: string = envelope.cmd ?? '';
     const args: Record<string, Object> = envelope.args ?? {};
+    this.commandCount++;
+    DebugConfig.log(`invoke ${cmd}`);
 
     if (cmd === 'poll_result') {
       return this.pollResult(String(args['key'] ?? ''));
@@ -107,6 +123,8 @@ export class NativeBridge {
           this.results.set(dirKey, { done: true, data: picked ?? null });
         })
         .catch((e: Error) => {
+          this.errorCount++;
+          DebugConfig.warn(`choose_download_dir 失败: ${e.message}`);
           this.results.set(dirKey, { done: true, error: e.message });
         });
       const dirAsyncKey: AsyncKeyResult = { __asyncKey: dirKey };
@@ -139,6 +157,8 @@ export class NativeBridge {
         }
         return this.ok(maximized);
       } catch (e) {
+        this.errorCount++;
+        DebugConfig.warn(`窗口命令 ${cmd} 失败: ${String(e)}`);
         console.error(`[BiliDL] 窗口命令 ${cmd} 失败: ${String(e)}`);
         return this.ok(false);
       }
@@ -151,10 +171,14 @@ export class NativeBridge {
         try {
           this.results.set(key, { done: true, data: JSON.parse(json) as Object });
         } catch (e) {
+          this.errorCount++;
+          DebugConfig.warn(`${cmd} 返回不是合法 JSON: ${String(e)}`);
           this.results.set(key, { done: true, error: 'Rust 返回不是合法 JSON：' + String(e) });
         }
       })
       .catch((e: Error) => {
+        this.errorCount++;
+        DebugConfig.warn(`${cmd} 失败: ${e.message}`);
         this.results.set(key, { done: true, error: e.message });
       });
 
@@ -190,6 +214,7 @@ export class NativeBridge {
       return;
     }
     for (const raw of events) {
+      this.eventCount++;
       try {
         const item = JSON.parse(raw) as Record<string, Object>;
         const event: string = String(item['event'] ?? '');
@@ -219,6 +244,20 @@ export class NativeBridge {
     } catch (e) {
       // 非 JSON CLI 行（日志/提示）忽略。
     }
+  }
+
+  /** 供调试面板展示；只汇总计数与路径，不打印 Cookie/鉴权参数。 */
+  debugInfo(): string {
+    const info: DebugInfo = {
+      buildMode: DebugConfig.buildMode,
+      webDebugging: DebugConfig.webDebugging,
+      dataDir: this.backend.filesDir(),
+      commands: this.commandCount,
+      errors: this.errorCount,
+      events: this.eventCount,
+      pending: this.results.size,
+    };
+    return JSON.stringify(info);
   }
 
   private ok(data?: Object | null): string {

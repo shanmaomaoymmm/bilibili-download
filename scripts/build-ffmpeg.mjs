@@ -10,7 +10,26 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEPS_CACHE = path.join(ROOT, '.deps-cache');
 const BUILD_SH = path.join(ROOT, 'scripts', 'ffmpeg-build.sh');
-const MSYS_BASH = 'C:\\msys64\\usr\\bin\\bash.exe';
+const BOOTSTRAP_SH = path.join(ROOT, 'scripts', 'msys2-bootstrap.sh');
+let bootstrapDone = false;
+
+const MSYS_CANDIDATES = [
+  process.env.MSYS2_HOME,
+  'C:\\msys64',
+  'C:\\tools\\msys64',
+  'C:\\Program Files\\msys64',
+].filter(Boolean);
+
+function msysBash() {
+  for (const root of MSYS_CANDIDATES) {
+    const exe = path.join(root, 'usr', 'bin', 'bash.exe');
+    if (existsSync(exe)) return exe;
+  }
+  throw new Error(
+    `未找到 MSYS2 bash.exe（已探测: ${MSYS_CANDIDATES.join(' | ')}）。`
+    + '请先安装 MSYS2，或设置 MSYS2_HOME=C:\\msys64。',
+  );
+}
 
 const ARCHS = ['x64', 'x86', 'arm64'];
 
@@ -46,9 +65,7 @@ function shellQuote(value) {
 export function buildTrimmedFFmpeg(arch, { quiet = false } = {}) {
   if (!ARCHS.includes(arch)) throw new Error(`未知架构: ${arch}`);
   if (process.platform !== 'win32') throw new Error('裁剪版 FFmpeg 必须在 Windows 本机构建');
-  if (!existsSync(MSYS_BASH)) {
-    throw new Error(`未找到 MSYS2：${MSYS_BASH}。请先安装 MSYS2 及 mingw-w64 工具链。`);
-  }
+  const MSYS_BASH = msysBash();
 
   const srcRoot = path.join(DEPS_CACHE, 'ffmpeg-src');
   const outRoot = path.join(DEPS_CACHE, 'ffmpeg-trimmed', arch);
@@ -71,6 +88,14 @@ export function buildTrimmedFFmpeg(arch, { quiet = false } = {}) {
   // - arm64: x64 主机 clang + --sysroot=/clangarm64
   const msystem = arch === 'x86' ? 'MINGW32' : 'MINGW64';
   const env = { ...process.env, MSYSTEM: msystem };
+
+  // 新电脑只装了 MSYS2 本体时，make/diffutils/mingw-w64 等包可能缺失；
+  // 在 MSYS2 内按需安装，避免 FFmpeg configure 因 cmp 缺失误判 HAVE_CBRT。
+  if (!bootstrapDone) {
+    const bootstrap = toMsysPath(BOOTSTRAP_SH);
+    run(MSYS_BASH, ['-lc', shellQuote(bootstrap)], { env: { ...process.env, MSYSTEM: 'MSYS' } });
+    bootstrapDone = true;
+  }
 
   const sh = toMsysPath(BUILD_SH);
   const src = toMsysPath(srcRoot);

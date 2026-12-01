@@ -58,6 +58,20 @@ target/release/bili-dl -s --port 2636
 
 ## 发布包
 
+### 新电脑无人值守全量打包
+
+从 GitHub 克隆后，只需先安装 Node.js ≥ 20 + pnpm、Rust、MSYS2（Windows）、WSL2（Linux/macOS 打包用）与 DevEco Studio（鸿蒙打包用），然后：
+
+```bash
+pnpm install --frozen-lockfile
+pnpm package:all                         # Windows + Linux + macOS + HarmonyOS
+pnpm package:all -- --skip-macos         # 跳过 macOS
+pnpm package:all -- --reset-wsl          # 删除旧专用 WSL，重建镜像后全量打包
+pnpm package:all -- --harmony-mode=debug # 鸿蒙打 debug 包
+```
+
+`package:all` 只做串联与前置检查，各平台脚本仍可单独运行。它会自动创建/复用专用 WSL 与 Docker 镜像，自动构建桌面前端，按需补齐 MSYS2 包和 Rust target；`--reset-wsl` 会清除旧 WSL 与镜像，用于验证全新环境下可复现打包。
+
 ```bash
 pnpm package              # 依次尝试 x64 / x86 / arm64
 pnpm package x64          # 只打指定架构
@@ -76,9 +90,9 @@ pnpm package x64 arm64    # 打多个指定架构
 
 x86 / arm64 构建需要对应的 MSVC 链接工具链。arm64 还需安装 **MSVC v143 - VS 2022 C++ ARM64 构建工具**，因为 TLS 依赖的 `ring` crate 在交叉编译时必须调用 C 编译器。某架构失败时脚本会继续尝试其余架构，并在末尾汇总成功与失败项。
 
-Windows 打包还需本机 **MSYS2**（默认 `C:\msys64`）来生成裁剪版 FFmpeg，需包含 `mingw-w64-x86_64-toolchain`、`mingw-w64-i686-toolchain`、`mingw-w64-clang-aarch64-toolchain` 以及 `nasm` / `yasm` / `make` / `pkgconf`。可单独执行 `pnpm build:ffmpeg` 预生成三个架构的 FFmpeg；源码与产物缓存在 `.deps-cache\`。
+Windows 打包还需本机 **MSYS2**（默认 `C:\msys64`，可用 `MSYS2_HOME` 覆盖）来生成裁剪版 FFmpeg。`scripts/msys2-bootstrap.sh` 会在首次构建时按需安装 `make`、`diffutils`、`mingw-w64-{x86_64,i686}-gcc/binutils`、`mingw-w64-x86_64-llvm/clang` 并前置清华源，无需手动逐包安装。可单独执行 `pnpm build:ffmpeg` 预生成三个架构的 FFmpeg；源码与产物缓存在 `.deps-cache\`。
 
-> 绿色版的 `data\`、`download\` 都写在解压目录；安装版写在 `%LOCALAPPDATA%\Bilibili Downloader\`。`pnpm package` 会生成每轮独立的 `.stage-*` 临时目录，验证无误后可手动删除。
+> 绿色版的 `data\`、`download\` 都写在解压目录；安装版写在 `%LOCALAPPDATA%\Bilibili Downloader\`。`pnpm package` 每轮使用独立的 `.stage-*` 临时目录，成功后自动清理；设置 `BILI_KEEP_STAGE=1` 可保留用于排查。
 
 ### Linux 多架构包
 
@@ -106,6 +120,7 @@ bash scripts/container/build.sh --type deb tgz           # 指定包类型，空
 bash scripts/container/build.sh --arch arm64 --type tgz  # 只打 arm64 便携版
 bash scripts/container/build.sh --build-jobs 4 --download-jobs 16  # 手动指定并发
 bash scripts/container/build.sh --images-only            # 只构建缺失镜像，不打包
+bash scripts/container/build.sh --base-only              # 只构建共享 base 镜像（macOS 打包前置）
 bash scripts/container/build.sh --network host           # 临时放行容器网络（默认 none）
 
 # 并发也可通过环境变量设置；未指定时自动推导（等价于 auto）
@@ -305,6 +320,12 @@ data/              运行时配置、Cookie、状态、临时文件（不提交�
 download/          默认成品目录（不提交）
 tests/             测试用例（不提交）
 ```
+
+## 许可证
+
+本项目采用 [Mozilla Public License 2.0（MPL-2.0）](LICENSE)。MPL-2.0 是文件级弱 copyleft：修改本项目的源文件需以 MPL-2.0 开源这些文件，但可与其他许可证代码组合使用，无需开源整个衍生作品。
+
+项目分发的部分平台随包内置了第三方组件（FFmpeg 及其依赖），它们使用各自的许可证，不属于 MPL-2.0。完整清单与许可证全文见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)；应用内也可在「设置 → 开源许可」查看。
 
 ## 说明
 

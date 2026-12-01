@@ -102,7 +102,7 @@ pub fn mux(opts: MuxOptions) -> Result<MuxResult> {
 
 #[cfg(target_env = "ohos")]
 unsafe fn err_text(code: i32) -> String {
-    let mut buf = [0i8; 256];
+    let mut buf = [0 as std::ffi::c_char; 256];
     if av_strerror(code, buf.as_mut_ptr(), buf.len()) == 0 {
         std::ffi::CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()
     } else {

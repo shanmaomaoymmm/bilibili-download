@@ -108,7 +108,14 @@ if [ "$ARCH" = "loongarch64" ]; then
   done < "$LOONG_PKGS"
 
   # 优先用解包出的纯运行时包；sysroot 只补工具链提供的 libc/libstdc++/libgcc_s。
-  LIB_DIRS=( "$LOONG_RUNTIME_ROOT/usr/lib/loongarch64-linux-gnu" "$LIBDIR" )
+  # libc/libm/libgcc_s/libatomic/libstdc++ 与 ld-linux 由交叉工具链提供，
+  # 不在运行时 .deb 里；补进搜索路径，避免误把宿主 x86_64 库混进绿色版。
+  LIB_DIRS=(
+    "$LOONG_RUNTIME_ROOT/usr/lib/loongarch64-linux-gnu"
+    "$LIBDIR"
+    /usr/loongarch64-linux-gnu/lib
+    /usr/loongarch64-linux-gnu/lib64
+  )
   GST_DIR="$LOONG_RUNTIME_ROOT/usr/lib/loongarch64-linux-gnu/gstreamer-1.0"
   # sysroot 的 .so 在精简后仍完整，运行时包若未带插件可从这里兜底。
   if [ ! -d "$GST_DIR" ] && [ -d "$LIBDIR/gstreamer-1.0" ]; then
@@ -121,6 +128,12 @@ if [ "$ARCH" = "loongarch64" ]; then
   if [ ! -f "$CERT_SRC" ] && [ -f /etc/ssl/certs/ca-certificates.crt ]; then
     log "警告: 解包结果无 CA 证书，使用宿主 /etc/ssl/certs/ca-certificates.crt"
     CERT_SRC=/etc/ssl/certs/ca-certificates.crt
+  fi
+  # 运行时 .deb 只带 schema 源文件，没有编译产物；共享数据改用宿主 /usr/share。
+  if [ ! -f "$SHARE_ROOT/glib-2.0/schemas/gschemas.compiled" ] \
+      && [ -f /usr/share/glib-2.0/schemas/gschemas.compiled ]; then
+    log "警告: 解包结果无 gschemas.compiled，运行时数据使用宿主 /usr/share"
+    SHARE_ROOT=/usr/share
   fi
 else
   LIB_DIRS=( "$LIBDIR" )
@@ -159,6 +172,11 @@ resolve_and_copy() {
   for dir in "${LIB_DIRS[@]}"; do
     if [ -e "$dir/$soname" ]; then src="$dir/$soname"; break; fi
   done
+  # 少数库（如 libpulsecommon-*.so）放在 multiarch 目录的子目录（pulseaudio/）中，
+  # 顶层直查会漏掉；仅在直查失败时按 SONAME 递归找一次，避免误混入无关架构。
+  if [ -z "$src" ]; then
+    src="$(find "${LIB_DIRS[@]}" -name "$soname" -print -quit 2>/dev/null || true)"
+  fi
   [ -n "$src" ] || return 1
   real="$(readlink -f "$src")"
   [ -f "$real" ] || return 1
@@ -262,6 +280,13 @@ copy_tree "$SHARE_ROOT/fonts/truetype/dejavu" share/fonts/truetype/dejavu
 mkdir -p "$PORTABLE/etc/ssl/certs"
 cp -fL "$CERT_SRC" "$PORTABLE/etc/ssl/certs/ca-certificates.crt"
 log "复制运行时数据: glib schemas / icons / themes / mime / fonts / CA 证书"
+
+# loong64 运行时 .deb 只带 .gschema.xml；宿主 /usr/share 也没有编译产物时现场生成。
+if [ ! -f "$PORTABLE/share/glib-2.0/schemas/gschemas.compiled" ] \
+    && command -v glib-compile-schemas >/dev/null 2>&1; then
+  glib-compile-schemas "$PORTABLE/share/glib-2.0/schemas"
+  log "已编译 GSettings schema: gschemas.compiled"
+fi
 
 # ---- 6. patchelf: $ORIGIN/lib（单引号，避免 shell 提前展开）----
 patch_rpath() {

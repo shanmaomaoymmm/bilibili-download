@@ -90,13 +90,19 @@ echo "=== 1. 配置 sid loong64 源 ==="
 echo "deb [arch=loong64] $SID sid main" > /etc/apt/sources.list.d/loong64-sid.list
 dpkg --add-architecture loong64
 apt-get update -o Acquire::Retries=5
+# 绿色版需要编译 .gschema.xml；镜像里默认没有 glib-compile-schemas。
+apt-get install -y --no-install-recommends libglib2.0-bin >/dev/null
 
 echo "=== 2. 解析 webkit2gtk 依赖闭包 ==="
 apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
   --no-breaks --no-replaces --no-enhances \
   libwebkit2gtk-4.1-0:loong64 libjavascriptcoregtk-4.1-0:loong64 \
   libwebkit2gtk-4.1-dev:loong64 libjavascriptcoregtk-4.1-dev:loong64 \
-  2>/dev/null | grep -E '^\w' | sed 's/:loong64//' | sort -u > /tmp/loong-pkglist.txt
+  2>/dev/null | grep -E '^\w' | sed 's/:loong64//' > /tmp/loong-pkglist.raw
+# apt-cache depends 会把 libssl/libgnutls 之类的虚拟名解析掉，但 WebKit/GStreamer
+# 的 DT_NEEDED 实际需要这两个 t64 实体包；显式补齐，否则绿色版缺 libssl.so.3。
+printf '%s\n' libssl3t64 libgnutls30t64 >> /tmp/loong-pkglist.raw
+sort -u /tmp/loong-pkglist.raw > /tmp/loong-pkglist.txt
 echo "候选包数: $(wc -l < /tmp/loong-pkglist.txt)"
 
 echo "=== 3. 并发下载 loong64 .deb（缓存复用 + $JOBS 线程）==="
@@ -271,13 +277,17 @@ else
     [ -z "$pkg" ] && continue
     # 这些由交叉工具链 sysroot 提供；从 Debian 下载会与宿主 multiarch 冲突或无用。
     case "$pkg" in
-      libc6|libc6-dev|libgcc-s1|libstdc++6|libatomic1|libssl3*|libgnutls*) continue ;;
+      libc6|libc6-dev|libgcc-s1|libstdc++6|libatomic1) continue ;;
     esac
     apt-get download "${pkg}:loong64" >/dev/null 2>&1 && n=$((n + 1))
   done < /tmp/loong-pkglist.txt
   downloaded="$n"
 fi
 echo "可用包: $downloaded 个"
+
+# libssl/libgnutls 是 WebKit/GStreamer 插件的 DT_NEEDED，但不会出现在 apt 依赖树里。
+# 索引解析路径可能漏掉它们，这里直接从 sid loong64 源补下实体包。
+(cd "$CACHE" && apt-get download libssl3t64:loong64 libgnutls30t64:loong64 >/dev/null 2>&1) || true
 
 echo "=== 4. 补 flite 与 ALSA（webkit DT_NEEDED 需要，但不在 apt 依赖树中）==="
 # flite：webkit 的语音合成后端；ALSA：flite.so 依赖 libasound.so.2。

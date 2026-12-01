@@ -16,7 +16,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     CARGO_HOME=/root/.cargo \
     RUSTUP_HOME=/root/.rustup \
-    PNPM_HOME=/root/.local/share/pnpm
+    PNPM_HOME=/root/.local/share/pnpm \
+    CARGO_HTTP_TIMEOUT=60 \
+    CARGO_NET_RETRY=5
 
 # bili-apt：逐候选改写 deb822/list 源并 apt-get update，第一个成功即用。
 # 后续 RUN 统一调用它，避免某次 apt update 因主源 403 整体失败。
@@ -58,8 +60,9 @@ RUN set -eux; \
     mkdir -p /opt/ffmpeg-src; \
     FFMPEG_SRC_OK=0; \
     for url in \
-      https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz \
       https://mirrors.tuna.tsinghua.edu.cn/ffmpeg/releases/ffmpeg-7.1.1.tar.xz \
+      https://mirrors.aliyun.com/ffmpeg/releases/ffmpeg-7.1.1.tar.xz \
+      https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz \
       https://ghfast.top/https://github.com/FFmpeg/FFmpeg/releases/download/n7.1.1/ffmpeg-7.1.1.tar.xz; do \
       if curl -fL --retry 2 --max-time 900 "$url" -o /tmp/ffmpeg-7.1.1.tar.xz; then \
         tar -xJf /tmp/ffmpeg-7.1.1.tar.xz -C /opt/ffmpeg-src; \

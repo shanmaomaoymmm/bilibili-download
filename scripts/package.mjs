@@ -61,16 +61,19 @@ const ARCH_TARGETS = {
  */
 const WEBVIEW2_CABS = {
   x64: {
-    url: 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/4fe269a2-de5a-488b-b6a0-9d9a42d641b8/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.45.x64.cab',
-    sha256: null,
+    url: process.env.BILI_WEBVIEW2_X64_URL
+      ?? 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/4fe269a2-de5a-488b-b6a0-9d9a42d641b8/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.45.x64.cab',
+    sha256: process.env.BILI_WEBVIEW2_X64_SHA256 ?? null,
   },
   x86: {
-    url: 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/7bf8ee1e-f135-489c-81a6-d1f540583f17/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.45.x86.cab',
-    sha256: null,
+    url: process.env.BILI_WEBVIEW2_X86_URL
+      ?? 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/7bf8ee1e-f135-489c-81a6-d1f540583f17/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.45.x86.cab',
+    sha256: process.env.BILI_WEBVIEW2_X86_SHA256 ?? null,
   },
   arm64: {
-    url: 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/c1261e7b-e4ea-4c30-b939-e7551d5996c1/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.45.arm64.cab',
-    sha256: null,
+    url: process.env.BILI_WEBVIEW2_ARM64_URL
+      ?? 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/c1261e7b-e4ea-4c30-b939-e7551d5996c1/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.45.arm64.cab',
+    sha256: process.env.BILI_WEBVIEW2_ARM64_SHA256 ?? null,
   },
 };
 function log(msg) {
@@ -134,7 +137,11 @@ function expandCab(cab, dest) {
     return;
   }
   mkdirSync(dest, { recursive: true });
-  run('expand.exe', ['-F:*', cab, dest], { shell: false });
+  // MSYS2 的 /usr/bin/expand.exe 是 GNU coreutils 的 expand（制表符转空格），
+  // 会抢在 C:\Windows\System32\expand.exe 之前命中 PATH。必须显式指定系统 CAB 解压器。
+  const systemExpand = path.join(process.env.WINDIR ?? 'C:\\Windows', 'System32', 'expand.exe');
+  const expandExe = existsSync(systemExpand) ? systemExpand : 'expand.exe';
+  run(expandExe, ['-F:*', cab, dest], { shell: false });
 }
 
 /** 准备 WebView2 固定运行时：返回包内 webview2/ 目录（含 msedgewebview2.exe）。 */
@@ -196,6 +203,9 @@ function stageCli(p) {
     `${JSON.stringify({ name: 'bili-dl', version: VERSION, portable: true, runtime: 'rust', web: 'web' }, null, 2)}\n`,
   );
   copyFileSync(path.join(ROOT, 'docs', DOC_NAME), path.join(p.runtime, DOC_NAME));
+  // 开源许可证：MPL-2.0 要求分发可执行文件时附带许可证全文；第三方声明随附。
+  copyFileSync(path.join(ROOT, 'LICENSE'), path.join(p.runtime, 'LICENSE-MPL-2.0.txt'));
+  copyFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), path.join(p.runtime, 'THIRD_PARTY_NOTICES.md'));
 
   // Web 远程模式需要随包携带前端静态资源；开发期 CLI 会直接读 apps/desktop/dist。
   const webSrc = path.join(ROOT, 'apps', 'desktop', 'dist');
@@ -291,8 +301,15 @@ function report(results) {
     }
   }
   log(`发布包内置：GUI 可执行文件、Rust CLI 可执行文件、Web 前端、bili-dl.json、${DOC_NAME}（无需 Node.js）`);
-  const stages = results.filter((r) => r.stage).map((r) => path.relative(ROOT, r.stage));
-  if (stages.length) log(`本轮临时目录（可手动删除）: ${stages.join(', ')}`);
+  const stages = results.filter((r) => r.stage && existsSync(r.stage));
+  if (stages.length) {
+    if (process.env.BILI_KEEP_STAGE === '1') {
+      log(`本轮临时目录（BILI_KEEP_STAGE=1，保留）: ${stages.map((r) => path.relative(ROOT, r.stage)).join(', ')}`);
+    } else {
+      for (const r of stages) rmSync(r.stage, { recursive: true, force: true });
+      log('已清理本轮临时目录（设置 BILI_KEEP_STAGE=1 可保留）');
+    }
+  }
 }
 
 function requestedArchs() {
@@ -306,11 +323,27 @@ function requestedArchs() {
 }
 
 // ---- 主流程 ----
+if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) {
+  process.stdout.write([
+    '用法: node scripts/package.mjs [x64|x86|arm64]...',
+    '',
+    '不传架构时依次构建 x64 / x86 / arm64。',
+    '环境变量:',
+    '  BILI_KEEP_STAGE=1        保留本轮 .stage-* 临时目录',
+    '  BILI_WEBVIEW2_X64_URL    覆盖 x64 WebView2 CAB 下载地址',
+    '  BILI_WEBVIEW2_X64_SHA256 覆盖 x64 WebView2 CAB 校验值',
+    '',
+  ].join('\n'));
+  process.exit(0);
+}
+
 if (process.platform !== 'win32') {
   throw new Error('Windows 发布包必须在 Windows 上构建');
 }
 
 const archs = requestedArchs();
+// 全新克隆必须先安装依赖；已安装时 pnpm 会快速校验后返回。
+run('pnpm', ['install', '--frozen-lockfile']);
 run('pnpm', ['--filter', '@bili/desktop', 'build']);
 
 const results = [];
@@ -324,25 +357,40 @@ for (const arch of archs) {
     // CLI 静态链接 CRT：消除对 VC++ 2015-2022 Redistributable（VCRUNTIME140.dll）的依赖。
     // 只影响 bili-cli，不改变 GUI 与原生库的构建方式。
     const cliEnv = { ...process.env, RUSTFLAGS: `${process.env.RUSTFLAGS ?? ''} -C target-feature=+crt-static`.trim() };
-    if (arch === 'arm64') {
-      // ring 的 C 代码在 ARM64 MSVC 目标下由 cc-rs 找 clang：PATH 里通常没有，
-      // 而 VS 自带的 ARM64/bin/clang.exe 是 ARM64 主机程序、x64 开发机跑不了（os 216）。
-      // 必须用 VS 的 x64 主机版 clang（支持 --target=aarch64-pc-windows-msvc 交叉编译）。
+    if (arch === 'x86' || arch === 'arm64') {
+      // ring 的 C 代码需要 C 编译器：
+      // - x86: MSVC 的 HostX64/x86 cl.exe 在本机可能长期挂起（cc-rs 调它编译
+      //   cpu_intel.c 时 CPU 时间为 0），改用 VS 的 x64 主机 clang 交叉编译。
+      // - arm64: VS 自带的 ARM64/bin/clang.exe 是 ARM64 主机程序、x64 开发机跑不了（os 216）。
+      // 两者都使用 VS 的 x64 主机版 clang（位于 VC\Tools\Llvm\bin）。
       const pf = process.env.ProgramFiles ?? 'C:\\Program Files';
       const pf86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
       const vsClangs = [];
+      // vswhere 覆盖自定义安装目录；常见目录兜底，兼容 VS 2019/2022/2026。
+      const vswhere = path.join(pf86, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+      if (existsSync(vswhere)) {
+        const r = spawnSync(vswhere, ['-latest', '-products', '*', '-property', 'installationPath'], {
+          encoding: 'utf8', shell: false,
+        });
+        const dir = String(r.stdout ?? '').trim().split(/\r?\n/)[0];
+        if (dir) vsClangs.push(path.join(dir, 'VC', 'Tools', 'Llvm', 'bin', 'clang.exe'));
+      }
       for (const base of [pf, pf86]) {
-        for (const ed of ['Community', 'Professional', 'Enterprise', 'BuildTools']) {
-          vsClangs.push(path.join(base, 'Microsoft Visual Studio', '2022', ed,
-            'VC', 'Tools', 'Llvm', 'bin', 'clang.exe'));
+        for (const year of ['2026', '2022', '2019']) {
+          for (const ed of ['Community', 'Professional', 'Enterprise', 'BuildTools']) {
+            vsClangs.push(path.join(base, 'Microsoft Visual Studio', year, ed,
+              'VC', 'Tools', 'Llvm', 'bin', 'clang.exe'));
+          }
         }
       }
-      const clang = [process.env.CC_aarch64_pc_windows_msvc, ...vsClangs].find((v) => v && existsSync(v));
+      const ccVar = arch === 'x86' ? 'CC_i686_pc_windows_msvc' : 'CC_aarch64_pc_windows_msvc';
+      const ccHyphenVar = arch === 'x86' ? 'CC_i686-pc-windows-msvc' : 'CC_aarch64-pc-windows-msvc';
+      const clang = [process.env[ccVar], ...vsClangs].find((v) => v && existsSync(v));
       if (clang) {
         // cc-rs 识别下划线形式（规范化 target），同时设连字符形式兜底。
-        cliEnv.CC_aarch64_pc_windows_msvc = clang;
-        cliEnv['CC_aarch64-pc-windows-msvc'] = clang;
-        log(`[arm64] 使用 clang 交叉编译 ring: ${clang}`);
+        cliEnv[ccVar] = clang;
+        cliEnv[ccHyphenVar] = clang;
+        log(`[${arch}] 使用 clang 编译 ring: ${clang}`);
       }
     }
     run('cargo', ['build', '-p', 'bili-cli', '--release', '--target', triple], { env: cliEnv });

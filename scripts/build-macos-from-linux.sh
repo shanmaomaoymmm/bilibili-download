@@ -301,6 +301,13 @@ assemble_app() {
   if [ -f "$ROOT/docs/CLI-USAGE.md" ]; then
     cp "$ROOT/docs/CLI-USAGE.md" "$app/Contents/Resources/CLI-USAGE.md"
   fi
+  # 开源许可证：MPL-2.0 要求分发可执行文件时附带许可证全文；第三方声明随附。
+  if [ -f "$ROOT/LICENSE" ]; then
+    cp "$ROOT/LICENSE" "$app/Contents/Resources/LICENSE-MPL-2.0.txt"
+  fi
+  if [ -f "$ROOT/THIRD_PARTY_NOTICES.md" ]; then
+    cp "$ROOT/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
+  fi
   echo "$app"
 }
 

@@ -96,7 +96,7 @@ FFmpeg 来自 `third_party/ffmpeg-ohos/`，由 `crates/bili-core/build.rs` 在 O
 
 ## 一键打包鸿蒙电脑（2in1 / arm64）
 
-命令行工具位于 `C:\Users\Qisato\command-line-tools`，其 `bin/`、`ohpm/bin/`、`tool/node/`、`sdk/default/openharmony/toolchains/` 已加入用户 PATH，`COMMAND_LINE_TOOLS_HOME` / `DEVECO_SDK_HOME` / `OHOS_SDK_HOME` / `OHOS_NDK_HOME` / `DEVECO_NODE_HOME` 也已设置（新开终端生效）。脚本不依赖这些变量也能用默认值找到工具。
+打包脚本会自动探测 DevEco Studio（`C:\Program Files\Huawei\DevEco Studio`）或独立 command-line-tools 的 `node` / `hvigor` / `sdk` 布局，无需硬编码个人路径。也可用 `BILI_HARMONY_TOOLS` 环境变量或 `--tools <dir>` 显式指定；sysroot 含空格时会自动转换为 8.3 短路径供 `RUSTFLAGS` 使用。
 
 在仓库根目录执行：
 
@@ -136,9 +136,28 @@ HDC="<DevEco>/sdk/default/openharmony/toolchains/hdc.exe"
 
 HAP 未配置签名，模拟器可直接安装；真机需在 `build-profile.json5` 配置 signingConfigs。
 
-## 使用 CDP 调试 / 自动化
+## 调试功能（构建期可控）
 
-`Index.ets` 在 `aboutToAppear()` 里调用了 `webview.WebviewController.setWebDebuggingAccess(true)`，因此可以用 Chrome DevTools Protocol 直接驱动 WebView 里的 Vue 页面。**发布前请关闭该开关或改成构建期开关。**
+调试能力由 `ets/service/DebugConfig.ets` 统一控制，按构建模式自动切换：
+
+| 构建方式 | WebView/CDP | 页面调试面板 |
+| --- | --- | --- |
+| `--build-mode debug` | 开启 | 开启 |
+| `--build-mode release`（默认） | 关闭 | 关闭 |
+| release + `--web-debug` | 开启 | 关闭 |
+| release + `--debug-panel` | 关闭 | 开启 |
+| release + `--web-debug --debug-panel` | 开启 | 开启 |
+
+```bash
+pnpm package:harmony -- --build-mode debug                 # 调试 HAP
+pnpm package:harmony -- --web-debug --debug-panel          # release 包临时排障
+```
+
+页面调试面板位于左上角标题栏下方，点击「调试信息」展开，显示构建模式、CDP 状态、应用数据目录以及桥接命令/错误/事件计数；只汇总计数和路径，不打印 Cookie 等鉴权参数。`NativeBridge` 在 debug 模式下会把命令名与失败原因写入 hilog（tag `BiliDL-Debug`）。打包脚本会在构建前临时打开对应开关，结束后恢复 `DebugConfig.ets` 原文件，正式包不会带调试入口。
+
+### 使用 CDP 调试 / 自动化
+
+debug 模式（或 release + `--web-debug`）下 ArkWeb 会开启 DevTools/CDP，可以用 Chrome DevTools Protocol 直接驱动 WebView 里的 Vue 页面。
 
 ```bash
 HDC="<DevEco>/sdk/default/openharmony/toolchains/hdc.exe"

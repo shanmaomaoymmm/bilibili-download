@@ -16,6 +16,7 @@
 #   bash scripts/container/build.sh --build-jobs 4           # 同时构建的架构数（不指定则自动）
 #   bash scripts/container/build.sh --download-jobs 16       # 单镜像下载线程数（不指定则自动）
 #   bash scripts/container/build.sh --images-only            # 只构建缺失镜像，不打包
+#   bash scripts/container/build.sh --base-only              # 只构建共享 base 镜像
 #   bash scripts/container/build.sh --network host           # 放行容器网络（默认 none）
 #   bash scripts/container/build.sh --help
 set -euo pipefail
@@ -40,6 +41,7 @@ DOWNLOAD_JOBS_RAW="${BILI_DOWNLOAD_JOBS:-auto}"
 SELECTED=()
 SELECTED_TYPES=()
 IMAGES_ONLY=0
+BASE_ONLY=0
 
 log() { printf '[container] %s\n' "$*"; }
 die() { printf '[container] 错误: %s\n' "$*" >&2; exit 1; }
@@ -176,6 +178,7 @@ while [ $# -gt 0 ]; do
       continue
       ;;
     --images-only) IMAGES_ONLY=1; shift; continue ;;
+    --base-only) BASE_ONLY=1; IMAGES_ONLY=1; shift; continue ;;
     --package-only)
       log "提示：--package-only 已废弃并忽略；脚本现在自动按需构建镜像，直接运行即可。"
       shift; continue
@@ -187,7 +190,7 @@ while [ $# -gt 0 ]; do
       continue
       ;;
     -h|--help)
-      sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) die "未知参数: $1" ;;
@@ -206,8 +209,12 @@ elif [ "${DOWNLOAD_JOBS_RAW,,}" = auto ]; then
 fi
 log "并发: 构建镜像=$BUILD_JOBS，下载线程=$DOWNLOAD_JOBS$AUTO_NOTE"
 
-# 架构：默认全部；all 表示全部；可逗号分隔或重复传入。
-[ "${#SELECTED[@]}" -eq 0 ] && SELECTED=("${ARCHS[@]}")
+# 架构：默认全部；all 表示全部；可逗号分隔或重复传入。--base-only 只准备共享 base。
+if [ "$BASE_ONLY" -eq 1 ]; then
+  SELECTED=()
+else
+  [ "${#SELECTED[@]}" -eq 0 ] && SELECTED=("${ARCHS[@]}")
+fi
 for a in "${SELECTED[@]}"; do
   [ "$a" = "all" ] && { SELECTED=("${ARCHS[@]}"); break; }
 done
@@ -394,13 +401,28 @@ package_all() {
   local a types_csv
   types_csv="$(IFS=,; echo "${SELECTED_TYPES[*]}")"
   log "包类型: $types_csv"
+
+  # 全新克隆没有 .deps-cache/ffmpeg-src。若直接挂载空目录会遮住镜像内预置的
+  # FFmpeg 源码，导致 tar.gz 构建失败。只有宿主缓存确实完整时才覆盖挂载。
+  local -a ffmpeg_mounts=()
+  local host_ffmpeg="$ROOT/.deps-cache/ffmpeg-src/ffmpeg-7.1.1/configure"
+  if [ -f "$host_ffmpeg" ]; then
+    ffmpeg_mounts=(-v "$ROOT/.deps-cache/ffmpeg-src:/opt/ffmpeg-src:ro")
+    log "使用宿主 FFmpeg 源码缓存: $ROOT/.deps-cache/ffmpeg-src"
+  else
+    log "宿主无 FFmpeg 源码缓存，使用镜像内预置的 /opt/ffmpeg-src"
+  fi
+
   for a in "${SELECTED[@]}"; do
     log "打包 $a（网络模式: $NETWORK）"
     docker run --rm --network "$NETWORK" \
       -v "$ROOT:/work" \
       -v "$CDIR/entrypoint.sh:/entrypoint.sh:ro" \
+      "${ffmpeg_mounts[@]}" \
       -e "BILI_ARCH=$a" \
       -e "BILI_TYPES=$types_csv" \
+      -e "BILI_CARGO_OFFLINE=${BILI_CARGO_OFFLINE:-true}" \
+      -e "BILI_ALLOW_APT=${BILI_ALLOW_APT:-0}" \
       "$PREFIX:$a" bash /entrypoint.sh "$a"
   done
 }

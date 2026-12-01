@@ -18,8 +18,8 @@ mkdir -p "$SRC_ROOT" "$OUT_ROOT"
 if [ ! -f "$SRC_DIR/configure" ]; then
   log "准备 FFmpeg $FFMPEG_VERSION 源码"
   URLS=(
-    "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
     "https://mirrors.tuna.tsinghua.edu.cn/ffmpeg/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
+    "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
     "https://ghfast.top/https://github.com/FFmpeg/FFmpeg/releases/download/n$FFMPEG_VERSION/ffmpeg-$FFMPEG_VERSION.tar.xz"
   )
   if [ ! -f "$TAR" ]; then
@@ -137,8 +137,26 @@ cd "$BUILD_DIR"
 "$SRC_DIR/configure" --prefix="$STAGE_PREFIX" "${COMMON_FLAGS[@]}" "${ARCH_FLAGS[@]}"
 
 log "[$TARGET] 开始编译（$JOBS 并行）"
-make -j"$JOBS"
-make install
+# Windows 上 Defender/索引服务偶尔会短暂锁定 MSYS2 工具链或中间文件，
+# 表现为一次性的 "Permission denied" / "Device or resource busy"。
+# 失败后降到单并行重试两次；真实编译错误仍会在三次都失败后暴露。
+retry_make() {
+  local attempt=1
+  local jobs="$1"
+  shift
+  while ! make -j"$jobs" "$@"; do
+    if [ "$attempt" -ge 3 ]; then
+      return 1
+    fi
+    attempt=$((attempt + 1))
+    jobs=1
+    log "编译步骤失败，重试 $attempt/3（单并行）: make $*"
+    sleep 2
+  done
+}
+
+retry_make "$JOBS"
+retry_make 1 install
 
 STAGED_EXE="$STAGE_PREFIX/bin/ffmpeg.exe"
 if [ ! -f "$STAGED_EXE" ]; then

@@ -12,6 +12,7 @@ import {
   THEME_OPTIONS,
 } from '../constants';
 import { useAppState } from '../composables/useAppState';
+import { projectLicense, thirdPartyDocs, type LicenseDoc } from '../licenses';
 import type { AccentMode, ThemeMode } from '../types';
 import CodecSort from './CodecSort.vue';
 import FluentIcon from './FluentIcon.vue';
@@ -163,6 +164,14 @@ function isAccentSelected(hex: string) {
 /** 「查看颜色」用浏览器原生取色器，选完即时应用并保存（Web 存本地，桌面端写盘）。 */
 function openColorPicker() { colorPicker.value?.click(); }
 function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).value); }
+
+// ---- 开源许可查看器 ----
+const licenseExpanded = ref(false);
+const activeLicense = ref<LicenseDoc>(projectLicense);
+function showLicense(doc: LicenseDoc) {
+  activeLicense.value = doc;
+  licenseExpanded.value = true;
+}
 </script>
 
 <template>
@@ -446,6 +455,40 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
                   </div>
                 </Transition>
               </div>
+            </div>
+
+            <!-- 开源许可：展示本项目 MPL-2.0 与随包第三方组件许可证全文。 -->
+            <div class="settings-section subtle-card license-card">
+              <h2 class="section-title">开源许可</h2>
+              <div class="setting-row column">
+                <div>
+                  <strong>{{ projectLicense.title }}</strong>
+                  <div class="tiny muted">{{ projectLicense.subtitle }}</div>
+                </div>
+                <div class="license-actions">
+                  <fluent-button appearance="secondary" @click="showLicense(projectLicense)">查看全文</fluent-button>
+                </div>
+              </div>
+              <div class="license-list">
+                <div v-for="doc in thirdPartyDocs" :key="doc.id" class="license-row">
+                  <div class="license-row-text">
+                    <strong>{{ doc.title }}</strong>
+                    <div class="tiny muted">{{ doc.subtitle }}</div>
+                  </div>
+                  <fluent-button appearance="secondary" @click="showLicense(doc)">查看</fluent-button>
+                </div>
+              </div>
+              <Transition name="accent-collapse">
+                <div v-if="licenseExpanded" class="license-viewer">
+                  <div class="license-viewer-head">
+                    <strong>{{ activeLicense.title }}</strong>
+                    <button class="dialog-close" title="收起" @click="licenseExpanded = false">
+                      <FluentIcon name="close" :size="16" />
+                    </button>
+                  </div>
+                  <pre class="license-text">{{ activeLicense.text }}</pre>
+                </div>
+              </Transition>
             </div>
 
           </div>
@@ -909,4 +952,50 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
 .reset-fade-leave-active { transition: opacity 0.18s ease; }
 .reset-fade-enter-from,
 .reset-fade-leave-to { opacity: 0; }
+
+// ---- 开源许可 ----
+.license-actions { flex: none; }
+.license-list {
+  margin-top: 4px;
+  border-top: 1px solid var(--stroke);
+}
+.license-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--stroke);
+  &:last-child { border-bottom: none; }
+
+  fluent-button { --borderRadiusMedium: 6px; flex: none; }
+}
+.license-row-text { min-width: 0; }
+.license-viewer {
+  margin-top: 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--card-strong);
+}
+.license-viewer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--stroke);
+  font-size: 13px;
+}
+.license-text {
+  margin: 0;
+  padding: 12px;
+  max-height: 320px;
+  overflow: auto;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
 </style>

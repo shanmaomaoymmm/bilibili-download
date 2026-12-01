@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "A portable Bilibili downloader CLI with TypeScript logic and Rust compute layer",
+  "license": "MPL-2.0",
   "scripts": {
     "build": "pnpm --filter @bili/core build && pnpm --filter @bili/cli build",
     "build:cli": "node scripts/build-cli.mjs",
@@ -16,6 +17,7 @@
     "native:build": "cargo build --release --manifest-path packages/native/Cargo.toml",
     "cli": "node packages/cli/dist/index.js",
     "package": "node scripts/package.mjs",
+    "package:all": "node scripts/package-all.mjs",
     "package:linux": "node scripts/package-linux.mjs",
     "package:harmony": "node scripts/package-harmony.mjs"
   },

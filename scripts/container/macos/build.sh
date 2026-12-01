@@ -105,10 +105,12 @@ fi
 
 command -v docker >/dev/null 2>&1 || die "未找到 docker；Linux/WSL 中需先安装并启动 Docker"
 
-# 基础镜像必须是本地已有的 Linux base（debootstrap 国内源构建），缺失时给出
-# 明确指引，绝不回退到 ghcr.io / Docker Hub。
+# 基础镜像来自 Linux 侧的 debootstrap（国内源），不回退到 Docker Hub / ghcr.io。
+# 全新克隆尚未构建 base 时自动按需构建，保证一条命令可跑通；--base-only 只建 base。
 if ! docker image inspect "$BASE_IMAGE" >/dev/null 2>&1; then
-  die "本地缺少基础镜像 $BASE_IMAGE。请先构建 Linux base：bash scripts/container/build.sh --images-only（它从国内 Debian 源 debootstrap，不拉 Docker Hub）"
+  log "本地缺少基础镜像 $BASE_IMAGE，自动从国内 Debian 源构建（不拉取 Docker Hub）"
+  bash "$ROOT/scripts/container/build.sh" --base-only \
+    || die "基础镜像构建失败；可手动执行 bash scripts/container/build.sh --base-only 查看日志"
 fi
 
 if [ "$REBUILD" -eq 1 ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then

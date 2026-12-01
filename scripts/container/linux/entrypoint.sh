@@ -20,8 +20,11 @@ has_type() {
 
 cd /work
 export DEBIAN_FRONTEND=noninteractive
-export CARGO_NET_OFFLINE=true
+# 默认离线复用镜像缓存；当缓存缺包时可由 BILI_CARGO_OFFLINE=false 放行网络解析。
+export CARGO_NET_OFFLINE="${BILI_CARGO_OFFLINE:-true}"
 export PNPM_CONFIG_OFFLINE=true
+# node_modules 由入口显式按镜像内 store 安装完毕，避免 pnpm run 时重复校验并切换 store。
+export npm_config_verify_deps_before_run=false
 export PATH="/root/.cargo/bin:/root/.local/share/pnpm:$PATH"
 
 # 仓库自带的 .cargo/config.toml 也有 source.bili（默认清华），而镜像里的
@@ -50,8 +53,30 @@ echo "[entrypoint] 架构: $ARCH，包类型: ${TYPES[*]}，离线安装前端�
 # 不指定的话 pnpm 会改用 /work/node_modules/.pnpm-store 导致离线缓存未命中。
 pnpm install --offline --frozen-lockfile --store-dir /root/.local/share/pnpm/store
 
+# tar.gz 自包含依赖收集需要 patchelf。镜像未预置时仅在显式放行 apt 的联网构建中补装。
+if ! command -v patchelf >/dev/null 2>&1; then
+  if [ "${BILI_ALLOW_APT:-0}" != "1" ]; then
+    echo "[entrypoint] 缺少 patchelf；请在镜像中预装，或用 --network host 并设 BILI_ALLOW_APT=1" >&2
+    exit 1
+  fi
+  echo "[entrypoint] 安装 patchelf"
+  apt-get update -o Acquire::Retries=5 >/dev/null
+  apt-get install -y --no-install-recommends patchelf >/dev/null
+fi
+
 echo "[entrypoint] 构建 Web 前端"
 pnpm --filter @bili/desktop build
+
+# 老镜像可能没有保留 loong64 运行时 .deb（tar.gz 自包含依赖需要）。
+if [ "$ARCH" = loongarch64 ] && [ ! -d /opt/loong64-runtime-debs ]; then
+  if [ "${BILI_ALLOW_APT:-0}" != "1" ]; then
+    echo "[entrypoint] 镜像缺少 loong64 运行时包；请用 --network host 并设 BILI_ALLOW_APT=1" >&2
+    exit 1
+  fi
+  echo "[entrypoint] 准备 loong64 运行时包（首次会下载 sid loong64 依赖）"
+  # 用工作区挂载的当前脚本，镜像内 /opt 的副本可能是旧版（不保留 .deb）。
+  bash /work/scripts/setup-loong-sysroot.sh
+fi
 
 echo "[entrypoint] 调用 package-linux.mjs"
 case "$ARCH" in

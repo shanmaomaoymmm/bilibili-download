@@ -40,6 +40,8 @@ const VERSION = pkg.version;
 
 const RELEASES = path.join(ROOT, 'releases');
 const DEPS_CACHE = path.join(ROOT, '.deps-cache');
+// 容器内默认使用镜像预置源码；外部 Linux 构建可用 BILI_FFMPEG_SRC 指向自定义源码根目录。
+const FFMPEG_SRC = process.env.BILI_FFMPEG_SRC || '/opt/ffmpeg-src';
 const CLI_NAME = 'bili-dl';
 const GUI_NAME = 'bili-desktop';
 const DOC_NAME = 'CLI-USAGE.md';
@@ -143,6 +145,9 @@ function stageRuntime(stage, cfg) {
     `${JSON.stringify({ name: 'bili-dl', version: VERSION, portable: true, runtime: 'rust', web: 'web' }, null, 2)}\n`,
   );
   copyFileSync(path.join(ROOT, 'docs', DOC_NAME), path.join(runtime, DOC_NAME));
+  // 开源许可证：MPL-2.0 要求分发可执行文件时附带许可证全文；第三方声明随附。
+  copyFileSync(path.join(ROOT, 'LICENSE'), path.join(runtime, 'LICENSE-MPL-2.0.txt'));
+  copyFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), path.join(runtime, 'THIRD_PARTY_NOTICES.md'));
 
   const webSrc = path.join(ROOT, 'apps', 'desktop', 'dist');
   if (!existsSync(path.join(webSrc, 'index.html'))) {
@@ -223,7 +228,7 @@ function buildTgz(stage, runtime, cfg, arch) {
   const ffmpegOut = path.join(DEPS_CACHE, `ffmpeg-linux-${arch}`);
   const ffmpegBin = path.join(ffmpegOut, 'out', 'bin', 'ffmpeg');
   const ffmpegLicense = path.join(ffmpegOut, 'out', 'bin', 'FFMPEG-LICENSE.txt');
-  run('bash', ['scripts/ffmpeg-build-linux.sh', arch, '/opt/ffmpeg-src', ffmpegOut]);
+  run('bash', ['scripts/ffmpeg-build-linux.sh', arch, FFMPEG_SRC, ffmpegOut]);
   if (!existsSync(ffmpegBin)) throw new Error(`找不到裁剪版 FFmpeg: ${ffmpegBin}`);
   if (!existsSync(ffmpegLicense)) throw new Error(`找不到 FFmpeg 许可证: ${ffmpegLicense}`);
   copyFileSync(ffmpegBin, path.join(portable, 'ffmpeg'));

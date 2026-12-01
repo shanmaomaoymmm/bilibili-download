@@ -60,6 +60,14 @@ apps/harmony/entry/build/
 apps/harmony/**/generated/
 apps/harmony/phoneSettingConfig_Phone.json
 
+# HarmonyOS rawfile/www 由 scripts/package-harmony.mjs 从 apps/desktop/dist 生成。
+# 只提交源文件 tauri-bridge.js；带 hash 的 assets 与内联页面不入库。
+apps/harmony/entry/src/main/resources/rawfile/www/assets/
+apps/harmony/entry/src/main/resources/rawfile/www/index.html
+apps/harmony/entry/src/main/resources/rawfile/www/remote/assets/
+apps/harmony/entry/src/main/resources/rawfile/www/remote/index.html
+apps/harmony/entry/src/main/resources/rawfile/www/remote/files.json
+
 # 第三方预编译包的下载缓存与解包中间产物（库文件本身需要入库）
 third_party/ffmpeg-ohos/*.zip
 third_party/ffmpeg-ohos/**/RELINK/

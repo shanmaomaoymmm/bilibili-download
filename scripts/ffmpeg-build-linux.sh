@@ -55,6 +55,7 @@ case "$TARGET" in
       --target-os=linux
       --cc=loongarch64-linux-gnu-gcc
       --cxx=loongarch64-linux-gnu-g++
+      --strip=loongarch64-linux-gnu-strip
       --sysroot="$LOONG_SYSROOT"
       --extra-cflags="--sysroot=$LOONG_SYSROOT"
       --extra-ldflags="--sysroot=$LOONG_SYSROOT"

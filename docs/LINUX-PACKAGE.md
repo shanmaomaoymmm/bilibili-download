@@ -102,6 +102,7 @@ bash scripts/container/build.sh --type deb tgz           # 指定包类型，空
 bash scripts/container/build.sh --arch arm64 --type tgz  # 只打 arm64 便携版
 bash scripts/container/build.sh --build-jobs 4 --download-jobs 16  # 手动指定并发
 bash scripts/container/build.sh --images-only            # 只构建缺失镜像，不打包
+bash scripts/container/build.sh --base-only              # 只构建共享 base 镜像（macOS 交叉打包依赖）
 bash scripts/container/build.sh --network host           # 临时放行容器网络（默认 none）
 BILI_BUILD_JOBS=4 BILI_DOWNLOAD_JOBS=16 bash scripts/container/build.sh  # 并发加速（等价环境变量）
 bash scripts/container/build.sh --help
@@ -112,6 +113,8 @@ bash scripts/container/build.sh --help
 `build.sh` 也提供 `--build-jobs` / `-B` 与 `--download-jobs` / `-D`，取值同样是正整数或 `auto`；未指定时自动推导，规则见 4.1 节。非法值（如 `--build-jobs abc`）会立即报错退出。
 
 脚本直接运行即可，**不需要显式设置 `--package-only`**（旧参数保留兼容，会被忽略并提示）：缺少基础工具或镜像时才联网下载，镜像齐全时全流程可离线完成；确实需要网络但所有候选镜像都不可达时会给出明确提示。`BILI_APT_MIRROR` 指定首选源；构建时按候选顺序探测第一个可达源（清华 → 阿里云 → 北外 → 华为 → USTC），USTC 因整机 IP 403 已降至末位兜底，同一顺序也用于 loong64 的 sid 索引和 `.deb` 下载。强制重建镜像需先 `docker rmi` 对应镜像。
+
+全新克隆没有 `.deps-cache/ffmpeg-src` 时不会挂载宿主空目录，而是直接使用 base 镜像中预置的 FFmpeg 7.1.1 源码；只有宿主缓存完整（存在 `ffmpeg-7.1.1/configure`）时才覆盖挂载。需要换源码版本时可用 `BILI_FFMPEG_SRC` 指向自定义根目录。
 
 `releases/` 中的同名安装包**默认覆盖**，重复打包无需先手动删除旧文件：`package-linux.mjs` 在构建前清理 tauri bundle 目录中的旧 deb/rpm，落盘前删除同名产物；loongarch64 的手工 deb/rpm 同样先删除旧文件再生成。日志会打印 `覆盖已有产物` / `清理旧 bundle`。
 

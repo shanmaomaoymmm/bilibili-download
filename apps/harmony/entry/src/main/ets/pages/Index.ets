@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
 import { TauriBridge } from '../service/TauriBridge';
 import { NativeBridge } from '../service/NativeBridge';
+import { DebugConfig } from '../service/DebugConfig';
 
 /**
  * 鸿蒙端直接运行桌面端 Vite 产物（rawfile/www）。
@@ -15,13 +16,18 @@ struct Index {
   private nativeBridge: NativeBridge | null = null;
   @State private ready: boolean = false;
   @State private initError: string = '';
+  @State private debugExpanded: boolean = false;
+  @State private debugText: string = '';
 
   aboutToAppear(): void {
-    try {
-      // 调试期打开 ArkWeb DevTools/CDP；发布版本应关闭或改为构建开关。
-      webview.WebviewController.setWebDebuggingAccess(true);
-    } catch (error) {
-      console.error('[web-debug] ' + JSON.stringify(error));
+    // CDP 只由构建模式/打包参数决定：release 包默认不暴露调试端口。
+    if (DebugConfig.webDebugging) {
+      try {
+        webview.WebviewController.setWebDebuggingAccess(true);
+        DebugConfig.log('ArkWeb CDP/WebView 调试已开启');
+      } catch (error) {
+        DebugConfig.warn('开启 WebView 调试失败: ' + JSON.stringify(error));
+      }
     }
 
     const context = getContext(this) as common.UIAbilityContext;
@@ -64,6 +70,33 @@ struct Index {
           .fontSize(14)
           .fontColor('#B00020')
           .padding(16);
+      }
+      if (DebugConfig.panel) {
+        Column() {
+          if (this.debugExpanded) {
+            Text(this.debugText)
+              .fontSize(11)
+              .fontColor('#CFE8FF')
+              .lineHeight(16)
+              .padding({ left: 10, right: 10, bottom: 6 })
+              .textAlign(TextAlign.Start);
+          }
+          Text(this.debugExpanded ? '收起调试' : '调试信息')
+            .fontSize(11)
+            .fontColor('#FFFFFF')
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .onClick(() => {
+              this.debugExpanded = !this.debugExpanded;
+              if (this.debugExpanded) {
+                this.debugText = this.nativeBridge !== null
+                  ? this.nativeBridge.debugInfo()
+                  : '原生桥尚未就绪';
+              }
+            });
+        }
+        .backgroundColor('#CC202830')
+        .borderRadius(8)
+        .position({ x: 12, y: 72 });
       }
     }
     .width('100%')
