@@ -26,16 +26,30 @@ pub struct MuxResult {
 }
 
 /// 自动探测 FFmpeg 可执行文件。
+///
+/// 优先级：显式配置 > 包内自带（GUI/CLI 同级）> PATH > WinGet 安装位置。
+/// 发布包把 ffmpeg 放在可执行文件同级，使其脱离系统 FFmpeg 也能合流。
 pub fn find_ffmpeg(explicit: &str) -> Option<PathBuf> {
     if !explicit.is_empty() {
         let p = PathBuf::from(explicit);
         if p.exists() { return Some(p); }
     }
-    // 1) PATH
+    // 1) 包内自带：优先按当前进程 exe 定位，发布包中 ffmpeg 与 exe 同级。
+    #[cfg(windows)]
+    const BIN: &str = "ffmpeg.exe";
+    #[cfg(not(windows))]
+    const BIN: &str = "ffmpeg";
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let p = dir.join(BIN);
+            if p.is_file() { return Some(p); }
+        }
+    }
+    // 2) PATH
     if let Ok(out) = Command::new("ffmpeg").arg("-version").output() {
         if out.status.success() { return Some(PathBuf::from("ffmpeg")); }
     }
-    // 2) 常见 WinGet 安装位置
+    // 3) 常见 WinGet 安装位置
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         let p = PathBuf::from(local)
             .join("Microsoft").join("WinGet").join("Links").join("ffmpeg.exe");

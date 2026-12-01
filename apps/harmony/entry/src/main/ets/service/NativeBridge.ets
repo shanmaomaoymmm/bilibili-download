@@ -1,4 +1,5 @@
 import { invoke as rustInvoke, setDataDir, takeEvents } from 'libbili_native.so';
+import { window } from '@kit.ArkUI';
 import { TauriBridge } from './TauriBridge';
 
 interface InvokeEnvelope {
@@ -114,6 +115,33 @@ export class NativeBridge {
     if (cmd === 'shutdown_app') {
       this.backend.emit('close-requested', {});
       return this.ok(undefined);
+    }
+
+    // 自绘标题栏的窗口操作：同步执行，保证 startMoving 赶上按下的那一刻。
+    if (cmd === 'window_minimize' || cmd === 'window_toggle_maximize' ||
+        cmd === 'window_start_move' || cmd === 'window_is_maximized') {
+      const mainWindow: window.Window | undefined = AppStorage.get<window.Window>('harmonyWindow');
+      if (mainWindow === undefined) return this.ok(false);
+      try {
+        if (cmd === 'window_minimize') {
+          mainWindow.minimize();
+          return this.ok(undefined);
+        }
+        if (cmd === 'window_start_move') {
+          mainWindow.startMoving();
+          return this.ok(undefined);
+        }
+        const maximized: boolean = mainWindow.getWindowStatus() === window.WindowStatusType.MAXIMIZE;
+        if (cmd === 'window_toggle_maximize') {
+          if (maximized) mainWindow.recover();
+          else mainWindow.maximize();
+          return this.ok(undefined);
+        }
+        return this.ok(maximized);
+      } catch (e) {
+        console.error(`[BiliDL] 窗口命令 ${cmd} 失败: ${String(e)}`);
+        return this.ok(false);
+      }
     }
 
     const key: string = 'r' + (++this.seq);

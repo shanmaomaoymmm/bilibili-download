@@ -270,6 +270,27 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 明暗切换在 `toggleTheme()` 里同时更新 `data-theme`（Mica 卡片）、`applyFluentTheme`（官方控件）与窗口 `win.setTheme`。
 旧的 `.btn` / `.field` / `.chip` / `.switch` / `.segmented` 全局样式已删除。
 
+### 平台外观（windows / macos / linux / harmony）
+
+各平台的标题栏样式、窗口背景材质与「自动」主题色支持由 `bridge.ts` 的 `OS_PLATFORM` 与 Rust 命令共同决定：
+
+| 平台 | 标题栏 | 窗口背景材质 | 自动主题色 |
+|------|--------|--------------|------------|
+| Windows 11（build ≥ 22000） | 右侧三键 | Mica（`window-vibrancy::apply_mica`，随主题切换重调） | ✅ 注册表 Explorer\Accent |
+| Windows 10 | 右侧三键 | 亚克力 Acrylic（`apply_acrylic`，深浅色换蒙版色） | ✅ 同上 |
+| macOS | **左侧红绿灯**（自绘 12px 圆点，悬停显示符号） | Under-window 振动（`apply_vibrancy(UnderWindowBackground)`，setup 一次，AppKit 自动跟随外观） | ✅ `defaults read -g AppleAccentColor`（未设置 = 系统蓝 #0a84ff） |
+| GNOME 系 Linux | 右侧三键 | 无材质，不透明底色 `--bg` | ✅ `gsettings get org.gnome.desktop.interface accent-color`（GNOME 47+，九色映射） |
+| 其它 Linux | 右侧三键 | 无材质，不透明底色 `--bg` | ❌ 固定手动，参照 Web |
+| 鸿蒙（2in1 自绘标题栏） | 右侧三键 + `startMoving` | 无材质，不透明底色 `--bg`（SDK 26 无 `setWindowBackgroundBlur`，HarmonyOS 7.x 才有；系统强调色无公开 API） | ❌ 固定手动，参照 Web |
+| Web | 无（浏览器） | 浏览器底色 `--bg` | ❌ 固定手动 |
+
+实现要点：
+
+- **材质由 Rust 动态设置**：`tauri.conf.json` 不再静态配 `windowEffects`；`setup` 钩子按平台调用 `window-vibrancy`（Win11/Win10/macOS），Linux 与鸿蒙不调用即保持不透明。新增命令 `apply_window_material(dark)`：前端 `applyAppearance` 在明暗主题变化时调用（仅 Windows 需要，mica 换 `dark` 参数、acrylic 换蒙版色 `(32,32,32,140)` / `(243,243,243,170)`）。
+- **自动主题色开关**：新增命令 `supports_system_accent()`——Windows / macOS 恒 true；Linux 按 `XDG_CURRENT_DESKTOP` 判定（gnome/unity/pantheon/cinnamon）；前端 `supportsAccent` 在 `init()` 最先查询（早于 `loadConfig`），`effectiveAccent` 与设置页「主题色」下拉按它分流：不支持的平台固定手动、色板常驻，与 Web 策略一致。
+- **不透明底色**：`_tokens.scss` 新增 `--bg`（浅 #f2f3f5 / 深 #1d1e22），`.app-shell.opaque`（Linux/鸿蒙）与 Web 模式共用；半透明卡片 + `backdrop-filter` 在其上照常渲染。
+- **macOS 红绿灯**：`TitleBar.vue` 按 `OS_PLATFORM` 渲染——macOS 左侧 `.traffic-lights`（红 #ff5f57 关 / 黄 #febc2e 最小化 / 绿 #28c840 最大化，默认纯色圆点，悬停灯组显示符号），Windows / 鸿蒙维持右侧 Fluent 三键。
+
 ## 9. 构建与验证
 
 ```bash
@@ -295,7 +316,7 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 
 - 桌面端：`invoke` / `listen` / `getCurrentWindow` 走 `@tauri-apps/api`；Web 端映射到 `/api/invoke` 与 SSE `/api/events`，窗口 API 用空实现代替。所有页面、状态和方法仍是单例 `useAppState()`，不维护第二套 UI。
 - Rust CLI 的 `web` 模块监听 `0.0.0.0:2636`（`bili-dl -s --port 2636`），首次浏览器访问要求设置用户名/密码，之后用 HttpOnly Cookie 校验。用户名与 `salt$sha256(salt:password)` 存 `data/config.json`。**会话令牌带 24 小时过期时间戳**（`HashMap<token, expiresAt>`），Cookie `Max-Age=86400`，超时服务端拒绝并要求重新登录；前端 `App.vue` 每 60 秒轮询 `/api/session`，过期即回到 `WebGate`。令牌只在服务进程内存保存，重启即失效。
-- 设置页新增「Web 远程」分区：桌面端可开关服务、改端口、改账户密码；Web 端只改账户密码。桌面端开关通过 `web_remote_start/stop` 启停同一个 CLI 的 `-s` 子进程，退出应用时一并清理。
+- 设置页新增「Web 远程」分区：桌面端可开关服务、改端口、改账户密码；Web 端只改账户密码。桌面端开关通过 `web_remote_start/stop` 启停同一个 CLI 的 `-s` 子进程，退出应用时一并清理。Tauri 启动时一律默认关闭 Web 远程：不恢复上次的勾选、不自动拉起服务，并把关闭状态写回 `config.json`；账户与端口设置保留，需用时在设置页手动重新开启。
 - **WebAuthn 通行密钥（无密码登录）**：`crates/bili-cli/src/webauthn.rs` 基于 `webauthn-rs-core`，注册/认证各两步（begin 生成 challenge 并存短期 state，finish 验证）。凭据（公钥 + 计数）存 `data/webauthn.json`，CLI/Web/Tauri 三端共用，因此 `bili-dl webauthn list|revoke` 与桌面设置页、Web 设置页都能撤销令牌。登录页 `WebGate` 在浏览器支持且已注册时显示通行密钥入口。`rpId`/`origin` 从请求 Host 与 `X-Forwarded-Proto` 推导，反向代理可走 HTTPS 域名。
   - 安全上下文限制：WebAuthn 要求 `localhost` 或 HTTPS；`http://<局域网IP>:2636` 下浏览器禁用 `navigator.credentials`，`/api/webauthn/capability` 返回 `usable:false`，前端隐藏入口并保留密码登录。手机免密登录需经 HTTPS 域名访问。
 - Web 端差异：下载目录用文本输入框（远程主机路径）；外观主题保留下拉，主题色固定手动、不显示「自动 / 手动」来源下拉且色板常驻，偏好只存浏览器 localStorage（不写主机 config.json，也不读取 Windows 系统强调色）；任务队列「打开视频」改为 `/files/*` 浏览器播放（支持 Range），隐藏「打开文件夹」；`@media (max-width: 720px)` 将导航改为顶部横向条、内容与设置单列全宽。

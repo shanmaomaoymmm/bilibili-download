@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 use sysinfo::System;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
 type SharedChild = Arc<Mutex<Option<Child>>>;
 
@@ -134,6 +134,18 @@ fn project_root() -> Option<PathBuf> {
     // exe 目录无法定位时再退回 cwd，兼容直接从源码目录运行。
     if let Ok(cwd) = std::env::current_dir() {
         starts.push(cwd);
+    }
+    // Linux deb/rpm 安装版：GUI 在 /usr/bin，CLI 与 bili-dl.json 被 Tauri bundler
+    // 放到 /usr/lib/<productName>/。按 productName 推导该资源目录作为兜底，
+    // 否则 project_root() 找不到标记，GUI 所有命令都会报「找不到项目根目录」。
+    #[cfg(target_os = "linux")]
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(bin_dir) = exe.parent() {
+            if let Some(prefix) = bin_dir.parent() {
+                // 与 tauri.conf.json 的 productName 保持一致。
+                starts.push(prefix.join("lib").join("Bilibili Downloader"));
+            }
+        }
     }
     for start in starts {
         let mut dir = start;
@@ -403,9 +415,10 @@ fn base64_encode(data: &[u8]) -> String {
     out
 }
 
-/// 读取 Windows 当前强调色，供 GUI「主题色：自动」使用。
-/// Windows 把颜色存成 DWORD 的 ABGR，转成前端需要的 #RRGGBB。
-/// 优先取「个性化 → 颜色」里用户选的 AccentColorMenu，DWM 的 AccentColor 兜底。
+/// 读取系统当前强调色，供 GUI「主题色：自动」使用。
+/// - Windows：注册表 Explorer\Accent 的 AccentColorMenu（DWM 兜底），DWORD ABGR。
+/// - macOS：`defaults read -g AppleAccentColor` 的索引映射；键不存在即系统默认蓝。
+/// - Linux：仅 GNOME 系桌面（gsettings accent-color，GNOME 47+）支持，其余返回 None。
 #[tauri::command]
 fn system_accent_color() -> Result<Option<String>, String> {
     #[cfg(windows)]
@@ -429,10 +442,141 @@ fn system_accent_color() -> Result<Option<String>, String> {
             format!("#{r:02x}{g:02x}{b:02x}")
         }))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        const MAC_DEFAULT: &str = "#0a84ff";
+        let index = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleAccentColor"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<i32>().ok());
+        let hex = match index {
+            // macOS 系统设置强调色索引：0=红 1=橙 2=黄 3=绿 4=蓝 5=紫 6=粉 -1=石墨
+            Some(0) => "#ff3b30",
+            Some(1) => "#ff9500",
+            Some(2) => "#ffcc00",
+            Some(3) => "#34c759",
+            Some(4) => "#007aff",
+            Some(5) => "#af52de",
+            Some(6) => "#ff2d55",
+            Some(-1) => "#8e8e93",
+            _ => MAC_DEFAULT,
+        };
+        Ok(Some(hex.to_string()))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        // GNOME 47+ 才有 org.gnome.desktop.interface accent-color；gsettings 输出形如 'blue'。
+        let out = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "accent-color"])
+            .output();
+        let name = out
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().trim_matches('\'').to_string());
+        let hex = match name.as_deref() {
+            Some("teal") => "#2190a4",
+            Some("green") => "#3a944a",
+            Some("yellow") => "#c88800",
+            Some("orange") => "#ed5b00",
+            Some("red") => "#e62d42",
+            Some("pink") => "#d56199",
+            Some("purple") => "#9141ac",
+            Some("slate") => "#6f8396",
+            Some("blue") => "#3584e4",
+            _ => return Ok(None), // 键不存在 / 非 GNOME：前端保持兜底蓝
+        };
+        Ok(Some(hex.to_string()))
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         Ok(None)
     }
+}
+
+/// 当前桌面环境是否支持「自动」系统主题色。
+/// Windows / macOS 原生支持；Linux 仅 GNOME 系桌面支持；鸿蒙无系统强调色 API，参照其余 Linux。
+#[tauri::command]
+fn supports_system_accent() -> bool {
+    #[cfg(windows)]
+    {
+        true
+    }
+    #[cfg(target_os = "macos")]
+    {
+        true
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::env::var("XDG_CURRENT_DESKTOP")
+            .map(|v| {
+                let v = v.to_lowercase();
+                v.contains("gnome")
+                    || v.contains("unity")
+                    || v.contains("pantheon")
+                    || v.contains("cinnamon")
+            })
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(windows, target_os = "macos", all(unix, not(target_os = "macos")))))]
+    {
+        false
+    }
+}
+
+/// Win11 判定：mica 从 build 22000 开始；Win10 及更早用亚克力。
+#[cfg(windows)]
+fn is_windows_11() -> bool {
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+    let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
+    let build: String = hklm
+        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .and_then(|k| k.get_value("CurrentBuildNumber"))
+        .unwrap_or_default();
+    build.trim().parse::<u32>().unwrap_or(19045) >= 22000
+}
+
+/// Win10 亚克力的起始色调：读系统「应用深浅色」，None 时由这里兜底。
+#[cfg(windows)]
+fn system_prefers_dark() -> bool {
+    use winreg::enums::HKEY_CURRENT_USER;
+    let hkcu = winreg::RegKey::predef(HKEY_CURRENT_USER);
+    hkcu.open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|k| k.get_value::<u32, _>("AppsUseLightTheme"))
+        .map(|v| v == 0)
+        .unwrap_or(false)
+}
+
+/// 按平台应用窗口背景材质（幂等，主题切换时前端会重调）：
+/// - Win11：mica；Win10：亚克力（acrylic）。
+/// - macOS：setup 里一次性 under-window 振动，自动跟随系统外观，无需重调。
+/// - Linux / 鸿蒙：不透明背景，无材质。
+fn apply_material(app: &tauri::AppHandle, dark: Option<bool>) -> Result<(), String> {
+    let Some(win) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    #[cfg(windows)]
+    {
+        let dark_now = dark.unwrap_or_else(system_prefers_dark);
+        if is_windows_11() {
+            window_vibrancy::apply_mica(&win, Some(dark_now)).map_err(|e| e.to_string())
+        } else {
+            let tint = if dark_now { (32, 32, 32, 140) } else { (243, 243, 243, 170) };
+            window_vibrancy::apply_acrylic(&win, Some(tint)).map_err(|e| e.to_string())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (win, dark);
+        Ok(())
+    }
+}
+
+/// 前端在明暗主题变化时调用，保持窗口材质与应用主题一致（仅 Windows 需要重调）。
+#[tauri::command]
+fn apply_window_material(app: tauri::AppHandle, dark: Option<bool>) -> Result<(), String> {
+    apply_material(&app, dark)
 }
 
 #[tauri::command]
@@ -1350,9 +1494,107 @@ fn show_in_folder(dir: String, rel: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Windows 绿色版附带 WebView2 固定版本运行时（与 exe 同级的 webview2/ 目录）。
+/// Linux tar.gz 绿色版：exe 同级的 lib/ 存在时，把包内依赖前置到环境变量。
+/// deb/rpm 与开发构建没有 lib/，此函数直接返回，行为完全不变。
+/// 必须在任何 Tauri/WebKit 初始化之前调用，否则动态加载器已缓存系统库路径。
+#[cfg(target_os = "linux")]
+fn setup_portable_env() {
+    fn prepend_path_env(key: &str, dir: &Path) {
+        let mut values = vec![dir.to_path_buf()];
+        if let Some(old) = std::env::var_os(key) {
+            values.extend(std::env::split_paths(&old));
+        }
+        if let Ok(joined) = std::env::join_paths(values) {
+            std::env::set_var(key, joined);
+        }
+    }
+
+    if std::env::var_os("BILI_PORTABLE_ENV").is_some() {
+        return;
+    }
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return,
+    };
+    let root = match exe.parent() {
+        Some(p) => p.to_path_buf(),
+        None => return,
+    };
+    if !root.join("lib").is_dir() {
+        return;
+    }
+
+    prepend_path_env("LD_LIBRARY_PATH", &root.join("lib"));
+    prepend_path_env("GST_PLUGIN_PATH", &root.join("lib/gstreamer-1.0"));
+    // 未设置时补回 GLib 默认数据目录，再前置包内 share，避免丢掉系统数据。
+    if std::env::var_os("XDG_DATA_DIRS").is_none() {
+        std::env::set_var("XDG_DATA_DIRS", "/usr/local/share:/usr/share");
+    }
+    prepend_path_env("XDG_DATA_DIRS", &root.join("share"));
+    std::env::set_var("GSETTINGS_SCHEMA_DIR", root.join("share/glib-2.0/schemas"));
+    std::env::set_var("SSL_CERT_FILE", root.join("etc/ssl/certs/ca-certificates.crt"));
+
+    let cache_home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.clone());
+    let registry = cache_home.join(".cache/bili-dl/gstreamer-registry");
+    if let Some(parent) = registry.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::env::set_var("GST_REGISTRY", &registry);
+    std::env::set_var("BILI_PORTABLE_ENV", "1");
+}
+
+/// 绿色版内置 WebView2 必须在首个 WebView 创建前读取此环境变量；必须在 main() 最开头调用，
+/// 早于 tauri::Builder 初始化任何窗口。系统已装常青版且无内置运行时时保持原行为不变。
+#[cfg(windows)]
+fn use_bundled_webview2() {
+    let exe = match std::env::current_exe() { Ok(p) => p, Err(_) => return };
+    let dir = match exe.parent() { Some(d) => d.join("webview2"), None => return };
+    if !dir.join("msedgewebview2.exe").is_file() { return; }
+    // 已被外部显式指定时尊重外部设置。
+    if std::env::var_os("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER").is_some() { return; }
+    std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &dir);
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    setup_portable_env();
+
+    #[cfg(windows)]
+    use_bundled_webview2();
+
     tauri::Builder::default()
         .manage(AppState::default())
+        // 按平台应用窗口背景材质：Win11 mica / Win10 亚克力 / macOS under-window 振动；
+        // Linux 与鸿蒙不透明无材质。conf 里不再静态配 windowEffects，这里按平台动态决定。
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                // UnderWindowBackground：桌面壁纸透出的模糊底，等效 Win11 mica；
+                // 一次性应用，AppKit 会随系统外观自动切换明暗。setup 在主线程，满足 vibrancy 要求。
+                if let Some(win) = app.get_webview_window("main") {
+                    if let Ok(view) = win.ns_view() {
+                        if let Some(view) = std::ptr::NonNull::new(view) {
+                            unsafe {
+                                let _ = window_vibrancy::apply_vibrancy(
+                                    view,
+                                    window_vibrancy::NSVisualEffectMaterial::UnderWindowBackground,
+                                    None,
+                                    None,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            #[cfg(windows)]
+            {
+                let _ = apply_material(app.handle(), None);
+            }
+            Ok(())
+        })
         // 标题栏关闭按钮、Alt+F4、任务栏关闭都会走这里：先拦下来交给前端弹确认，
         // 用户确认后由 shutdown_app 做清理并 app.exit()，绕过本事件避免死循环。
         .on_window_event(|window, event| {
@@ -1372,6 +1614,8 @@ fn main() {
             max_download_cache_mb,
             cache_cover,
             system_accent_color,
+            supports_system_accent,
+            apply_window_material,
             cli_path,
             web_remote_status,
             web_remote_save_config,

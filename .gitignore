@@ -50,6 +50,10 @@ scripts/verify_ui.py
 # 本地依赖下载缓存（macOS 交叉编译用的 zig / SDK tarball，含 Apple SDK，禁止提交）
 .cache/
 
+# 本地构建缓存：WebView2 运行时、FFmpeg 源码与裁剪版产物（体积大，禁止提交到 GitHub）
+# FFmpeg 源码位于 .deps-cache/ffmpeg-src/，产物位于 .deps-cache/ffmpeg-trimmed/
+.deps-cache/
+
 # HarmonyOS / DevEco 本地构建产物（含绝对路径与本机进程信息）
 apps/harmony/.hvigor/
 apps/harmony/entry/build/

@@ -32,6 +32,8 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { buildTrimmedFFmpeg } from './build-ffmpeg.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -39,6 +41,7 @@ const VERSION = pkg.version;
 const PRODUCT = 'BilibiliDownloader';
 
 const RELEASES = path.join(ROOT, 'releases');
+const DEPS_CACHE = path.join(ROOT, '.deps-cache');
 const CLI_NAME = 'bili-dl.exe';
 const GUI_NAME = 'bili-desktop.exe';
 const DOC_NAME = 'CLI-USAGE.md';
@@ -50,6 +53,26 @@ const ARCH_TARGETS = {
   arm64: 'aarch64-pc-windows-msvc',
 };
 
+/**
+ * 绿色版要做到开箱即用，必须在包内补齐两类外部依赖：
+ *  1) WebView2 固定版本运行时（GUI 不依赖系统常青版、也不需要联网引导安装）
+ *  2) FFmpeg（DASH 音视频合流；打包时按架构从源码生成裁剪版）
+ * WebView2 CAB 下载源集中在此；FFmpeg 由 build-ffmpeg.mjs 生成，缓存到 .deps-cache/。
+ */
+const WEBVIEW2_CABS = {
+  x64: {
+    url: 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/4fe269a2-de5a-488b-b6a0-9d9a42d641b8/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.45.x64.cab',
+    sha256: null,
+  },
+  x86: {
+    url: 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/7bf8ee1e-f135-489c-81a6-d1f540583f17/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.45.x86.cab',
+    sha256: null,
+  },
+  arm64: {
+    url: 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/c1261e7b-e4ea-4c30-b939-e7551d5996c1/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.45.arm64.cab',
+    sha256: null,
+  },
+};
 function log(msg) {
   process.stdout.write(`[package] ${msg}\n`);
 }
@@ -61,11 +84,74 @@ function run(cmd, args, options = {}) {
     cwd: options.cwd ?? ROOT,
     stdio: 'inherit',
     shell,
+    env: options.env ?? process.env,
   });
   if (r.error) throw r.error;
   if (r.status !== 0) {
     throw new Error(`命令失败（退出码 ${r.status}）: ${cmd}`);
   }
+}
+
+/** 下载到缓存（已存在则复用，可选 SHA256 校验）。 */
+function download(url, dest, sha256) {
+  if (existsSync(dest)) {
+    if (sha256) {
+      const actual = createHash('sha256').update(readFileSync(dest)).digest('hex');
+      if (actual === sha256) { log(`复用缓存: ${path.basename(dest)}`); return; }
+      log(`缓存校验失败，重新下载: ${path.basename(dest)}`);
+      rmSync(dest, { force: true });
+    } else {
+      log(`复用缓存: ${path.basename(dest)}`);
+      return;
+    }
+  }
+  log(`下载: ${path.basename(dest)}（${url}）`);
+  run('curl', ['-fL', '--retry', '3', '--max-time', '900', url, '-o', dest], { shell: false });
+  if (sha256) {
+    const actual = createHash('sha256').update(readFileSync(dest)).digest('hex');
+    if (actual !== sha256) throw new Error(`SHA256 不匹配: ${path.basename(dest)}`);
+  }
+}
+
+/** 递归查找 WebView2 主程序（CAB 解压后通常多一层版本目录）。 */
+function findWebview2Exe(root) {
+  if (!existsSync(root)) return null;
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const p = path.join(root, entry.name);
+    if (entry.isFile() && entry.name.toLowerCase() === 'msedgewebview2.exe') return p;
+    if (entry.isDirectory()) {
+      const found = findWebview2Exe(p);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/** 用系统 expand.exe 解 CAB 到指定目录（固定版 WebView2 运行时）。 */
+function expandCab(cab, dest) {
+  if (findWebview2Exe(dest)) {
+    log(`已解压: ${path.basename(dest)}`);
+    return;
+  }
+  mkdirSync(dest, { recursive: true });
+  run('expand.exe', ['-F:*', cab, dest], { shell: false });
+}
+
+/** 准备 WebView2 固定运行时：返回包内 webview2/ 目录（含 msedgewebview2.exe）。 */
+function prepareWebview2(arch) {
+  const meta = WEBVIEW2_CABS[arch];
+  if (!meta) throw new Error(`无 ${arch} 的 WebView2 运行时下载源`);
+  mkdirSync(DEPS_CACHE, { recursive: true });
+  const cab = path.join(DEPS_CACHE, `webview2-${arch}.cab`);
+  download(meta.url, cab, meta.sha256);
+  // CAB 解压后多一层 Microsoft.WebView2.FixedVersionRuntime.<ver>.<arch>/ 目录。
+  const unpacked = path.join(DEPS_CACHE, `webview2-${arch}`);
+  expandCab(cab, unpacked);
+  const exe = findWebview2Exe(unpacked);
+  if (!exe) throw new Error(`未在 ${unpacked} 找到 msedgewebview2.exe`);
+  const src = path.dirname(exe);
+  log(`[${arch}] WebView2 运行时就绪: ${path.relative(ROOT, src)}`);
+  return src;
 }
 
 /** 为一个架构生成独立路径，避免多架构互相覆盖。 */
@@ -118,6 +204,16 @@ function stageCli(p) {
   }
   cpSync(webSrc, path.join(p.runtime, 'web'), { recursive: true, dereference: true });
   log(`[${p.arch}] 内置 CLI / Web 前端: ${path.relative(ROOT, dest)}`);
+
+  // 注意：WebView2 固定运行时只放进绿色版（见 buildPortable），不放进 runtime。
+  // runtime 是安装版与绿色版共享的 Tauri resources；安装版应调用系统 WebView2
+  // （Tauri NSIS 默认 downloadBootstrapper），内置反而浪费体积并绕过系统更新。
+
+  // 开箱即用：打包时由源码生成裁剪版 FFmpeg（x64/x86/arm64），安装版与绿色版共享。
+  const ffmpeg = buildTrimmedFFmpeg(p.arch);
+  copyFileSync(ffmpeg.exe, path.join(p.runtime, 'ffmpeg.exe'));
+  copyFileSync(ffmpeg.license, path.join(p.runtime, 'FFMPEG-LICENSE.txt'));
+  log(`[${p.arch}] 内置裁剪版 FFmpeg: ${path.relative(ROOT, ffmpeg.exe)}`);
 }
 
 /** Tauri 打包时把 runtime 原样放到安装目录根，与 GUI 可执行文件同级。 */
@@ -156,10 +252,27 @@ function buildPortable(p) {
   if (!existsSync(exe)) throw new Error(`找不到 GUI 可执行文件: ${exe}`);
   copyFileSync(exe, path.join(p.portable, GUI_NAME));
 
-  const quoted = (v) => `'${v.replace(/'/g, "''")}'`;
-  const command = `Compress-Archive -Path ${quoted(`${p.portable}\\*`)} `
-    + `-DestinationPath ${quoted(p.zip)} -Force`;
-  run('powershell.exe', ['-NoProfile', '-Command', command], { shell: false });
+  // 绿色版开箱即用：内置 WebView2 固定运行时（GUI 检测 exe 同级 webview2/ 后自动读取）。
+  // 安装版不内置，走系统 WebView2，因此这里只在 buildPortable 阶段复制。
+  const wv2 = prepareWebview2(p.arch);
+  cpSync(wv2, path.join(p.portable, 'webview2'), { recursive: true, dereference: true });
+  log(`[${p.arch}] 绿色版内置 WebView2 运行时: ${path.relative(ROOT, wv2)}`);
+
+  // 包内含 WebView2 运行时（近 1 GB 小文件），Compress-Archive 极慢；
+  // 优先用 7-Zip（压缩率与速度都更好），未安装时回退系统 PowerShell。
+  const sevenZip = [
+    path.join(process.env.ProgramFiles ?? 'C:\\Program Files', '7-Zip', '7z.exe'),
+    path.join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', '7-Zip', '7z.exe'),
+  ].find(existsSync);
+  if (sevenZip) {
+    // 从 portable 目录内压缩所有内容（不含顶层目录），与 Compress-Archive 的 `\\*` 行为一致。
+    run(sevenZip, ['a', '-tzip', '-mx=5', p.zip, '.'], { cwd: p.portable, shell: false });
+  } else {
+    const quoted = (v) => `'${v.replace(/'/g, "''")}'`;
+    const command = `Compress-Archive -Path ${quoted(`${p.portable}\\*`)} `
+      + `-DestinationPath ${quoted(p.zip)} -Force`;
+    run('powershell.exe', ['-NoProfile', '-Command', command], { shell: false });
+  }
 
   if (!existsSync(p.zip)) throw new Error('绿色版 zip 未生成');
   log(`[${p.arch}] 绿色版: ${path.relative(ROOT, p.zip)}`);
@@ -208,7 +321,31 @@ for (const arch of archs) {
   try {
     log(`\n[${arch}] 开始构建，目标 ${triple}`);
     run('rustup', ['target', 'add', triple]);
-    run('cargo', ['build', '-p', 'bili-cli', '--release', '--target', triple]);
+    // CLI 静态链接 CRT：消除对 VC++ 2015-2022 Redistributable（VCRUNTIME140.dll）的依赖。
+    // 只影响 bili-cli，不改变 GUI 与原生库的构建方式。
+    const cliEnv = { ...process.env, RUSTFLAGS: `${process.env.RUSTFLAGS ?? ''} -C target-feature=+crt-static`.trim() };
+    if (arch === 'arm64') {
+      // ring 的 C 代码在 ARM64 MSVC 目标下由 cc-rs 找 clang：PATH 里通常没有，
+      // 而 VS 自带的 ARM64/bin/clang.exe 是 ARM64 主机程序、x64 开发机跑不了（os 216）。
+      // 必须用 VS 的 x64 主机版 clang（支持 --target=aarch64-pc-windows-msvc 交叉编译）。
+      const pf = process.env.ProgramFiles ?? 'C:\\Program Files';
+      const pf86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+      const vsClangs = [];
+      for (const base of [pf, pf86]) {
+        for (const ed of ['Community', 'Professional', 'Enterprise', 'BuildTools']) {
+          vsClangs.push(path.join(base, 'Microsoft Visual Studio', '2022', ed,
+            'VC', 'Tools', 'Llvm', 'bin', 'clang.exe'));
+        }
+      }
+      const clang = [process.env.CC_aarch64_pc_windows_msvc, ...vsClangs].find((v) => v && existsSync(v));
+      if (clang) {
+        // cc-rs 识别下划线形式（规范化 target），同时设连字符形式兜底。
+        cliEnv.CC_aarch64_pc_windows_msvc = clang;
+        cliEnv['CC_aarch64-pc-windows-msvc'] = clang;
+        log(`[arm64] 使用 clang 交叉编译 ring: ${clang}`);
+      }
+    }
+    run('cargo', ['build', '-p', 'bili-cli', '--release', '--target', triple], { env: cliEnv });
     stageCli(p);
     writeTauriPackageConfig(p);
     buildInstaller(p);

@@ -5,7 +5,7 @@
  * 生命周期相关的事件监听由 App.vue 调用 init() / dispose() 驱动。
  */
 import { computed, ref, watch } from 'vue';
-import { appWindow, invoke, IS_WEB, listen, type UnlistenFn } from '../bridge';
+import { appWindow, invoke, IS_WEB, OS_PLATFORM, listen, type UnlistenFn } from '../bridge';
 import { applyAccentVars, applyFluentTheme, resolveAccent } from '../fluent';
 import {
   CODEC_OPTIONS,
@@ -53,6 +53,12 @@ const customAccent = ref('#0f6cbd');
 const recentAccents = ref<string[]>([]);
 const systemDark = ref(false);
 const systemAccent = ref('#0f6cbd');
+/**
+ * 当前桌面是否支持「自动」主题色（系统强调色）。
+ * Windows / macOS 恒可用；Linux 由 Rust 按 XDG_CURRENT_DESKTOP 判定（仅 GNOME 系）；
+ * 鸿蒙无系统强调色 API，与其余 Linux 一样固定手动。init() 时以命令结果覆盖默认值。
+ */
+const supportsAccent = ref(OS_PLATFORM === 'windows' || OS_PLATFORM === 'macos');
 
 /** Web 端外观偏好只存当前浏览器的 localStorage，与远程主机的 config.json 隔离。 */
 const APPEARANCE_STORAGE_KEY = 'bili-dl.appearance.v1';
@@ -250,9 +256,11 @@ watch(
 const dark = computed(() =>
   themeMode.value === 'system' ? systemDark.value : themeMode.value === 'dark',
 );
-/** 实际强调色：仅桌面端「自动」取系统色；Web 端始终用浏览器保存的手动颜色。 */
+/** 实际强调色：支持的平台「自动」取系统色；其余（Web/鸿蒙/非 GNOME Linux）始终用手动颜色。 */
 const effectiveAccent = computed(() =>
-  !IS_WEB && accentMode.value === 'system' ? systemAccent.value : customAccent.value,
+  !IS_WEB && supportsAccent.value && accentMode.value === 'system'
+    ? systemAccent.value
+    : customAccent.value,
 );
 const accentColors = computed(() => resolveAccent(effectiveAccent.value, dark.value));
 
@@ -1316,7 +1324,10 @@ async function loadConfig() {
     codecOrder.value = normalizeCodecOrder(cfg.codec);
     if (typeof cfg.quality === 'string' && cfg.quality) quality.value = cfg.quality;
     else if (typeof cfg.quality === 'number') quality.value = cfg.quality === 0 ? 'auto' : String(cfg.quality);
-    if (typeof cfg.webRemote === 'boolean') webRemote.value = cfg.webRemote;
+    // 桌面端启动时一律以「Web 远程关闭」为初始状态，不恢复上次的勾选；
+    // 账户、端口等设置仍照常读取，用户可在设置页手动重新开启。
+    if (IS_WEB && typeof cfg.webRemote === 'boolean') webRemote.value = cfg.webRemote;
+    else if (!IS_WEB) webRemote.value = false;
     if (typeof cfg.webPort === 'number') webRemotePort.value = cfg.webPort;
     if (typeof cfg.webUsername === 'string' && cfg.webUsername.trim()) webRemoteUsername.value = cfg.webUsername;
     webRemoteHasPassword.value = typeof cfg.webPasswordHash === 'string' && !!cfg.webPasswordHash;
@@ -1406,7 +1417,8 @@ interface WebRemoteStatus {
 async function loadWebRemoteStatus() {
   try {
     const status = await invoke<WebRemoteStatus>('web_remote_status');
-    webRemote.value = status.enabled;
+    // 桌面端每次启动都视为关闭，不把 config.json 里上次的勾选带进界面。
+    webRemote.value = IS_WEB ? status.enabled : false;
     webRemotePort.value = status.port;
     webRemoteUsername.value = status.username;
     webRemoteHasPassword.value = status.hasPassword;
@@ -1541,6 +1553,11 @@ function applyAppearance() {
     void win.setTheme(themeMode.value === 'system' ? null : themeMode.value).catch(() => {
       // 浏览器预览模式下忽略
     });
+    // Windows 的窗口材质需要跟随明暗主题重调（mica 换 dark 参数 / acrylic 换色调）；
+    // macOS 的 under-window 自动跟随系统外观，Linux/鸿蒙无材质。
+    if (OS_PLATFORM === 'windows') {
+      void invoke('apply_window_material', { dark: dark.value }).catch(() => {});
+    }
   }
 }
 
@@ -1735,6 +1752,15 @@ async function init() {
   }
   // 回到窗口时复查系统强调色：仅桌面端需要，Web 端主题色只来自浏览器。
   if (!IS_WEB) window.addEventListener('focus', refreshSystemAccent);
+  // 先确定本平台是否支持「自动」主题色（Linux 按桌面环境判定），再读配置，
+  // loadConfig / effectiveAccent 才能把不支持的平台的 accentMode=system 分流到手动。
+  if (!IS_WEB) {
+    try {
+      supportsAccent.value = await invoke<boolean>('supports_system_accent');
+    } catch {
+      supportsAccent.value = OS_PLATFORM === 'windows' || OS_PLATFORM === 'macos';
+    }
+  }
   await Promise.all([
     loadHistory(), loadQueue(), refreshLoginState(), refreshMaxCache(),
     ...(IS_WEB ? [] : [refreshSystemAccent()]),
@@ -1742,8 +1768,18 @@ async function init() {
   await reconcileRunningState();
   await loadConfig();
   await loadWebRemoteStatus();
-  if (!IS_WEB && webRemote.value && webRemoteUsername.value.trim() && webRemoteHasPassword.value) {
-    await invoke('web_remote_start').catch((e) => addLog('warn', `自动启动 Web 远程失败：${e}`));
+  if (!IS_WEB) {
+    // Tauri 启动时 Web 服务一律默认关闭：不再按上次配置自动拉起，
+    // 同时把关闭状态写回 config.json，保证开关显示与实际状态一致。
+    try {
+      const status = await invoke<WebRemoteStatus>('web_remote_set_enabled', { enabled: false });
+      webRemote.value = status?.enabled === true;
+    } catch (e) {
+      webRemote.value = false;
+      addLog('warn', `启动时关闭 Web 远程失败：${e}`);
+    }
+    // 同步内存配置，避免后续 saveSettings 用旧的 webRemote=true 覆盖落盘结果。
+    if (configRaw.value && typeof configRaw.value === 'object') configRaw.value.webRemote = false;
   }
   applyAppearance();
   await checkExpiredCredentials(); // 凭据失效则提醒重新登录（nav 实测为准；放在外观应用后避免弹窗闪一下）
@@ -1790,7 +1826,7 @@ function dispose() {
 const state = {
   // 状态
   nav, dark, themeMode, accentMode, customAccent, recentAccents, effectiveAccent,
-  systemAccent, maximized, target, kind, quality, concurrency, cacheMB, maxCacheMB,
+  systemAccent, supportsAccent, maximized, target, kind, quality, concurrency, cacheMB, maxCacheMB,
   force, allPages, downloadDir, namingTemplate, multiPageDirTemplate, collectionDirTemplate,
   running, logs, toast, activeRunId, configRaw,
   webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemotePasswordConfirm, webRemoteHasPassword,

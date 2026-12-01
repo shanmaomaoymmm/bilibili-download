@@ -44,13 +44,31 @@ RUN set -eux; \
       > /etc/apt/sources.list.d/debian.sources; \
     bili-apt; \
     apt-get install -y --no-install-recommends \
-      ca-certificates curl git build-essential pkg-config \
+      ca-certificates curl git build-essential pkg-config patchelf \
       make binutils xz-utils zip unzip \
       tar dpkg-dev rpm file \
       python3 perl \
     ; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/*
+
+# 预置 FFmpeg 7.1.1 源码：仅限镜像构建期联网下载，打包期完全离线使用。
+# 打包脚本从 /opt/ffmpeg-src/ffmpeg-7.1.1 读取源码，不再访问网络。
+RUN set -eux; \
+    mkdir -p /opt/ffmpeg-src; \
+    FFMPEG_SRC_OK=0; \
+    for url in \
+      https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz \
+      https://mirrors.tuna.tsinghua.edu.cn/ffmpeg/releases/ffmpeg-7.1.1.tar.xz \
+      https://ghfast.top/https://github.com/FFmpeg/FFmpeg/releases/download/n7.1.1/ffmpeg-7.1.1.tar.xz; do \
+      if curl -fL --retry 2 --max-time 900 "$url" -o /tmp/ffmpeg-7.1.1.tar.xz; then \
+        tar -xJf /tmp/ffmpeg-7.1.1.tar.xz -C /opt/ffmpeg-src; \
+        FFMPEG_SRC_OK=1; break; \
+      fi; \
+    done; \
+    [ "$FFMPEG_SRC_OK" -eq 1 ] || { echo "无法下载 FFmpeg 7.1.1 源码" >&2; exit 1; }; \
+    [ -f /opt/ffmpeg-src/ffmpeg-7.1.1/configure ] || { echo "FFmpeg 源码不完整" >&2; exit 1; }; \
+    rm -f /tmp/ffmpeg-7.1.1.tar.xz
 
 # 五套交叉 gcc/g++（host 工具，互不冲突）+ 各自的 cross libc 头文件。
 # loong64 官方 apt 无索引，其编译器在架构层用独立方式处理。

@@ -43,6 +43,7 @@ ArkTS 侧 `TauriBridge.ets` 现在只保留少量职责：提供应用私有目�
 - Web 远程作为软件功能保留：`NativeRuntime` 实现了 `web_remote_start` / `web_remote_stop` / `web_remote_set_enabled`，在 App 进程内 `tokio::spawn(web::serve_listener(...))`，与本地命令共用 `WebState` 和事件总线；`status/reset/save_config` 仍由 `dispatch` 处理。原始桌面 dist（`www/remote/`）由 ArkTS 在启动时复制到 `filesDir/web`，供远程浏览器加载。
 - 下载目录选择使用 `@ohos.file.picker.DocumentViewPicker` 的 `FOLDER` 模式，并通过 `fileShare.persistPermission/activatePermission` 持久化授权。`file://` 目录直接交给 Rust 写；`datashare://` 文档 URI 仍写入沙箱目录，下载完成后由 `NativeBridge` 根据 `done.files` 用 `fs.copy` 复制到用户所选目录。
 - `run_cli` 不再 spawn 子进程，而是在应用进程内调用 `bili_cli::runtime::run_with_args`；Reporter 的 NDJSON 事件经 `take_events()` 泵回 WebView。
+- 自绘标题栏：鸿蒙电脑（2in1 / pc_all）与 Windows 版一致。`EntryAbility` 在 `loadContent` 后用 `setWindowDecorVisible(false)` / `setWindowDecorHeight(46)` / `setWindowTitleButtonVisible(false, false, false)` 隐藏系统标题栏与三键；前端 46vp 自绘标题栏在 `pointerdown` 时同步调用 `window_start_move`（ArkTS `startMoving()`），三键经 `plugin:window|minimize|toggleMaximize|close` 转发到窗口 API。手机/平板仍用系统标题栏，不受影响。
 
 ## 从桌面端 dist 再生 www/index.html
 
@@ -92,6 +93,31 @@ cargo build -p bili-cli --bin bili-dl --release --target x86_64-unknown-linux-oh
 ```
 
 FFmpeg 来自 `third_party/ffmpeg-ohos/`，由 `crates/bili-core/build.rs` 在 OHOS target 下自动加入链接路径；若该目录缺失，下载 v0.3.2 的 `ffmpeg-n9.0-ohos-{x86_64,arm64-v8a}.zip` 并解压到同名子目录即可。绑定文件 `crates/bili-core/src/ffmpeg_ohos_bindings.rs` 由 bindgen 从 `third_party/ffmpeg-ohos/ffiwrapper.h` 生成。
+
+## 一键打包鸿蒙电脑（2in1 / arm64）
+
+命令行工具位于 `C:\Users\Qisato\command-line-tools`，其 `bin/`、`ohpm/bin/`、`tool/node/`、`sdk/default/openharmony/toolchains/` 已加入用户 PATH，`COMMAND_LINE_TOOLS_HOME` / `DEVECO_SDK_HOME` / `OHOS_SDK_HOME` / `OHOS_NDK_HOME` / `DEVECO_NODE_HOME` 也已设置（新开终端生效）。脚本不依赖这些变量也能用默认值找到工具。
+
+在仓库根目录执行：
+
+```bash
+pnpm package:harmony                 # arm64 / release / 未签名 HAP（鸿蒙电脑）
+pnpm package:harmony -- --type app   # 打 .app（应用市场分发）
+pnpm package:harmony -- --dry-run    # 只看执行计划，不写文件
+```
+
+脚本会依次：同步 `apps/desktop/dist` 到 `rawfile/www` 并重建内联 `index.html`（保留 `tauri-bridge.js` 与 `remote/`）→ 构建 `aarch64-unknown-linux-ohos` 的 `libbili_native.so` 并放入 `entry/libs/arm64-v8a/` → 调用 hvigor `assembleHap`（或 `assembleApp`）→ 把产物复制到 `releases/bili-dl_<版本>_harmony_pc_arm64_release_unsigned.hap`。
+
+首次运行需要 OHOS Rust target：`rustup target add aarch64-unknown-linux-ohos`，或给脚本加 `--install-target` 自动安装。可用 `--skip-native` / `--skip-web` 跳过已完成的步骤，`--arch x86_64` 构建模拟器包，`--build-mode debug` 切调试模式。
+
+真机/鸿蒙电脑需要签名：先设置 `HARMONY_SIGN_STORE_FILE`（.p12）、`HARMONY_SIGN_STORE_PASSWORD`、`HARMONY_SIGN_KEY_ALIAS`、`HARMONY_SIGN_KEY_PASSWORD`、`HARMONY_SIGN_CERT`（.cer）、`HARMONY_SIGN_PROFILE`（.p7b），再执行 `pnpm package:harmony -- --sign`。脚本会临时把签名材料注入 `build-profile.json5`，构建结束后自动恢复原文件。
+
+安装到鸿蒙电脑（脚本结束时会打印完整命令）：
+
+```bash
+hdc list targets
+hdc -t <设备ID> app install -r releases/bili-dl_<版本>_harmony_pc_arm64_release_unsigned.hap
+```
 
 ## 构建与运行到模拟器
 

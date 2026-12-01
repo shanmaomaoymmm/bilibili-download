@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { getWebSession, IS_WEB, webLogout, type WebSession } from './bridge';
+import { getWebSession, IS_WEB, PLATFORM_OPAQUE, webLogout, type WebSession } from './bridge';
 import { useAppState } from './composables/useAppState';
 import TitleBar from './components/TitleBar.vue';
 import NavPane from './components/NavPane.vue';
@@ -86,7 +86,11 @@ onBeforeUnmount(() => {
     :session="session"
     @done="onGateDone"
   />
-  <div v-else-if="ready" class="app-shell" :class="{ 'modal-open': modalOpen, 'web-mode': IS_WEB }">
+  <div
+    v-else-if="ready"
+    class="app-shell"
+    :class="{ 'modal-open': modalOpen, 'web-mode': IS_WEB, 'opaque': PLATFORM_OPAQUE }"
+  >
     <div v-if="IS_WEB" class="web-logout-wrap">
       <fluent-button class="web-logout" appearance="outline" title="退出 Web 登录（不影响 B 站登录）" @click="logoutWeb">
         退出登录
@@ -119,6 +123,12 @@ onBeforeUnmount(() => {
 
 .app-shell.web-mode {
   height: 100dvh;
+  background: var(--bg);
+}
+
+// Linux 与鸿蒙没有窗口背景材质，也不支持系统强调色（参照 Web 策略）：
+// 根节点用不透明底色，半透明卡片在其上正常渲染。
+.app-shell.opaque {
   background: var(--bg);
 }
 

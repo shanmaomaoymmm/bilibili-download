@@ -14,3 +14,8 @@ index = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
 
 [net]
 git-fetch-with-cli = true
+
+# Windows 发布包必须完全自包含：MSVC 目标静态链接 CRT，消除运行机对
+# VC++ 2015-2022 Redistributable（VCRUNTIME140.dll）的依赖。
+# 仅对 bili-cli 构建生效的做法见 scripts/package.mjs（通过 RUSTFLAGS 环境变量传入）；
+# 这里不设全局 target rustflags，避免影响 GUI 与原生库构建。

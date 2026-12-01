@@ -3,6 +3,8 @@
 
 :root {
   color-scheme: light;
+  // 无窗口材质平台的根底色（Web / Linux / 鸿蒙）：等效 Win11 mica 底的浅中性色。
+  --bg: #f2f3f5;
   --text: #1b1b1f;
   --text-2: #44444c;
   --text-3: #6b6b74;
@@ -32,6 +34,7 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --bg: #1d1e22;
   --text: #f4f4f6;
   --text-2: #c6c6ce;
   --text-3: #9a9aa4;

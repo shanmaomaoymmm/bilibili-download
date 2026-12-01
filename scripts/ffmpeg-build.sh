@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# 在 MSYS2 中从源码生成裁剪版 FFmpeg（仅保留本项目需要的 DASH 合流能力）。
+# 由 scripts/build-ffmpeg.mjs 调用，不直接供用户执行。
+set -euo pipefail
+
+TARGET="$1"
+SRC_ROOT="$2"
+OUT_ROOT="$3"
+FFMPEG_VERSION="${FFMPEG_VERSION:-7.1.1}"
+
+SRC_DIR="$SRC_ROOT/ffmpeg-$FFMPEG_VERSION"
+TAR="$SRC_ROOT/ffmpeg-$FFMPEG_VERSION.tar.xz"
+log() { printf '[ffmpeg-build] %s\n' "$*"; }
+
+mkdir -p "$SRC_ROOT" "$OUT_ROOT"
+
+# ---- 1. 下载并解压源码 ----
+if [ ! -f "$SRC_DIR/configure" ]; then
+  log "准备 FFmpeg $FFMPEG_VERSION 源码"
+  URLS=(
+    "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
+    "https://mirrors.tuna.tsinghua.edu.cn/ffmpeg/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
+    "https://ghfast.top/https://github.com/FFmpeg/FFmpeg/releases/download/n$FFMPEG_VERSION/ffmpeg-$FFMPEG_VERSION.tar.xz"
+  )
+  if [ ! -f "$TAR" ]; then
+    ok=0
+    for url in "${URLS[@]}"; do
+      log "尝试下载: $url"
+      if curl -fL --retry 2 --max-time 900 "$url" -o "$TAR.tmp"; then
+        mv -f "$TAR.tmp" "$TAR"
+        ok=1
+        break
+      fi
+      rm -f "$TAR.tmp"
+    done
+    if [ "$ok" -ne 1 ]; then
+      echo "[ffmpeg-build] 无法下载 FFmpeg 源码" >&2
+      exit 1
+    fi
+  fi
+  tar -xJf "$TAR" -C "$SRC_ROOT"
+fi
+
+if [ ! -f "$SRC_DIR/configure" ]; then
+  echo "[ffmpeg-build] 源码不完整: $SRC_DIR/configure 不存在" >&2
+  exit 1
+fi
+
+# ---- 2. 按目标选择工具链 ----
+case "$TARGET" in
+  x64)
+    ARCH_FLAGS=(--arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32-)
+    RUN_VERSION=1
+    ;;
+  x86)
+    ARCH_FLAGS=(--arch=x86 --target-os=mingw32 --cross-prefix=i686-w64-mingw32-)
+    RUN_VERSION=1
+    ;;
+  arm64)
+    # clangarm64/bin 里的 clang 是 ARM64 二进制，x64 开发机无法执行。
+    # 使用 MINGW64 环境的 x64 主机 clang 交叉编译，sysroot 指向 /clangarm64。
+    CC_CMD="clang --target=aarch64-w64-mingw32 --sysroot=/clangarm64 -resource-dir=/clangarm64/lib/clang/23 -fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind"
+    CXX_CMD="clang++ --target=aarch64-w64-mingw32 --sysroot=/clangarm64 -resource-dir=/clangarm64/lib/clang/23 -fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind"
+    ARCH_FLAGS=(
+      --enable-cross-compile
+      --arch=aarch64
+      --target-os=mingw32
+      --sysroot=/clangarm64
+      --cc="$CC_CMD"
+      --cxx="$CXX_CMD"
+      --ar=/mingw64/bin/llvm-ar
+      --nm=/mingw64/bin/llvm-nm
+      --ranlib=/mingw64/bin/llvm-ranlib
+      --strip=/mingw64/bin/llvm-strip
+      --extra-libs=-lbcrypt
+    )
+    command -v clang >/dev/null || { echo "[ffmpeg-build] 缺少 x64 主机 clang" >&2; exit 1; }
+    [ -x /mingw64/bin/llvm-ar ] || { echo "[ffmpeg-build] 缺少 /mingw64/bin/llvm-ar" >&2; exit 1; }
+    RUN_VERSION=0  # ARM64 exe 无法在 x64 开发机直接运行
+    ;;
+  *)
+    echo "[ffmpeg-build] 未知目标: $TARGET（可用 x64/x86/arm64）" >&2
+    exit 1
+    ;;
+esac
+
+# ---- 3. 最小化功能集：只为本地 M4S -> MP4 stream copy 合流 ----
+COMMON_FLAGS=(
+  --disable-everything
+  --enable-avcodec
+  --enable-avformat
+  --enable-avfilter
+  --enable-swscale
+  --enable-swresample
+  --enable-ffmpeg
+  --enable-demuxer=mov
+  --enable-muxer=mp4
+  --enable-protocol=file
+  --disable-ffplay
+  --disable-ffprobe
+  --disable-avdevice
+  --disable-postproc
+  --disable-network
+  --disable-autodetect
+  --disable-doc
+  --disable-debug
+  --enable-small
+  --disable-asm
+  --enable-static
+  --disable-shared
+  --pkg-config-flags=--static
+  --extra-ldflags=-static
+  --ar=ar
+  --nm=nm
+  --ranlib=ranlib
+  --strip=strip
+  --host_cc=gcc
+)
+
+CONFIG_SIGNATURE="$FFMPEG_VERSION|$TARGET|${COMMON_FLAGS[*]}|${ARCH_FLAGS[*]}"
+CONFIG_HASH="$(printf '%s' "$CONFIG_SIGNATURE" | sha256sum | cut -d' ' -f1)"
+
+# 构建目录按配置 hash 隔离，避免删除大目录（安全 hook 会拦截 rm -rf）。
+BUILD_DIR="$OUT_ROOT/build-$CONFIG_HASH"
+STAGE_PREFIX="$OUT_ROOT/stage-$CONFIG_HASH"
+EXE="$OUT_ROOT/out/bin/ffmpeg.exe"
+LICENSE_DST="$OUT_ROOT/out/bin/FFMPEG-LICENSE.txt"
+JOBS="${FFMPEG_JOBS:-2}"
+if [ -f "$EXE" ] && [ -f "$OUT_ROOT/.build-hash" ] && [ "$(cat "$OUT_ROOT/.build-hash")" = "$CONFIG_HASH" ]; then
+  log "复用已构建的 ffmpeg.exe: $EXE"
+  exit 0
+fi
+
+log "[$TARGET] 开始配置裁剪版 FFmpeg"
+mkdir -p "$BUILD_DIR"
+cd "$BUILD_DIR"
+"$SRC_DIR/configure" --prefix="$STAGE_PREFIX" "${COMMON_FLAGS[@]}" "${ARCH_FLAGS[@]}"
+
+log "[$TARGET] 开始编译（$JOBS 并行）"
+make -j"$JOBS"
+make install
+
+STAGED_EXE="$STAGE_PREFIX/bin/ffmpeg.exe"
+if [ ! -f "$STAGED_EXE" ]; then
+  echo "[ffmpeg-build] 未生成 $STAGED_EXE" >&2
+  exit 1
+fi
+mkdir -p "$OUT_ROOT/out/bin"
+cp -f "$STAGED_EXE" "$EXE"
+cp -f "$SRC_DIR/LICENSE.md" "$LICENSE_DST"
+printf '%s' "$CONFIG_HASH" > "$OUT_ROOT/.build-hash"
+
+if [ "$RUN_VERSION" -eq 1 ]; then
+  "$EXE" -version >/dev/null
+fi
+
+log "[$TARGET] 完成: $EXE ($(stat -c%s "$EXE") bytes)"

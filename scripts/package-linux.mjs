@@ -39,6 +39,7 @@ const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const VERSION = pkg.version;
 
 const RELEASES = path.join(ROOT, 'releases');
+const DEPS_CACHE = path.join(ROOT, '.deps-cache');
 const CLI_NAME = 'bili-dl';
 const GUI_NAME = 'bili-desktop';
 const DOC_NAME = 'CLI-USAGE.md';
@@ -217,6 +218,21 @@ function buildTgz(stage, runtime, cfg, arch) {
   if (!existsSync(guiSrc)) throw new Error(`找不到 GUI 可执行文件: ${guiSrc}`);
   copyFileSync(guiSrc, path.join(portable, GUI_NAME));
   chmodSync(path.join(portable, GUI_NAME), 0o755);
+
+  // 仅 tar.gz 走自包含路线：内置裁剪版 FFmpeg（构建镜像预置源码，产物按架构缓存）。
+  const ffmpegOut = path.join(DEPS_CACHE, `ffmpeg-linux-${arch}`);
+  const ffmpegBin = path.join(ffmpegOut, 'out', 'bin', 'ffmpeg');
+  const ffmpegLicense = path.join(ffmpegOut, 'out', 'bin', 'FFMPEG-LICENSE.txt');
+  run('bash', ['scripts/ffmpeg-build-linux.sh', arch, '/opt/ffmpeg-src', ffmpegOut]);
+  if (!existsSync(ffmpegBin)) throw new Error(`找不到裁剪版 FFmpeg: ${ffmpegBin}`);
+  if (!existsSync(ffmpegLicense)) throw new Error(`找不到 FFmpeg 许可证: ${ffmpegLicense}`);
+  copyFileSync(ffmpegBin, path.join(portable, 'ffmpeg'));
+  chmodSync(path.join(portable, 'ffmpeg'), 0o755);
+  copyFileSync(ffmpegLicense, path.join(portable, 'FFMPEG-LICENSE.txt'));
+  log(`内置裁剪版 FFmpeg: ${path.relative(ROOT, ffmpegBin)}`);
+
+  // 仅 tar.gz 收集运行依赖闭包；deb/rpm 与 loong 手工脚本只复制白名单文件，不带 lib/share。
+  run('bash', ['scripts/container/linux/collect-runtime-deps.sh', arch, portable]);
 
   const tgz = path.join(RELEASES, `bili-dl_${VERSION}_linux_${arch}_portable.tar.gz`);
   if (existsSync(tgz)) {

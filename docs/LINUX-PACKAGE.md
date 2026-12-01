@@ -34,9 +34,35 @@ bili-dl_<version>_linux_<arch>_setup.rpm
 bili-dl_<version>_linux_<arch>_portable.tar.gz
 ```
 
-loongarch64 的 tar.gz 由 `package-linux.mjs` 手工组装，deb/rpm 分别由 `build-loong-deb.sh` 与 `build-loong-rpm.sh` 从 tar.gz 构造（rpm 用 `rpmbuild`，BuildArch 为 `loongarch64`）。
+loongarch64 的 tar.gz 由 `package-linux.mjs` 手工组装，deb/rpm 分别由 `build-loong-deb.sh` 与 `build-loong-rpm.sh` 从 tar.gz 构造（rpm 用 `rpmbuild`，BuildArch 为 `loongarch64`）。两个脚本只提取 GUI、CLI、Web 前端与配置等白名单文件，不会把 tar.gz 的 `lib/`、`share/`、`etc/` 自包含依赖带进安装包。
 
 每个包都包含 GUI（`bili-desktop`）、Rust CLI（`bili-dl`）、Web 前端、`bili-dl.json` 与 `CLI-USAGE.md`，**无需在目标机安装 Node.js**。
+
+### 2.1 tar.gz 自包含绿色版
+
+`tar.gz` 是**自包含绿色版**：顶层 `lib/` 带齐目标架构的 GTK / WebKitGTK / GStreamer 运行库与插件，`share/` 带 GSettings schema、图标、主题、MIME 类型与 DejaVu 字体，`etc/ssl/certs/ca-certificates.crt` 带 CA 证书，同时内置按目标架构编译的裁剪版 FFmpeg（`ffmpeg`、`FFMPEG-LICENSE.txt`）。解压即用：
+
+```bash
+tar -xzf bili-dl_<version>_linux_<arch>_portable.tar.gz
+cd bili-dl_<version>_linux_<arch>
+./run-portable.sh          # 可选启动器
+./bili-desktop             # 直接运行也可以
+./bili-dl --help
+```
+
+`bili-desktop` 与 `bili-dl` 在 `main()` 最开头通过 `#[cfg(target_os = "linux")] setup_portable_env()` 按 exe 所在目录设置 `LD_LIBRARY_PATH`、`GST_PLUGIN_PATH`、`GSETTINGS_SCHEMA_DIR`、`XDG_DATA_DIRS`、`SSL_CERT_FILE`、`GST_REGISTRY`（注册表缓存落在 `$HOME/.cache/bili-dl/`），因此不经过 `run-portable.sh` 启动也能找到包内依赖；包内主程序用 `patchelf --set-rpath '$ORIGIN/lib'` 指向同级 `lib/`。`BILI_PORTABLE_ENV=1` 用于防止重复设置。
+
+依赖闭包由 `readelf -d` 递归 `DT_NEEDED` 收集（**不用 `ldd` 分析交叉二进制**），并对每个随包 ELF 用 `<triplet>-readelf -h` 校验 Machine，避免混入 x64 库。
+
+**deb / rpm 不含这些运行库与数据**，仍按 Debian 包依赖由系统提供 `libwebkit2gtk-4.1-0` 等运行库。
+
+**最小系统前提**：
+
+- 内核 ≥ 4.x；loongarch64 ≥ 6.1。
+- glibc ≥ 2.41；loongarch64 ≥ 2.43（Debian 13+ / Ubuntu 25.04+）。
+- 可用的 X11 或 Wayland 会话。
+- GPU 驱动、D-Bus 与字体渲染体验取决于宿主系统，不随包分发。
+- **无需安装 GTK / WebKitGTK / GStreamer / FFmpeg / Node.js**。
 
 ## 3. 使用方法
 
@@ -125,7 +151,7 @@ bash scripts/build-loong-rpm.sh                      # 仅 loongarch64 手工 rp
 - **架构镜像并行构建**：`BILI_BUILD_JOBS`（`build.sh --build-jobs` / `-B`，`build.ps1 -BuildJobs` / `-B`）控制同时 `docker build` 的架构数。**未指定时自动推导**：取 CPU 核数的一半（上限 4），并按约 4 GB/并发受可用内存限制，最少 1。注意磁盘与带宽占用会随并发上升，机械盘/小带宽可显式降到 1～2。
 - **loong64 依赖并发下载**：`BILI_DOWNLOAD_JOBS`（`build.sh --download-jobs` / `-D`，`build.ps1 -DownloadJobs` / `-D`）控制 `setup-loong-sysroot.sh` 内并发 `curl` 的线程数。**未指定时自动推导**：CPU 核数 ×2，限制在 4～8（镜像站限流时高并发反而更慢）。脚本从 Packages 索引读取 `Filename`/`Size`/`SHA256`，替代原逐包 `apt-get download` 的串行进程开销（约 400 个包）。
 - 两边都接受 `auto` 作为显式“自动”值；优先级：命令行 > 环境变量 > 自动推导。脚本启动时会打印最终采用的线程数及是否为自动推导。
-- **文件级缓存**：下载与解压在同一个构建层内完成，`.deb` 缓存（`~/loong-debs-sid`）用于本次构建的重试与补漏，完成后即删除，不留在最终镜像里（约省 460 MB）。跨构建的复用依赖 Docker layer cache；索引解析失败会自动回退到原串行路径。
+- **文件级缓存**：下载与解压在同一个构建层内完成，`.deb` 缓存（`~/loong-debs-sid`）用于本次构建的重试与补漏。其中运行时依赖包会复制到 `/opt/loong64-runtime-debs/` 并保留（约 460 MB），供 `collect-runtime-deps.sh` 为 tar.gz 收集 loong64 运行库；`$CACHE` 本身在解压后删除。跨构建的复用依赖 Docker layer cache；索引解析失败会自动回退到原串行路径。
 - **缓存复用的边界**：镜像已存在时 `build.sh` 完全跳过构建（最强的缓存层）；镜像层一旦因 Dockerfile 变化失效，只有该层内的下载会重来。Docker 自身的 layer cache 同样生效——不改 Dockerfile 就不会重下 apt/cargo/pnpm。
 - 单包下载 worker 先校验缓存（Size + SHA256），未命中时按镜像候选列表逐个换主机重试；另有两轮低并发补漏，专门应对镜像站对高并发的限流。
 
@@ -177,11 +203,13 @@ scripts/container/
     Dockerfile.base        共享工具链层
     Dockerfile.builder     架构层
     entrypoint.sh          容器内打包入口（离线 pnpm + 按 BILI_TYPES 选择 package-linux.mjs 目标）
+    collect-runtime-deps.sh  tar.gz 运行依赖闭包收集/架构校验/verify
     .dockerignore          排除 node_modules/target/releases/.git/敏感文件
   macos/                   纯 Linux 构建 macOS 包的镜像与入口（见 MACOS-PACKAGE.md）
   wsl-builder.config.json  随机密码（gitignore，不提交）
 scripts/
-  package-linux.mjs    deb/rpm/tar.gz 构建
+  package-linux.mjs    deb/rpm/tar.gz 构建（tgz 额外接入 FFmpeg 与依赖收集）
+  ffmpeg-build-linux.sh   裁剪版 FFmpeg 交叉编译（供 tgz 内置）
   setup-loong-sysroot.sh   loong64 sysroot 构建
   build-loong-deb.sh   loong64 deb 手工构造
   build-loong-rpm.sh   loong64 rpm 手工构造（rpmbuild）

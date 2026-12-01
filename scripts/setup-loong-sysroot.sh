@@ -366,7 +366,15 @@ for lib in $(loongarch64-linux-gnu-readelf -d "$D/libwebkit2gtk-4.1.so.0" 2>/dev
 done
 echo "DT_NEEDED 缺失数: $miss（libstdc++/libgcc_s 由工具链提供，可忽略）"
 
-echo "=== 8. 精简镜像体积（必须在本层完成，才能回收下层空间）==="
+echo "=== 8. 保留绿色版运行时包（必须在清理 $CACHE 之前）==="
+# tar.gz 自包含依赖需要从 loong64 运行时 .deb 解包（不能读宿主 /usr/lib）。
+# 这里在同一层把 .deb 与包列表留到 /opt，供 collect-runtime-deps.sh 使用。
+mkdir -p /opt/loong64-runtime-debs
+cp -f "$CACHE"/*.deb /opt/loong64-runtime-debs/ 2>/dev/null || true
+cp -f /tmp/loong-pkglist.txt /opt/loong64-runtime-pkgs.txt
+echo "保留运行时 .deb: $(find /opt/loong64-runtime-debs -maxdepth 1 -name '*.deb' | wc -l) 个"
+
+echo "=== 9. 精简镜像体积（必须在本层完成，才能回收下层空间）==="
 # sysroot 只被 pkg-config（-sysroot-dir）与链接器 -L / -rpath-link 引用：
 # 交叉架构的可执行文件、文档、locale、ispell 等不参与链接，删除不影响打包。
 find "$SYSROOT/usr/lib" -mindepth 1 -maxdepth 1 \
@@ -375,7 +383,7 @@ find "$SYSROOT/usr/share" -mindepth 1 -maxdepth 1 \
   ! -name pkgconfig -exec rm -rf {} + 2>/dev/null || true
 rm -rf "$SYSROOT/usr/bin" "$SYSROOT/usr/sbin" "$SYSROOT/usr/libexec" "$SYSROOT/var"
 
-# .deb 只用于本次解压；留在镜像里会额外占用约 460 MB。
+# $CACHE 仅用于本次解压/校验；运行时 .deb 已另存到 /opt/loong64-runtime-debs。
 rm -rf "$CACHE"
 # apt 索引与缓存同样不参与离线打包；与解压同层删除才能真正缩小镜像。
 apt-get clean

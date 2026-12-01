@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import {
   IS_WEB, invoke, webAuthnCapability, webAuthnRegister, type WebAuthnCredential,
 } from '../bridge';
@@ -21,7 +21,7 @@ import FluentSelect from './FluentSelect.vue';
 const {
   downloadDir, namingTemplate, multiPageDirTemplate, collectionDirTemplate,
   quality, codecOrder, concurrency, cacheMB, maxCacheMB, cacheInvalid,
-  themeMode, accentMode, customAccent, recentAccents, effectiveAccent,
+  themeMode, accentMode, customAccent, recentAccents, effectiveAccent, supportsAccent,
   user, openUserSpace, logout, openLoginDialog,
   changeDownloadDir, notify, openModal, closeModal,
   setThemeMode, setAccentMode, chooseAccent,
@@ -136,8 +136,13 @@ async function revokePasskey(id: string) {
 }
 
 const colorPicker = ref<HTMLInputElement | null>(null);
-/** 主题色来源下拉仅桌面端保留（自动跟随系统 / 手动）；Web 端固定手动并常驻色板。 */
-const accentOptions = ACCENT_MODE_OPTIONS;
+/**
+ * 主题色来源下拉仅支持系统强调色的平台保留（Windows / macOS / GNOME 系）；
+ * Web、鸿蒙与其它 Linux 参照 Web 策略：固定手动并常驻色板。
+ */
+const accentOptions = computed(() => (supportsAccent.value ? ACCENT_MODE_OPTIONS : []));
+/** 固定手动：无来源下拉，色板常驻（Web / 鸿蒙 / 非 GNOME Linux）。 */
+const accentFixedManual = computed(() => IS_WEB || !supportsAccent.value);
 
 function onThemeMode(v: string | number) { setThemeMode(v as ThemeMode); }
 function onAccentMode(v: string | number) { setAccentMode(v as AccentMode); }
@@ -271,26 +276,30 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
                 </div>
               </div>
 
-              <div v-if="IS_WEB" class="setting-row accent-row">
+              <div v-if="accentFixedManual" class="setting-row accent-row">
                 <div>
                   <strong>主题色</strong>
-                  <div class="tiny muted">从下方色板选择，或用「查看颜色」自定义；仅保存在当前浏览器</div>
+                  <div class="tiny muted">
+                    {{ IS_WEB
+                      ? '从下方色板选择，或用「查看颜色」自定义；仅保存在当前浏览器'
+                      : '当前平台无法读取系统主题色，从下方色板选择或用「查看颜色」自定义' }}
+                  </div>
                 </div>
                 <div class="setting-field current-accent">
                   <span class="accent-dot" :style="{ background: effectiveAccent }"></span>
                   {{ effectiveAccent.toUpperCase() }}
                 </div>
               </div>
-              <div v-else class="setting-row accent-row" :class="{ collapsed: accentMode !== 'custom' }">
+              <div v-else-if="!accentFixedManual" class="setting-row accent-row" :class="{ collapsed: accentMode !== 'custom' }">
                 <div><strong>主题色</strong></div>
                 <div class="setting-field">
                   <FluentSelect :model-value="accentMode" :options="accentOptions" @update:model-value="onAccentMode" />
                 </div>
               </div>
 
-              <!-- Web 固定手动模式，色板常驻；桌面端仅在选「手动」时展开。 -->
+              <!-- 固定手动平台（Web/鸿蒙/非 GNOME Linux）色板常驻；支持的平台仅在选「手动」时展开。 -->
               <Transition name="accent-collapse">
-                <div v-if="IS_WEB || accentMode === 'custom'" class="accent-picker">
+                <div v-if="accentFixedManual || accentMode === 'custom'" class="accent-picker">
                   <div class="accent-picker-inner">
                     <div class="accent-picker-content">
                       <div v-if="recentAccents.length" class="color-group">

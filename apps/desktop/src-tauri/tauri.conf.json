@@ -24,7 +24,6 @@
         "shadow": true,
         "noRedirectionBitmap": true,
         "theme": "Light",
-        "windowEffects": { "effects": ["mica"] },
         "dragDropEnabled": true
       }
     ],

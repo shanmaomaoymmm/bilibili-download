@@ -10,6 +10,30 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export const IS_WEB = !('__TAURI_INTERNALS__' in window) && !('__TAURI__' in window);
 
+/** 鸿蒙端由 ArkWeb 注入原生桥；桌面 Tauri 与远程浏览器都没有该对象。 */
+export const IS_HARMONY = !IS_WEB && typeof (window as any).__BiliNative !== 'undefined';
+
+export type OsPlatform = 'windows' | 'macos' | 'linux' | 'harmony' | 'web';
+
+/** 当前运行平台：决定标题栏样式、窗口材质与「自动」主题色是否可用。 */
+export const OS_PLATFORM: OsPlatform = IS_HARMONY
+  ? 'harmony'
+  : IS_WEB
+    ? 'web'
+    : /Mac/i.test(navigator.userAgent)
+      ? 'macos'
+      : /Win/i.test(navigator.userAgent)
+        ? 'windows'
+        : 'linux';
+
+/**
+ * 各平台外观策略（见 docs/GUI-DESIGN.md「平台外观」）：
+ * - windows / macos：支持「自动」主题色（系统强调色）；
+ * - linux：仅 GNOME 系桌面支持，由 Rust `supports_system_accent` 运行时判定；
+ * - harmony / web：固定手动，参照其余 Linux。
+ */
+export const PLATFORM_OPAQUE = OS_PLATFORM === 'linux' || OS_PLATFORM === 'harmony';
+
 export interface WebSession {
   firstRun: boolean;
   authenticated: boolean;

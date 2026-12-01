@@ -1,4 +1,5 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 
@@ -24,6 +25,27 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
+
+      // 鸿蒙电脑（自由窗口）与 Windows 桌面端一致：隐藏系统标题栏与三键，
+      // 由前端自绘 46vp 标题栏；窗口操作经 JS 桥调用这里的 windowClass。
+      const type: string = deviceInfo.deviceType;
+      if (type === '2in1' || type === '2in1_foldable' || type === 'pc_all') {
+        windowStage.getMainWindow((winErr: BusinessError, mainWindow: window.Window) => {
+          if (winErr.code) {
+            hilog.warn(DOMAIN, 'testTag', 'Get main window failed: %{public}s', JSON.stringify(winErr));
+            return;
+          }
+          AppStorage.setOrCreate('harmonyWindow', mainWindow);
+          try {
+            mainWindow.setWindowDecorVisible(false);
+            mainWindow.setWindowDecorHeight(46);
+            mainWindow.setWindowTitleButtonVisible(false, false, false);
+            hilog.info(DOMAIN, 'testTag', 'Custom title bar enabled for 2in1.');
+          } catch (e) {
+            hilog.warn(DOMAIN, 'testTag', 'Set window decor failed: %{public}s', JSON.stringify(e));
+          }
+        });
+      }
     });
   }
 

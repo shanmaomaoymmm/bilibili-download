@@ -70,9 +70,13 @@ pnpm package x64 arm64    # 打多个指定架构
 - `bili-dl_<版本>_win_x86_setup.exe` / `bili-dl_<版本>_win_x86_portable.zip`
 - `bili-dl_<版本>_win_arm64_setup.exe` / `bili-dl_<版本>_win_arm64_portable.zip`
 
-`setup.exe` 是 NSIS 安装版（默认当前用户安装到 `%LOCALAPPDATA%`，无需管理员权限）；`portable.zip` 是绿色版，解压即用，请放在可写目录。每个包内容一致，都包含 GUI 可执行文件、Rust CLI 可执行文件、`bili-dl.json` 和英文名 `CLI-USAGE.md`（源码见 `docs/CLI-USAGE.md`）。**不需要在本机安装 Node.js**。GUI 直接双击 exe；CLI 在包根目录执行 `bili-dl.exe --help`。GUI 与 CLI 共用包内 `data\`，登录一次两边都可用。
+`setup.exe` 是 NSIS 安装版（默认当前用户安装到 `%LOCALAPPDATA%`，无需管理员权限）；`portable.zip` 是绿色版，解压即用，请放在可写目录。每个架构的包内容一致，都包含 GUI 可执行文件、Rust CLI 可执行文件、`bili-dl.json` 和英文名 `CLI-USAGE.md`（源码见 `docs/CLI-USAGE.md`）；两者的 WebView2 策略不同，详见下方说明。**不需要在本机安装 Node.js**。GUI 直接双击 exe；CLI 在包根目录执行 `bili-dl.exe --help`。GUI 与 CLI 共用包内 `data\`，登录一次两边都可用。
+
+> **绿色版完全离线开箱即用**：绿色版内置 WebView2 固定版本运行时（`webview2\`，GUI 自动读取，不依赖系统常青版、无需联网引导）与 FFmpeg（`ffmpeg.exe`，DASH 合流用；打包时由源码生成裁剪版，x64/x86/arm64 均内置），包体约 300–400 MB/架构。**安装版不带 WebView2，调用系统 WebView2**（Tauri NSIS 默认引导行为：系统已装常青版则直接用，缺失时安装器联网引导安装），但同样内置裁剪版 FFmpeg。两种形态的 CLI 都静态链接 CRT，无需安装 VC++ 2015-2022 Redistributable。首次构建绿色版会下载并缓存 WebView2 固定运行时到 `.deps-cache\`（约 350–420 MB/架构，可复用）；首次打包 FFmpeg 会在 `.deps-cache\ffmpeg-src\` 下载源码并按架构编译，后续复用缓存。
 
 x86 / arm64 构建需要对应的 MSVC 链接工具链。arm64 还需安装 **MSVC v143 - VS 2022 C++ ARM64 构建工具**，因为 TLS 依赖的 `ring` crate 在交叉编译时必须调用 C 编译器。某架构失败时脚本会继续尝试其余架构，并在末尾汇总成功与失败项。
+
+Windows 打包还需本机 **MSYS2**（默认 `C:\msys64`）来生成裁剪版 FFmpeg，需包含 `mingw-w64-x86_64-toolchain`、`mingw-w64-i686-toolchain`、`mingw-w64-clang-aarch64-toolchain` 以及 `nasm` / `yasm` / `make` / `pkgconf`。可单独执行 `pnpm build:ffmpeg` 预生成三个架构的 FFmpeg；源码与产物缓存在 `.deps-cache\`。
 
 > 绿色版的 `data\`、`download\` 都写在解压目录；安装版写在 `%LOCALAPPDATA%\Bilibili Downloader\`。`pnpm package` 会生成每轮独立的 `.stage-*` 临时目录，验证无误后可手动删除。
 
@@ -112,11 +116,13 @@ BILI_BUILD_JOBS=4 BILI_DOWNLOAD_JOBS=16 bash scripts/container/build.sh
 - 直接运行即可，不再需要显式设置 `--package-only`（旧参数会被忽略并提示）：工具或镜像缺失时才联网下载，已齐备时全流程可离线完成；无网络会给出明确提示。
 - `releases/` 中同名安装包**默认覆盖**，重复打包无需手动删除旧文件；构建前也会清理 tauri bundle 目录里的旧 deb/rpm，避免误取过期产物。
 - 旧的 `-Args @('--arch','arm64')` 转发方式仍可用，但现在有等价的 `-Arch` / `-Type` 专用参数。
-- 加速参数：`BILI_BUILD_JOBS`（同时构建的架构镜像数）和 `BILI_DOWNLOAD_JOBS`（单个镜像内并发下载线程数）；两边都支持正整数或 `auto`，优先级为命令行 > 环境变量 > 自动推导。未指定时自动推导：构建并发取 CPU 核数的一半（上限 4，并按约 4 GB/并发受内存限制，最少 1），下载线程取 CPU 核数 ×2（限制在 4～8，避免镜像站限流）。PowerShell 对应 `-BuildJobs` / `-B` 与 `-DownloadJobs` / `-D`，`build.sh` 对应 `--build-jobs` / `-B` 与 `--download-jobs` / `-D`。loongarch64 的 .deb 下载按 Size/SHA256 校验，单次构建内的重试/补漏会命中缓存，完成后清理，不在镜像中保留约 460 MB 的旧包。
+- 加速参数：`BILI_BUILD_JOBS`（同时构建的架构镜像数）和 `BILI_DOWNLOAD_JOBS`（单个镜像内并发下载线程数）；两边都支持正整数或 `auto`，优先级为命令行 > 环境变量 > 自动推导。未指定时自动推导：构建并发取 CPU 核数的一半（上限 4，并按约 4 GB/并发受内存限制，最少 1），下载线程取 CPU 核数 ×2（限制在 4～8，避免镜像站限流）。PowerShell 对应 `-BuildJobs` / `-B` 与 `-DownloadJobs` / `-D`，`build.sh` 对应 `--build-jobs` / `-B` 与 `--download-jobs` / `-D`。loongarch64 的 .deb 下载按 Size/SHA256 校验，单次构建内的重试/补漏会命中缓存；其中运行时依赖包会保留到镜像 `/opt/loong64-runtime-debs/`（约 460 MB），供 tar.gz 自包含收集使用，不是可以删掉的旧包。
 - 镜像源多候选自动探测（`scripts/container/lib/mirrors.sh`，USTC 已因整机 IP 403 降至末位兜底）：apt / loong64 索引 / `.deb` 候选顺序为清华 → 阿里云 → 北外 → 华为 → USTC；crates 候选为清华 → rsproxy → 阿里云 → 华为 → USTC；rustup 为 rsproxy → 官方源 → USTC。各类均可用 `BILI_APT_MIRROR` / `BILI_CARGO_REGISTRY` / `BILI_RUSTUP_SET` 覆盖首选源，探测到的第一个可达源才实际使用。镜像齐全时不会联网。
 - 容器脚本按用途整理在 `scripts/container/{linux,macos,lib}/`；根目录的 `build.sh` / `build.ps1` 保留为兼容转发，旧命令路径仍有效。
 
 产出 6 个架构：`x64` / `i386` / `arm64` / `armhf` / `riscv64` / `loongarch64`，每个包包含 GUI、Rust CLI 与 Web 前端，目标机无需 Node.js。方案通过容器隔离各架构的 GUI dev 依赖，打包时断网、不依赖 Docker Hub，镜像由脚本在本地按需自构建（不分发）。
+
+**tar.gz 是自包含绿色版**：包内内置目标架构的 GTK/WebKitGTK/GStreamer 运行库与数据（GSettings schema、图标、主题、MIME、字体、CA 证书）以及裁剪版 FFmpeg，解压即用，无需安装 GTK/WebKit/GStreamer/FFmpeg/Node.js；`deb` / `rpm` 仍依赖系统包提供这些运行库。最小系统前提：内核 ≥ 4.x（loongarch64 ≥ 6.1）、glibc ≥ 2.41（loongarch64 ≥ 2.43，Debian 13+/Ubuntu 25.04+）、可用 X11/Wayland 会话；GPU 驱动、D-Bus 与字体体验取决于宿主。
 
 完整设计、镜像分层、依赖来源与排障见 [`docs/LINUX-PACKAGE.md`](docs/LINUX-PACKAGE.md)。
 
@@ -141,7 +147,7 @@ pwsh -File scripts/container/macos/build.ps1 -Args @('--arch','arm64','x64')
 
 - Node.js ≥ 20、pnpm ≥ 10（仓库锁定 `packageManager: pnpm@12.23.0`）——**仅源码构建/开发需要**，发布包不需要
 - Rust 工具链（编译 CLI 与桌面桥接）
-- FFmpeg（合成音视频；默认自动探测 PATH 与 WinGet 安装位置，也可用 `config ffmpegPath <路径>` 指定）
+- FFmpeg（合成音视频；发布包已内置裁剪版 `ffmpeg.exe`，源码开发时可用 `config ffmpegPath <路径>` 指定，否则自动探测 PATH 与 WinGet 安装位置）
 - 图形界面额外需要 **Webview2 Runtime**：Windows 11 通常已内置；若缺失会从应用内报错，需先安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 
 > `pnpm-workspace.yaml` 已通过 `allowBuilds` 放行 esbuild 的构建脚本。全新环境直接 `pnpm install` 即可，无需手动执行 `pnpm approve-builds`；若报 `ERR_PNPM_IGNORED_BUILDS`，说明本地 pnpm 版本过旧，请升级到与 `packageManager` 一致的版本。

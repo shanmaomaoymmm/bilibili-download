@@ -121,11 +121,37 @@
         return Promise.resolve();
       }
 
-      // window 插件：鸿蒙端无原生窗口概念，返回中性默认值保证 UI 不报错
-      if (cmd === 'plugin:window|isMaximized') return Promise.resolve(false);
-      if (cmd === 'plugin:window|setTheme' || cmd === 'plugin:window|minimize' ||
-          cmd === 'plugin:window|toggleMaximize' || cmd === 'plugin:window|close') {
-        if (cmd === 'plugin:window|close' && typeof window.__BiliNative !== 'undefined') {
+      // window 插件：2in1 自由窗口隐藏系统标题栏后，三键和拖动都由自绘标题栏转发到 ArkTS。
+      // __BiliNative.invoke 是同步桥；startMoving 必须在 pointerdown 当下执行，不能走异步轮询。
+      var nativeWindow = function (name) {
+        if (typeof window.__BiliNative === 'undefined' ||
+            typeof window.__BiliNative.invoke !== 'function') return null;
+        try {
+          var raw = window.__BiliNative.invoke(JSON.stringify({ cmd: name, args: {} }));
+          var env = JSON.parse(raw);
+          return env && env.ok ? env.data : null;
+        } catch (e) {
+          return null;
+        }
+      };
+      if (cmd === 'window_start_move') {
+        nativeWindow('window_start_move');
+        return Promise.resolve();
+      }
+      if (cmd === 'plugin:window|isMaximized') {
+        return Promise.resolve(nativeWindow('window_is_maximized') === true);
+      }
+      if (cmd === 'plugin:window|minimize') {
+        nativeWindow('window_minimize');
+        return Promise.resolve();
+      }
+      if (cmd === 'plugin:window|toggleMaximize') {
+        nativeWindow('window_toggle_maximize');
+        return Promise.resolve();
+      }
+      if (cmd === 'plugin:window|setTheme') return Promise.resolve();
+      if (cmd === 'plugin:window|close') {
+        if (typeof window.__BiliNative !== 'undefined') {
           try { window.__BiliNative.invoke(JSON.stringify({ cmd: 'shutdown_app', args: {} })); } catch (e) {}
         }
         return Promise.resolve();

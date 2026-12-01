@@ -12,13 +12,17 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 COPY scripts/setup-loong-sysroot.sh /opt/setup-loong-sysroot.sh
 COPY scripts/container/linux/entrypoint.sh /entrypoint.sh
-RUN chmod +x /opt/setup-loong-sysroot.sh /entrypoint.sh
+COPY scripts/container/linux/collect-runtime-deps.sh /opt/collect-runtime-deps.sh
+RUN chmod +x /opt/setup-loong-sysroot.sh /entrypoint.sh /opt/collect-runtime-deps.sh
 
 # loongarch64：trixie 源无 loong64 索引，用 sid loong64 源解析依赖树后解压到独立 sysroot。
 # 其余架构：dpkg --add-architecture + apt 安装 GUI dev 包。
+# loong64 分支还会校验 setup-loong-sysroot.sh 留在 /opt 的绿色版运行时 .deb 与包列表。
 RUN set -eux; \
     if [ "$ARCH" = "loongarch64" ]; then \
       bash /opt/setup-loong-sysroot.sh; \
+      test -d /opt/loong64-runtime-debs; \
+      test -f /opt/loong64-runtime-pkgs.txt; \
     else \
       dpkg --add-architecture "$DEB_ARCH"; \
       apt-get update -o Acquire::Retries=5; \
