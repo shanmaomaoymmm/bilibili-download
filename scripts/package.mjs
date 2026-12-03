@@ -5,6 +5,7 @@
  *   pnpm package                # 依次尝试 x64 / x86 / arm64
  *   pnpm package x64            # 只打 x64
  *   pnpm package x64 arm64      # 只打指定架构
+ *   pnpm package --portable-only x64  # 只重建绿色版，保留已有安装版
  *
  * 产物命名：
  *   releases/bili-dl_<version>_win_x64_setup.exe
@@ -39,6 +40,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const VERSION = pkg.version;
 const PRODUCT = 'BilibiliDownloader';
+const portableOnly = process.argv.slice(2).includes('--portable-only');
 
 const RELEASES = path.join(ROOT, 'releases');
 const DEPS_CACHE = path.join(ROOT, '.deps-cache');
@@ -162,6 +164,14 @@ function prepareWebview2(arch) {
 }
 
 /** 为一个架构生成独立路径，避免多架构互相覆盖。 */
+/** 允许用 CARGO_TARGET_DIR 隔离构建目录（异常关机后旧指纹可能导致增量构建失败）。 */
+function releaseDir(triple) {
+  const base = process.env.CARGO_TARGET_DIR
+    ? path.resolve(process.env.CARGO_TARGET_DIR)
+    : path.join(ROOT, 'target');
+  return path.join(base, triple, 'release');
+}
+
 function pathsFor(arch, triple) {
   const stamp = Date.now();
   const stage = path.join(RELEASES, `.stage-${VERSION}-${arch}-${stamp}`);
@@ -182,7 +192,8 @@ function pathsFor(arch, triple) {
 
 function clean(p) {
   log(`[${p.arch}] 准备发布目录（临时目录每轮独立，不覆盖旧产物）…`);
-  for (const f of [p.setup, p.zip, p.config]) {
+  // 只重建绿色版时保留已有安装版，避免用户只需要便携包却覆盖另一份交付物。
+  for (const f of [p.zip, p.config].concat(portableOnly ? [] : [p.setup])) {
     rmSync(f, { force: true });
   }
   mkdirSync(RELEASES, { recursive: true });
@@ -192,7 +203,7 @@ function clean(p) {
 
 /** 复制 Rust CLI 可执行文件与发布包标记。 */
 function stageCli(p) {
-  const src = path.join(ROOT, 'target', p.triple, 'release', CLI_NAME);
+  const src = path.join(releaseDir(p.triple), CLI_NAME);
   if (!existsSync(src)) throw new Error(`找不到 Rust CLI: ${src}`);
   const dest = path.join(p.runtime, CLI_NAME);
   copyFileSync(src, dest);
@@ -249,16 +260,29 @@ function buildInstaller(p) {
     '--bundles', 'nsis', '--target', p.triple, '--config', cfgAbs, '--ci',
   ]);
 
-  const bundleDir = path.join(ROOT, 'target', p.triple, 'release', 'bundle', 'nsis');
+  const bundleDir = path.join(releaseDir(p.triple), 'bundle', 'nsis');
   const setup = readdirSync(bundleDir).find((f) => f.endsWith('-setup.exe'));
   if (!setup) throw new Error(`未在 ${bundleDir} 找到 NSIS 安装包`);
   copyFileSync(path.join(bundleDir, setup), p.setup);
   log(`[${p.arch}] 安装版: ${path.relative(ROOT, p.setup)}`);
 }
 
+/** 仅打绿色版时直接构建 GUI，跳过 tauri 的 NSIS 打包步骤。 */
+function buildGuiRelease(p) {
+  // 必须启用 custom-protocol：否则生成的仍是开发版，运行后去连 devUrl
+  // (http://localhost:1420)，在用户机器上表现为 Edge/WebView2 的连接被拒绝页。
+  run('cargo', [
+    'build', '-p', 'bili-desktop', '--release', '--target', p.triple,
+    '--features', 'custom-protocol',
+  ]);
+  const exe = path.join(releaseDir(p.triple), GUI_NAME);
+  if (!existsSync(exe)) throw new Error(`找不到 GUI 可执行文件: ${exe}`);
+  log(`[${p.arch}] GUI: ${path.relative(ROOT, exe)}`);
+}
+
 function buildPortable(p) {
   cpSync(p.runtime, p.portable, { recursive: true, dereference: true });
-  const exe = path.join(ROOT, 'target', p.triple, 'release', GUI_NAME);
+  const exe = path.join(releaseDir(p.triple), GUI_NAME);
   if (!existsSync(exe)) throw new Error(`找不到 GUI 可执行文件: ${exe}`);
   copyFileSync(exe, path.join(p.portable, GUI_NAME));
 
@@ -306,8 +330,18 @@ function report(results) {
     if (process.env.BILI_KEEP_STAGE === '1') {
       log(`本轮临时目录（BILI_KEEP_STAGE=1，保留）: ${stages.map((r) => path.relative(ROOT, r.stage)).join(', ')}`);
     } else {
-      for (const r of stages) rmSync(r.stage, { recursive: true, force: true });
-      log('已清理本轮临时目录（设置 BILI_KEEP_STAGE=1 可保留）');
+      // 临时目录里往往有几百个 WebView2 小文件，外层安全策略可能拒绝批量删除。
+      // 清理失败只提示、不影响发布结果：产物已生成，临时目录可稍后手动删除。
+      let cleaned = 0;
+      for (const r of stages) {
+        try {
+          rmSync(r.stage, { recursive: true, force: true });
+          cleaned += 1;
+        } catch (err) {
+          log(`提示：临时目录清理失败，可手动删除 ${path.relative(ROOT, r.stage)}（${err.message}）`);
+        }
+      }
+      if (cleaned) log(`已清理 ${cleaned} 个临时目录（设置 BILI_KEEP_STAGE=1 可保留）`);
     }
   }
 }
@@ -325,10 +359,12 @@ function requestedArchs() {
 // ---- 主流程 ----
 if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) {
   process.stdout.write([
-    '用法: node scripts/package.mjs [x64|x86|arm64]...',
+    '用法: node scripts/package.mjs [--portable-only] [x64|x86|arm64]...',
     '',
     '不传架构时依次构建 x64 / x86 / arm64。',
+    '--portable-only  只重建绿色版 zip，保留已有 NSIS 安装版。',
     '环境变量:',
+    '  CARGO_TARGET_DIR         隔离 Rust 构建目录（出现旧指纹时可用）',
     '  BILI_KEEP_STAGE=1        保留本轮 .stage-* 临时目录',
     '  BILI_WEBVIEW2_X64_URL    覆盖 x64 WebView2 CAB 下载地址',
     '  BILI_WEBVIEW2_X64_SHA256 覆盖 x64 WebView2 CAB 校验值',
@@ -395,10 +431,19 @@ for (const arch of archs) {
     }
     run('cargo', ['build', '-p', 'bili-cli', '--release', '--target', triple], { env: cliEnv });
     stageCli(p);
-    writeTauriPackageConfig(p);
-    buildInstaller(p);
+    if (portableOnly) {
+      buildGuiRelease(p);
+    } else {
+      writeTauriPackageConfig(p);
+      buildInstaller(p);
+    }
     buildPortable(p);
-    results.push({ arch, ok: true, files: [p.setup, p.zip], stage: p.stage });
+    results.push({
+      arch,
+      ok: true,
+      files: portableOnly ? [p.zip] : [p.setup, p.zip],
+      stage: p.stage,
+    });
   } catch (err) {
     log(`[${arch}] 构建失败: ${err.message}`);
     if (arch === 'arm64' && err.message.includes('cargo')) {

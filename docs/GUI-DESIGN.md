@@ -287,6 +287,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 实现要点：
 
 - **材质由 Rust 动态设置**：`tauri.conf.json` 不再静态配 `windowEffects`；`setup` 钩子按平台调用 `window-vibrancy`（Win11/Win10/macOS），Linux 与鸿蒙不调用即保持不透明。新增命令 `apply_window_material(dark)`：前端 `applyAppearance` 在明暗主题变化时调用（仅 Windows 需要，mica 换 `dark` 参数、acrylic 换蒙版色 `(32,32,32,140)` / `(243,243,243,170)`）。
+- **Win10 双层边框修复**：`decorations: false` + `shadow: true` 时 tao 会保留一圈非客户区来模拟阴影，Win10 把它画成方形灰边，叠在应用圆角表面上就成了「边框外又多一条边框」。`setup` 中 build < 22000 时先 `set_shadow(false)` 移除模拟边框，再用 `DwmExtendFrameIntoClientArea` 左/右/下各延伸 1 物理像素恢复原生投影（顶部留 0，避免原生标题栏复现）；Win11 与其它平台行为不变。
 - **自动主题色开关**：新增命令 `supports_system_accent()`——Windows / macOS 恒 true；Linux 按 `XDG_CURRENT_DESKTOP` 判定（gnome/unity/pantheon/cinnamon）；前端 `supportsAccent` 在 `init()` 最先查询（早于 `loadConfig`），`effectiveAccent` 与设置页「主题色」下拉按它分流：不支持的平台固定手动、色板常驻，与 Web 策略一致。
 - **不透明底色**：`_tokens.scss` 新增 `--bg`（浅 #f2f3f5 / 深 #1d1e22），`.app-shell.opaque`（Linux/鸿蒙）与 Web 模式共用；半透明卡片 + `backdrop-filter` 在其上照常渲染。
 - **macOS 红绿灯**：`TitleBar.vue` 按 `OS_PLATFORM` 渲染——macOS 左侧 `.traffic-lights`（红 #ff5f57 关 / 黄 #febc2e 最小化 / 绿 #28c840 最大化，默认纯色圆点，悬停灯组显示符号），Windows / 鸿蒙维持右侧 Fluent 三键。
@@ -306,6 +307,7 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 
 - `tauri dev` 的 `beforeDevCommand` 已串入 `cargo build -p bili-cli && pnpm dev`，每次启动都会重编 Rust CLI；纯前端 `pnpm --filter @bili/desktop dev` 不会重编。
 - `pnpm package`（`scripts/package.mjs`）先编译 Rust CLI 与桌面前端，再把 `target/release/bili-dl`、桌面前端 `web/`、`bili-dl.json` 标记、CLI 使用说明放入独立运行时目录。Tauri NSIS 通过临时 config 的 `bundle.resources` 把该目录放到安装目录根，因此 GUI 的 `project_root()` 与 Rust CLI 的根定位在脱离仓库后仍指向同一目录。
+- 绕过 `tauri build` 直接 `cargo build` GUI 时，必须带 `--features custom-protocol`（`tauri build` 会自动开启）。否则生成的仍是开发版，运行后访问 devUrl `http://localhost:1420`，表现为 WebView2 的「无法访问此页面」。`package:windows:portable` 已内置该参数。
 - 部分环境的 bash `PATH` 里没有 `cargo`，可用 `~/.cargo/bin/cargo.exe`（Windows）。
 - `pnpm install` 若报 `ERR_PNPM_IGNORED_BUILDS`，说明本地 pnpm 版本低于仓库锁定的 `packageManager`，升级即可；仓库已通过 `allowBuilds` 放行 esbuild。
 - 曾出现过 cargo 残留进程导致的构建锁冲突，确认无残留 `cargo` / `rustc` 进程后重试即可。

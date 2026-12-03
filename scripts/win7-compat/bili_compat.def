@@ -1,0 +1,7 @@
+LIBRARY bili_compat
+EXPORTS
+    ProcessPrng
+    WaitOnAddress
+    WakeByAddressAll
+    WakeByAddressSingle
+    RoOriginateErrorW

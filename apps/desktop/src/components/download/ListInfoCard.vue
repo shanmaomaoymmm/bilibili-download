@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useAppState } from '../../composables/useAppState';
+import { useImageCache } from '../../composables/useImageCache';
 import FluentIcon from '../FluentIcon.vue';
 
 const { listInfo, inspecting, reparseCurrent } = useAppState();
+const { imageSrc } = useImageCache();
+const coverSrc = computed(() => (listInfo.value?.cover ? imageSrc(listInfo.value.cover) : ''));
 const isUser = computed(() => listInfo.value?.source === 'user');
 const showOwner = computed(() => !isUser.value && !!listInfo.value?.owner);
 </script>
@@ -12,7 +15,7 @@ const showOwner = computed(() => !isUser.value && !!listInfo.value?.owner);
   <div v-if="listInfo" class="card info-card">
     <!-- UP 主：正方形头像；合集/系列：长方形封面 -->
     <div class="cover" :class="{ square: isUser }">
-      <img v-if="listInfo.cover" :src="listInfo.cover" alt="封面" referrerpolicy="no-referrer" />
+      <img v-if="listInfo.cover" :src="coverSrc" alt="封面" referrerpolicy="no-referrer" />
       <FluentIcon
         v-else
         :name="isUser ? 'people' : listInfo.source === 'series' ? 'series' : 'collection'"

@@ -1,10 +1,15 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { NAV_ITEMS } from '../constants';
 import { useAppState } from '../composables/useAppState';
+import { useImageCache } from '../composables/useImageCache';
 import FluentIcon from './FluentIcon.vue';
 import FluentEmoji from './FluentEmoji.vue';
 
 const { nav, activeCount, user, openUserSpace } = useAppState();
+const { imageSrc } = useImageCache();
+// 头像走本地缓存，避免 Win7 内置 WebView2 109 直接请求 B 站 CDN 时加载失败。
+const avatarSrc = computed(() => (user.value.isLogin && user.value.face ? imageSrc(user.value.face) : ''));
 
 /** 仅 Web 模式传入：手机端作为顶栏图标退出远程会话，桌面端不显示。 */
 defineProps<{ webLogoutAction?: () => void }>();
@@ -14,7 +19,7 @@ defineProps<{ webLogoutAction?: () => void }>();
   <nav class="nav-pane card">
     <button class="nav-user" :title="user.isLogin ? '打开 B 站个人主页' : '扫码登录'" @click="openUserSpace">
       <div class="avatar">
-        <img v-if="user.isLogin && user.face" :src="user.face" alt="头像" referrerpolicy="no-referrer" />
+        <img v-if="user.isLogin && user.face" :src="avatarSrc" alt="头像" referrerpolicy="no-referrer" />
         <FluentIcon v-else name="people" :size="22" />
       </div>
       <div class="nav-user-text">

@@ -1,41 +1,44 @@
 /**
- * 封面图片缓存（模块级单例）。
+ * B 站 CDN 图片缓存（模块级单例）。
  *
- * 任务队列的每个视频行都要显示封面：B 站 CDN 有防盗链且离线不可用，
- * 所以统一走 Rust 的 cache_cover 命令下载到项目 data/cache/covers，
- * 返回 data URL 供 <img> 直接渲染。缓存命中时 Rust 侧零子进程开销。
+ * 队列封面和用户头像都来自 B 站 CDN：有防盗链，且 Win7 自带的旧版 WebView2
+ * 对 CDN 的 TLS/图片解码不稳定。统一走 Rust 的 cache_cover 命令下载到项目
+ * data/cache/covers，返回 data URL 供 <img> 直接渲染；缓存命中时零子进程开销。
  *
- * 浏览器预览/CDP mock 下 invoke 不可用，失败时回退到原始 URL，
+ * 浏览器预览/CDP mock / 鸿蒙端 invoke 不可用时回退到原始 URL，
  * 保证界面不会因缓存不可用而空白。
  */
 import { ref } from 'vue';
 import { invoke } from '../bridge';
 
 /** url → 可渲染的 src（data URL 或原始 URL）。 */
-const covers = ref<Record<string, string>>({});
+const images = ref<Record<string, string>>({});
 const pending = new Set<string>();
 
-/** 取封面的可渲染 src；未就绪时先返回原 URL，缓存完成后响应式更新。 */
-function coverSrc(url: string): string {
+/** 取 B 站图片的可渲染 src；未就绪时先返回原 URL，缓存完成后响应式更新。 */
+function imageSrc(url: string): string {
   if (!url) return '';
-  const hit = covers.value[url];
+  const hit = images.value[url];
   if (hit) return hit;
   if (!pending.has(url)) {
     pending.add(url);
     invoke<string>('cache_cover', { url })
       .then((dataUrl) => {
-        covers.value = { ...covers.value, [url]: dataUrl || url };
+        images.value = { ...images.value, [url]: dataUrl || url };
         pending.delete(url);
       })
       .catch(() => {
-        covers.value = { ...covers.value, [url]: url };
+        images.value = { ...images.value, [url]: url };
         pending.delete(url);
       });
   }
-  return covers.value[url] || url;
+  return images.value[url] || url;
 }
 
-const state = { covers, coverSrc };
+/** 兼容既有队列封面的命名。 */
+const coverSrc = imageSrc;
+
+const state = { images, imageSrc, coverSrc };
 
 export function useImageCache() {
   return state;

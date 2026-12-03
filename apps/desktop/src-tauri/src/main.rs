@@ -537,6 +537,73 @@ fn is_windows_11() -> bool {
     build.trim().parse::<u32>().unwrap_or(19045) >= 22000
 }
 
+/// 修复 Win10 上无边框窗口「边框外又多一条边框」的问题。
+///
+/// tao 为了让 `decorations: false` 的窗口保留 DWM 阴影，会偷偷留下一圈非客户区：
+/// Win11 的圆角和浅色边框让它看起来正常，Win10 则把这条边框画成方形灰边，
+/// 叠在应用自己绘制的圆角表面上，就成了截图里的双层边框。
+/// 这里先关掉 tao 模拟出来的边框（Tauri 的 undecorated resize ring 仍可拖拽缩放），
+/// 再用 DWM extended frame 单独把原生阴影加回来：延伸量藏在 WebView2 下方，不可见。
+/// Win11 与其余平台完全不变；必须在 setup 中、窗口首次绘制前调用。
+#[cfg(windows)]
+fn fix_win10_window_frame(win: &tauri::WebviewWindow) {
+    if is_windows_11() {
+        return;
+    }
+    if let Err(err) = win.set_shadow(false) {
+        eprintln!("关闭 Win10 窗口模拟边框失败：{err}");
+        return;
+    }
+
+    #[repr(C)]
+    struct Margins {
+        left: i32,
+        right: i32,
+        top: i32,
+        bottom: i32,
+    }
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut std::ffi::c_void,
+            attr: u32,
+            value: *const std::ffi::c_void,
+            size: u32,
+        ) -> i32;
+        fn DwmExtendFrameIntoClientArea(hwnd: *mut std::ffi::c_void, margins: *const Margins) -> i32;
+    }
+
+    // Tauri 的 HWND 包装只在这里取裸指针，不引入第二份 windows crate 版本。
+    let Ok(handle) = win.hwnd() else {
+        eprintln!("获取 Win10 窗口句柄失败，跳过阴影恢复");
+        return;
+    };
+    let hwnd = handle.0 as *mut std::ffi::c_void;
+    // DWMWA_NCRENDERING_POLICY = 2，DWMNCRP_ENABLED = 2：让 DWM 为 extended frame 绘制投影。
+    let policy: i32 = 2;
+    let margins = Margins { left: 1, right: 1, top: 0, bottom: 1 };
+    // SAFETY: 窗口在 setup 期间仍存活，policy / margins 是对应 API 要求的布局，
+    // 指针只在同步调用期间使用；顶部留 0 可避免 Win10 又画出原生标题栏。
+    let result = unsafe {
+        let hr = DwmSetWindowAttribute(
+            hwnd,
+            2,
+            &policy as *const i32 as *const std::ffi::c_void,
+            std::mem::size_of_val(&policy) as u32,
+        );
+        if hr < 0 {
+            Err(hr)
+        } else {
+            let hr = DwmExtendFrameIntoClientArea(hwnd, &margins);
+            if hr < 0 { Err(hr) } else { Ok(()) }
+        }
+    };
+    if let Err(hr) = result {
+        eprintln!("恢复 Win10 原生窗口阴影失败（HRESULT {hr:#x}）：边框已移除，仅缺少投影");
+    }
+}
+
 /// Win10 亚克力的起始色调：读系统「应用深浅色」，None 时由这里兜底。
 #[cfg(windows)]
 fn system_prefers_dark() -> bool {
@@ -1589,6 +1656,10 @@ fn main() {
             }
             #[cfg(windows)]
             {
+                if let Some(win) = app.get_webview_window("main") {
+                    // 先去掉 Win10 的模拟边框，再铺亚克力背景；顺序反了会重新画出灰边。
+                    fix_win10_window_frame(&win);
+                }
                 let _ = apply_material(app.handle(), None);
             }
             Ok(())

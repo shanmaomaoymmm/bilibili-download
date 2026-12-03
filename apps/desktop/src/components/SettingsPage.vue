@@ -12,6 +12,7 @@ import {
   THEME_OPTIONS,
 } from '../constants';
 import { useAppState } from '../composables/useAppState';
+import { useImageCache } from '../composables/useImageCache';
 import { projectLicense, thirdPartyDocs, type LicenseDoc } from '../licenses';
 import type { AccentMode, ThemeMode } from '../types';
 import CodecSort from './CodecSort.vue';
@@ -29,6 +30,10 @@ const {
   webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemotePasswordConfirm, webRemoteHasPassword,
   saveWebRemote, resetWebRemote, toggleWebRemote,
 } = useAppState();
+
+// 头像走本地缓存，避免 Win7 内置 WebView2 109 直接请求 B 站 CDN 时加载失败。
+const { imageSrc } = useImageCache();
+const avatarSrc = computed(() => (user.value.isLogin && user.value.face ? imageSrc(user.value.face) : ''));
 
 // ---- Web 远程开关与账户重置确认 ----
 const resetStage = ref<'' | 'confirm' | 'done'>('');
@@ -166,11 +171,12 @@ function openColorPicker() { colorPicker.value?.click(); }
 function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).value); }
 
 // ---- 开源许可查看器 ----
+// 整块默认折叠；展开后点击任意项目在独立弹窗里查看全文。
 const licenseExpanded = ref(false);
-const activeLicense = ref<LicenseDoc>(projectLicense);
+const licenseDocs: LicenseDoc[] = [projectLicense, ...thirdPartyDocs];
+const licenseDialog = ref<LicenseDoc | null>(null);
 function showLicense(doc: LicenseDoc) {
-  activeLicense.value = doc;
-  licenseExpanded.value = true;
+  licenseDialog.value = doc;
 }
 </script>
 
@@ -194,7 +200,7 @@ function showLicense(doc: LicenseDoc) {
               <h2 class="section-title">账号</h2>
               <div class="user-profile">
                 <div class="user-avatar">
-                  <img v-if="user.isLogin && user.face" :src="user.face" alt="头像" referrerpolicy="no-referrer" />
+                  <img v-if="user.isLogin && user.face" :src="avatarSrc" alt="头像" referrerpolicy="no-referrer" />
                   <FluentIcon v-else name="people" :size="24" />
                 </div>
                 <div class="user-text">
@@ -457,36 +463,40 @@ function showLicense(doc: LicenseDoc) {
               </div>
             </div>
 
-            <!-- 开源许可：展示本项目 MPL-2.0 与随包第三方组件许可证全文。 -->
+            <!-- 开源许可：整块默认折叠，与通行密钥一致；点击标题展开列表。 -->
             <div class="settings-section subtle-card license-card">
-              <h2 class="section-title">开源许可</h2>
-              <div class="setting-row column">
-                <div>
-                  <strong>{{ projectLicense.title }}</strong>
-                  <div class="tiny muted">{{ projectLicense.subtitle }}</div>
-                </div>
-                <div class="license-actions">
-                  <fluent-button appearance="secondary" @click="showLicense(projectLicense)">查看全文</fluent-button>
-                </div>
-              </div>
-              <div class="license-list">
-                <div v-for="doc in thirdPartyDocs" :key="doc.id" class="license-row">
-                  <div class="license-row-text">
-                    <strong>{{ doc.title }}</strong>
-                    <div class="tiny muted">{{ doc.subtitle }}</div>
-                  </div>
-                  <fluent-button appearance="secondary" @click="showLicense(doc)">查看</fluent-button>
-                </div>
+              <div
+                class="license-head"
+                role="button"
+                tabindex="0"
+                :aria-expanded="licenseExpanded"
+                @click="licenseExpanded = !licenseExpanded"
+                @keydown.enter.prevent="licenseExpanded = !licenseExpanded"
+                @keydown.space.prevent="licenseExpanded = !licenseExpanded"
+              >
+                <strong class="section-title">开源许可</strong>
+                <span class="license-chevron" :class="{ expanded: licenseExpanded }" aria-hidden="true">
+                  <FluentIcon name="chevron" :size="16" />
+                </span>
               </div>
               <Transition name="accent-collapse">
-                <div v-if="licenseExpanded" class="license-viewer">
-                  <div class="license-viewer-head">
-                    <strong>{{ activeLicense.title }}</strong>
-                    <button class="dialog-close" title="收起" @click="licenseExpanded = false">
-                      <FluentIcon name="close" :size="16" />
+                <div v-if="licenseExpanded" class="license-details">
+                  <div class="license-list">
+                    <button
+                      v-for="doc in licenseDocs"
+                      :key="doc.id"
+                      type="button"
+                      class="license-row"
+                      :title="`查看 ${doc.title}`"
+                      @click="showLicense(doc)"
+                    >
+                      <span class="license-row-text">
+                        <strong>{{ doc.title }}</strong>
+                        <span class="tiny muted">{{ doc.subtitle }}</span>
+                      </span>
+                      <FluentIcon name="chevron" :size="16" />
                     </button>
                   </div>
-                  <pre class="license-text">{{ activeLicense.text }}</pre>
                 </div>
               </Transition>
             </div>
@@ -525,6 +535,25 @@ function showLicense(doc: LicenseDoc) {
         </div>
       </div>
     </transition>
+
+    <!-- 开源许可全文：与二维码登录弹窗一样 Teleport 到 body，
+         避免被 .body 的 modal-open blur 一起糊掉。 -->
+    <Teleport to="body">
+      <transition name="login-fade" @before-enter="openModal" @leave="closeModal">
+        <div v-if="licenseDialog" class="license-overlay" @click.self="licenseDialog = null">
+          <div class="card license-dialog" role="dialog" aria-modal="true" :aria-label="licenseDialog.title">
+            <div class="dialog-head">
+              <strong>{{ licenseDialog.title }}</strong>
+              <button class="dialog-close" title="关闭" @click="licenseDialog = null">
+                <FluentIcon name="close" :size="16" />
+              </button>
+            </div>
+            <div class="tiny muted license-dialog-sub">{{ licenseDialog.subtitle }}</div>
+            <pre class="license-text">{{ licenseDialog.text }}</pre>
+          </div>
+        </div>
+      </transition>
+    </Teleport>
   </section>
 </template>
 
@@ -954,43 +983,92 @@ function showLicense(doc: LicenseDoc) {
 .reset-fade-leave-to { opacity: 0; }
 
 // ---- 开源许可 ----
-.license-actions { flex: none; }
+// 整块折叠：与通行密钥一致，标题区可点击/键盘操作，箭头展开时旋转 90°。
+.license-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  border-radius: 8px;
+  outline: none;
+
+  .section-title { margin: 0; }
+  &:hover .section-title { color: var(--accent); }
+  &:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+}
+.license-chevron {
+  flex: none;
+  display: inline-flex;
+  color: var(--text-2);
+  transition: transform 160ms var(--curveDecelerateMid, cubic-bezier(0.1, 0.9, 0.2, 1));
+
+  &.expanded { transform: rotate(90deg); }
+}
+.license-details {
+  display: grid;
+  grid-template-rows: 1fr;
+  overflow: hidden;
+}
 .license-list {
-  margin-top: 4px;
+  margin-top: 8px;
   border-top: 1px solid var(--stroke);
 }
 .license-row {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 0;
+  padding: 10px 6px;
   border-bottom: 1px solid var(--stroke);
-  &:last-child { border-bottom: none; }
+  border-radius: 6px;
+  text-align: left;
+  color: var(--text);
 
-  fluent-button { --borderRadiusMedium: 6px; flex: none; }
+  &:last-child { border-bottom: none; }
+  &:hover { background: var(--hover); }
+  > svg { flex: none; color: var(--text-2); }
 }
-.license-row-text { min-width: 0; }
-.license-viewer {
-  margin-top: 12px;
-  border: 1px solid var(--stroke);
-  border-radius: 8px;
-  overflow: hidden;
+.license-row-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+// 与二维码登录弹窗一致：遮罩本身不做 backdrop-filter，
+// 背景模糊由 App.vue 给 .body 加 filter 实现；弹窗 Teleport 到 body 后不受影响。
+.license-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.42);
+}
+.login-fade-enter-active,
+.login-fade-leave-active { transition: opacity 0.18s ease; }
+.login-fade-enter-from,
+.login-fade-leave-to { opacity: 0; }
+
+.license-dialog {
+  width: min(760px, 100%);
+  max-height: calc(100vh - 80px);
+  padding: 18px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   background: var(--card-strong);
 }
-.license-viewer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--stroke);
-  font-size: 13px;
-}
+.license-dialog-sub { margin: -4px 0 0; }
 .license-text {
+  flex: 1;
+  min-height: 0;
   margin: 0;
-  padding: 12px;
-  max-height: 320px;
+  padding: 14px;
   overflow: auto;
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  background: var(--card-weak);
   font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
   font-size: 12px;
   line-height: 1.55;

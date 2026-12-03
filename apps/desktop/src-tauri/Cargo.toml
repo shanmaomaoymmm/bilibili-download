@@ -3,6 +3,11 @@ name = "bili-desktop"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+# tauri build 会自动启用它；直接 cargo build 时也显式带上，避免编译成
+# 仍访问 devUrl(http://localhost:1420) 的开发版 GUI。
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

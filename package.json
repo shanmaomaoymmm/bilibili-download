@@ -17,6 +17,7 @@
     "native:build": "cargo build --release --manifest-path packages/native/Cargo.toml",
     "cli": "node packages/cli/dist/index.js",
     "package": "node scripts/package.mjs",
+    "package:windows:portable": "node scripts/package.mjs --portable-only",
     "package:all": "node scripts/package-all.mjs",
     "package:linux": "node scripts/package-linux.mjs",
     "package:harmony": "node scripts/package-harmony.mjs"
