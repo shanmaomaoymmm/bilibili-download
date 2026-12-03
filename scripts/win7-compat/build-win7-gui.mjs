@@ -8,7 +8,8 @@
  * 流程（不改主项目最终交付物）：
  *   1. 备份 tauri.conf.json
  *   2. 临时把窗口 transparent/shadow/noRedirectionBitmap 改为 false
- *   3. cargo build --release --bin bili-desktop（增量，依赖已缓存）
+ *   3. cargo build --release --bin bili-desktop --features custom-protocol,win7-compat
+ *      （增量编译；win7-compat 注入「在 Win10+ 首次运行提示用通用版」逻辑）
  *   4. 恢复 tauri.conf.json（保证 Win10 版仍是透明窗口）
  *   5. 复制新 exe 到输出目录，用 patch_pe.py 改写 Win8+ 导入
  *
@@ -66,8 +67,10 @@ function main() {
     // http://localhost:1420（而不是内嵌的 http://tauri.localhost），发布包里
     // 会显示"localhost 已拒绝连接"。tauri build 会自动带此 feature，但
     // 直接 cargo build 时必须显式指定。
+    // 同时带 win7-compat：该 feature 只在这条构建链启用，注入「在 Win10+
+    // 上首次运行提示改用通用版」的逻辑；通用版不带此 feature，零影响。
     const env = { ...process.env, CARGO_TARGET_DIR: CARGO_TARGET };
-    run('cargo', ['build', '--release', '--target', 'x86_64-pc-windows-msvc', '--bin', 'bili-desktop', '--features', 'custom-protocol'],
+    run('cargo', ['build', '--release', '--target', 'x86_64-pc-windows-msvc', '--bin', 'bili-desktop', '--features', 'custom-protocol,win7-compat'],
         { cwd: TAURI_DIR, env });
     if (!existsSync(BUILT_EXE)) throw new Error(`编译产物不存在: ${BUILT_EXE}`);
     built = true;

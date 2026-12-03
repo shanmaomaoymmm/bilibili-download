@@ -11,6 +11,7 @@ import ToastMessage from './components/ToastMessage.vue';
 import LoginDialog from './components/LoginDialog.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import CloseDialog from './components/CloseDialog.vue';
+import UpgradeNoticeDialog from './components/UpgradeNoticeDialog.vue';
 import WebGate from './components/WebGate.vue';
 import './styles/fluent.scss';
 import './styles/layout.scss';
@@ -109,6 +110,7 @@ onBeforeUnmount(() => {
     <LoginDialog />
     <ConfirmDialog />
     <CloseDialog v-if="!IS_WEB" />
+    <UpgradeNoticeDialog v-if="!IS_WEB" />
   </div>
 </template>
 

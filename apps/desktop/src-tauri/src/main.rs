@@ -1449,6 +1449,83 @@ fn auth_logout() -> Result<(), String> {
     Ok(())
 }
 
+// ---- Win7 兼容版：在 Win10+ 上首次运行时提示改用通用版 ----
+// 仅 win7-compat feature 下生效；通用版不启用此逻辑。
+// TODO: 替换为正式发布页地址。占位值仅用于联调，正式发包前必须更新。
+const UPGRADE_DOWNLOAD_URL: &str = "https://example.com/bilibili-download/releases/latest";
+const UPGRADE_MARK_FILE: &str = ".win7-upgrade-notice-shown";
+
+/// 当前 Windows 构建号；非 Windows 或读取失败时返回 0（不触发提示）。
+#[cfg(all(windows, feature = "win7-compat"))]
+fn windows_build_number() -> u32 {
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+    winreg::RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .and_then(|k| k.get_value::<String, _>("CurrentBuildNumber"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(0)
+}
+
+/// 是否该弹升级提示：Win10+（build >= 10240）且标记文件不存在。
+/// 无 win7-compat feature 时恒定返回 false，前端无需条件编译。
+#[tauri::command]
+fn upgrade_notice_status() -> serde_json::Value {
+    #[cfg(not(feature = "win7-compat"))]
+    {
+        return serde_json::json!({ "show": false, "url": UPGRADE_DOWNLOAD_URL });
+    }
+    #[cfg(feature = "win7-compat")]
+    {
+        #[cfg(windows)]
+        let is_new_windows = windows_build_number() >= 10240;
+        #[cfg(not(windows))]
+        let is_new_windows = false;
+
+        let shown = project_root()
+            .map(|r| r.join("data").join(UPGRADE_MARK_FILE).exists())
+            .unwrap_or(false);
+        serde_json::json!({
+            "show": is_new_windows && !shown,
+            "url": UPGRADE_DOWNLOAD_URL,
+        })
+    }
+}
+
+/// 用户关闭/选择不再提示后写标记文件，避免下次启动再弹。
+#[tauri::command]
+fn dismiss_upgrade_notice() -> Result<(), String> {
+    let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
+    let dir = root.join("data");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建 data 目录失败：{e}"))?;
+    std::fs::write(dir.join(UPGRADE_MARK_FILE), b"1\n")
+        .map_err(|e| format!("写入升级提示标记失败：{e}"))
+}
+
+/// 用系统默认浏览器打开一个 URL（升级提示的「前往下载」复用此命令）。
+#[tauri::command]
+fn open_download_page(url: String) -> Result<(), String> {
+    if url.is_empty() {
+        return Err("下载地址为空".to_string());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new("explorer");
+        cmd.arg(&url).creation_flags(0x0800_0000);
+        cmd.spawn().map_err(|e| format!("打开浏览器失败：{e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(&url).spawn().map_err(|e| format!("打开浏览器失败：{e}"))?;
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        Command::new("xdg-open").arg(&url).spawn().map_err(|e| format!("打开浏览器失败：{e}"))?;
+    }
+    Ok(())
+}
+
 /// 用系统默认浏览器打开 B 站个人主页。
 #[tauri::command]
 fn open_user_space(mid: u64) -> Result<(), String> {
@@ -1708,6 +1785,9 @@ fn main() {
             auth_qr_start,
             auth_qr_poll,
             auth_logout,
+            upgrade_notice_status,
+            dismiss_upgrade_notice,
+            open_download_page,
             open_user_space,
             open_video_file,
             show_in_folder

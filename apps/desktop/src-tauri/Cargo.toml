@@ -7,6 +7,9 @@ edition = "2021"
 # tauri build 会自动启用它；直接 cargo build 时也显式带上，避免编译成
 # 仍访问 devUrl(http://localhost:1420) 的开发版 GUI。
 custom-protocol = ["tauri/custom-protocol"]
+# Win7 兼容版专用：在 Win10/Win11 上首次运行时提示改用通用版。
+# 仅 build-win7-gui.mjs 编译时启用；通用版不启用，逻辑完全不参与。
+win7-compat = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
