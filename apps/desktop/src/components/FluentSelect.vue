@@ -258,7 +258,8 @@ onBeforeUnmount(close);
   padding: 4px;
   border: 1px solid var(--stroke);
   border-radius: 8px;
-  background: var(--card-strong);
+  // 用不透明表面色，避免浮层下方的设置项文字透上来。
+  background: var(--card-solid);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.08);
   color: var(--text);
   font-family: var(--font);

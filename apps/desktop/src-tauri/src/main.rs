@@ -615,6 +615,23 @@ fn system_prefers_dark() -> bool {
         .unwrap_or(false)
 }
 
+/// 供前端「外观主题：跟随系统」读取 Windows「默认应用模式」。
+///
+/// WebView2/Chromium 的 `prefers-color-scheme` 跟随的是「系统模式」，和 Windows 设置里的
+/// 「选择默认应用模式」是两个独立开关；应用主题应以应用模式为准。非 Windows 返回 None，
+/// 由前端继续用 matchMedia 判断。
+#[tauri::command]
+fn system_theme_dark() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        Some(system_prefers_dark())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// 按平台应用窗口背景材质（幂等，主题切换时前端会重调）：
 /// - Win11：mica；Win10：亚克力（acrylic）。
 /// - macOS：setup 里一次性 under-window 振动，自动跟随系统外观，无需重调。
@@ -1760,6 +1777,7 @@ fn main() {
             max_download_cache_mb,
             cache_cover,
             system_accent_color,
+            system_theme_dark,
             supports_system_accent,
             apply_window_material,
             cli_path,

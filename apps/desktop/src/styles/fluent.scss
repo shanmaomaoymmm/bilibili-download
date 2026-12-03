@@ -67,6 +67,19 @@ fluent-button[appearance='primary'] {
   --borderRadiusLarge: 6px;
 }
 
+// 勾选标记 / 开关滑块同样画在强调色底上：Fluent 官方把
+// --colorNeutralForegroundInverted 固定成白（浅色）或深灰（深色），
+// 切换系统强调色到亮黄、亮绿时会和底色糊在一起。这里只对这几个控件
+// 覆盖成按当前强调色亮度算出的 --accent-on，不影响输入框的反色区域。
+fluent-checkbox,
+fluent-radio,
+fluent-switch,
+fluent-option {
+  --colorNeutralForegroundInverted: var(--accent-on);
+  --colorNeutralForegroundInvertedHover: var(--accent-on);
+  --colorNeutralForegroundInvertedPressed: var(--accent-on);
+}
+
 .badge {
   display: inline-flex;
   align-items: center;

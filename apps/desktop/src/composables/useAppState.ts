@@ -303,6 +303,7 @@ const codecOrderLabel = computed(() => codecOrder.value.map((c) => c.toUpperCase
 // ---------------------------------------------------------------------------
 let unlistens: UnlistenFn[] = [];
 let toastTimer: number | undefined;
+let systemAppearanceTimer: number | undefined;
 
 function notify(text: string) {
   toast.value = text;
@@ -1550,7 +1551,9 @@ function applyAppearance() {
   applyFluentTheme(dark.value, accentColors.value);
   // 仅桌面端覆盖窗口标题栏；Web 端外观完全由浏览器 CSS 变量驱动，不调用窗口 API。
   if (!IS_WEB) {
-    void win.setTheme(themeMode.value === 'system' ? null : themeMode.value).catch(() => {
+    // 跟随系统时也显式传当前明暗：Windows 的「系统模式」和「应用模式」是两个开关，
+    // 交给 Tauri 的 null 会跟系统模式，与应用实际采用的 AppsUseLightTheme 不一致。
+    void win.setTheme(dark.value ? 'dark' : 'light').catch(() => {
       // 浏览器预览模式下忽略
     });
     // Windows 的窗口材质需要跟随明暗主题重调（mica 换 dark 参数 / acrylic 换色调）；
@@ -1566,11 +1569,14 @@ watch([dark, accentColors], applyAppearance);
 /** 外观改动即时生效并静默写盘，不必等用户点「保存设置」。 */
 function setThemeMode(mode: ThemeMode) {
   themeMode.value = mode;
+  // 刚从手动切回「跟随系统」时立刻对齐一次，避免等下一个轮询周期。
+  if (mode === 'system') void refreshSystemAppearance();
   void saveSettings({ silent: true });
 }
 
 function setAccentMode(mode: AccentMode) {
   accentMode.value = mode;
+  if (mode === 'system') void refreshSystemAppearance();
   void saveSettings({ silent: true });
 }
 
@@ -1603,6 +1609,26 @@ async function refreshSystemAccent() {
   } catch {
     // 浏览器预览没有 Tauri 命令，保留默认蓝。
   }
+}
+
+/**
+ * 刷新「跟随系统」依赖的两项系统状态。
+ *
+ * Windows 上不能只靠 prefers-color-scheme：WebView2 跟的是「系统模式」，而 Windows
+ * 还有独立的「默认应用模式」开关（AppsUseLightTheme）。应用主题以应用模式为准，
+ * 由 Rust 直接读注册表；Web / macOS / Linux 仍用 matchMedia。
+ */
+async function refreshSystemAppearance() {
+  if (IS_WEB) return;
+  if (OS_PLATFORM === 'windows') {
+    try {
+      const darkNow = await invoke<boolean | null>('system_theme_dark');
+      if (typeof darkNow === 'boolean') systemDark.value = darkNow;
+    } catch {
+      // 命令不可用时保留 matchMedia 的结果。
+    }
+  }
+  await refreshSystemAccent();
 }
 
 let systemThemeQuery: MediaQueryList | null = null;
@@ -1746,12 +1772,26 @@ async function init() {
   const closeUnlisten = await listen('close-requested', requestClose);
   unlistens.push(closeUnlisten);
   systemThemeQuery = window.matchMedia?.('(prefers-color-scheme: dark)') ?? null;
+  // Windows 上以 Rust 读到的「应用模式」为准；matchMedia 跟的是另一个「系统模式」
+  // 开关，若继续监听它的 change，切换系统模式时会把应用主题改回去。
   if (systemThemeQuery) {
+    // 先给一个初始值；Windows 随后会被 Rust 读到的应用模式覆盖，仅作命令失败时的兜底。
     onSystemThemeChange(systemThemeQuery);
-    systemThemeQuery.addEventListener?.('change', onSystemThemeChange);
+    if (IS_WEB || OS_PLATFORM !== 'windows') {
+      systemThemeQuery.addEventListener?.('change', onSystemThemeChange);
+    }
   }
-  // 回到窗口时复查系统强调色：仅桌面端需要，Web 端主题色只来自浏览器。
-  if (!IS_WEB) window.addEventListener('focus', refreshSystemAccent);
+  // 回到窗口时复查系统明暗/强调色；Windows 的注册表变化不会可靠触发
+  // prefers-color-scheme 事件，因此再加一个低频轮询，仅在跟随系统/自动时读取。
+  if (!IS_WEB) {
+    window.addEventListener('focus', refreshSystemAppearance);
+    if (systemAppearanceTimer) window.clearInterval(systemAppearanceTimer);
+    systemAppearanceTimer = window.setInterval(() => {
+      if (themeMode.value === 'system' || (supportsAccent.value && accentMode.value === 'system')) {
+        void refreshSystemAppearance();
+      }
+    }, 2000);
+  }
   // 先确定本平台是否支持「自动」主题色（Linux 按桌面环境判定），再读配置，
   // loadConfig / effectiveAccent 才能把不支持的平台的 accentMode=system 分流到手动。
   if (!IS_WEB) {
@@ -1763,7 +1803,7 @@ async function init() {
   }
   await Promise.all([
     loadHistory(), loadQueue(), refreshLoginState(), refreshMaxCache(),
-    ...(IS_WEB ? [] : [refreshSystemAccent()]),
+    ...(IS_WEB ? [] : [refreshSystemAppearance()]),
   ]);
   await reconcileRunningState();
   await loadConfig();
@@ -1816,7 +1856,11 @@ function dispose() {
   unlistens = [];
   stopQrPolling();
   systemThemeQuery?.removeEventListener?.('change', onSystemThemeChange);
-  window.removeEventListener('focus', refreshSystemAccent);
+  window.removeEventListener('focus', refreshSystemAppearance);
+  if (systemAppearanceTimer) {
+    window.clearInterval(systemAppearanceTimer);
+    systemAppearanceTimer = undefined;
+  }
   if (toastTimer) window.clearTimeout(toastTimer);
 }
 

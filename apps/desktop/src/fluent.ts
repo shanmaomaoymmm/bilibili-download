@@ -142,6 +142,9 @@ export function applyFluentTheme(dark: boolean, colors?: AccentColors): void {
     colorBrandForegroundOnLight: a.main,
     colorBrandForegroundOnLightHover: a.hover,
     colorBrandForegroundOnLightPressed: a.pressed,
+    // primary 按钮 / badge 的文字画在强调色底上；官方 token 固定白色，
+    // 亮黄、亮绿等系统强调色下会看不清，按当前强调色亮度切前景色。
+    colorNeutralForegroundOnBrand: a.onAccent,
     colorBrandStroke1: a.main,
     colorBrandStroke2: a.main,
     colorBrandStroke2Hover: a.hover,
