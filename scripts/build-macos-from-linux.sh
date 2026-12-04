@@ -13,7 +13,8 @@
 # 用法：
 #   bash scripts/build-macos-from-linux.sh [选项]
 #     --version VER              版本，默认读 package.json
-#     --arch LIST                arm64,x64,universal,all（默认 all；兼容 aarch64/x86_64）
+#     --arch LIST                arm64,x64,universal,all（默认当前架构；兼容 aarch64/x86_64）
+#     --type TYPE                dmg / zip / all（默认 dmg；installer / portable 为别名）
 #     --sdk PATH                 MacOSX.sdk 路径（默认取 $SDKROOT 或常见位置）
 #     --deployment-target VER    默认 11.0
 #     --out DIR                  产物目录，默认 releases
@@ -48,7 +49,8 @@ pkg_arch() {
 pkg_base() { printf 'bili-dl_%s_macos_%s' "$VERSION" "$(pkg_arch "$1")"; }
 
 VERSION=""
-ARCH_INPUT="all"
+HOST_ARCH="$(case "$(uname -m)" in x86_64|amd64) echo x64 ;; aarch64|arm64) echo arm64 ;; *) echo x64 ;; esac)"
+ARCH_INPUT="$HOST_ARCH"
 SDKPATH="${SDKROOT:-}"
 DEPLOY="11.0"
 OUT_DIR="$ROOT/releases"
@@ -74,6 +76,16 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --version) [ $# -ge 2 ] || die "--version 需要一个值"; VERSION="$2"; shift 2 ;;
     --arch) [ $# -ge 2 ] || die "--arch 需要一个值"; ARCH_INPUT="$2"; shift 2 ;;
+    --type)
+      [ $# -ge 2 ] || die "--type 需要一个值"
+      case "$2" in
+        dmg|installer) DMG_METHOD=auto; WITH_ZIP=0; ZIP_ONLY=0 ;;
+        zip|portable) DMG_METHOD=zip; WITH_ZIP=0; ZIP_ONLY=1 ;;
+        all) DMG_METHOD=auto; WITH_ZIP=1; ZIP_ONLY=0 ;;
+        *) die "--type 只能是 dmg / zip / all / installer / portable" ;;
+      esac
+      shift 2
+      ;;
     --sdk) [ $# -ge 2 ] || die "--sdk 需要一个值"; SDKPATH="$2"; shift 2 ;;
     --deployment-target) [ $# -ge 2 ] || die "--deployment-target 需要一个值"; DEPLOY="$2"; shift 2 ;;
     --out) [ $# -ge 2 ] || die "--out 需要一个值"; OUT_DIR="$2"; shift 2 ;;

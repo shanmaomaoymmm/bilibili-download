@@ -2,10 +2,12 @@
  * 构建 Windows 发布包：安装版 exe（NSIS）+ 绿色版 zip。CLI 已完全 Rust 化，不再内置 Node.js。
  *
  * 用法（仓库根目录）：
- *   pnpm package                # 依次尝试 x64 / x86 / arm64
- *   pnpm package x64            # 只打 x64
- *   pnpm package x64 arm64      # 只打指定架构
- *   pnpm package --portable-only x64  # 只重建绿色版，保留已有安装版
+ *   pnpm package:windows                         # 当前架构的安装版 + 绿色版
+ *   pnpm package:windows -- --arch all           # 全部架构
+ *   pnpm package:windows -- --arch arm64         # 只打 arm64
+ *   pnpm package:windows -- --type portable      # 只打绿色版
+ *   pnpm package:windows -- --type all           # 全部包类型
+ *   pnpm package:windows -- --portable-only      # 兼容旧写法：只重建绿色版
  *
  * 产物命名：
  *   releases/bili-dl_<version>_win_x64_setup.exe
@@ -35,12 +37,12 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { buildTrimmedFFmpeg } from './build-ffmpeg.mjs';
+import { currentArch, parseSelection, preferredType } from './lib/package-selection.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const VERSION = pkg.version;
 const PRODUCT = 'BilibiliDownloader';
-const portableOnly = process.argv.slice(2).includes('--portable-only');
 
 const RELEASES = path.join(ROOT, 'releases');
 const DEPS_CACHE = path.join(ROOT, '.deps-cache');
@@ -190,12 +192,13 @@ function pathsFor(arch, triple) {
   };
 }
 
-function clean(p) {
+function clean(p, types) {
   log(`[${p.arch}] 准备发布目录（临时目录每轮独立，不覆盖旧产物）…`);
-  // 只重建绿色版时保留已有安装版，避免用户只需要便携包却覆盖另一份交付物。
-  for (const f of [p.zip, p.config].concat(portableOnly ? [] : [p.setup])) {
-    rmSync(f, { force: true });
-  }
+  // 只清理本轮要重建的类型，避免只要绿色版时误删已有的安装版（反之亦然）。
+  const outputs = [p.config];
+  if (types.includes('setup')) outputs.push(p.setup);
+  if (types.includes('portable')) outputs.push(p.zip);
+  for (const f of outputs) rmSync(f, { force: true });
   mkdirSync(RELEASES, { recursive: true });
   mkdirSync(p.runtime, { recursive: true });
   mkdirSync(p.portable, { recursive: true });
@@ -346,23 +349,15 @@ function report(results) {
   }
 }
 
-function requestedArchs() {
-  const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-  const list = args.length ? args : Object.keys(ARCH_TARGETS);
-  const invalid = list.filter((a) => !ARCH_TARGETS[a]);
-  if (invalid.length) {
-    throw new Error(`未知架构: ${invalid.join(', ')}；可用架构: ${Object.keys(ARCH_TARGETS).join(', ')}`);
-  }
-  return list;
-}
-
 // ---- 主流程 ----
-if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) {
+const rawArgs = process.argv.slice(2).filter((a) => a !== '--');
+if (rawArgs.some((a) => a === '--help' || a === '-h')) {
   process.stdout.write([
-    '用法: node scripts/package.mjs [--portable-only] [x64|x86|arm64]...',
+    '用法: pnpm package:windows -- [选项]',
     '',
-    '不传架构时依次构建 x64 / x86 / arm64。',
-    '--portable-only  只重建绿色版 zip，保留已有 NSIS 安装版。',
+    '  --arch <x64|x86|arm64|all>    默认当前架构；all 为全部架构',
+    '  --type <setup|portable|all>   默认 setup（安装包）；all 为安装包 + 绿色版',
+    '  --portable-only               兼容旧写法，等价于 --type portable',
     '环境变量:',
     '  CARGO_TARGET_DIR         隔离 Rust 构建目录（出现旧指纹时可用）',
     '  BILI_KEEP_STAGE=1        保留本轮 .stage-* 临时目录',
@@ -373,11 +368,24 @@ if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) {
   process.exit(0);
 }
 
+const legacyPortableOnly = rawArgs.includes('--portable-only');
+const selection = parseSelection(rawArgs.filter((a) => a !== '--portable-only'), {
+  archValues: Object.keys(ARCH_TARGETS),
+  typeValues: ['setup', 'portable'],
+  typeAliases: { installer: 'setup', nsis: 'setup', exe: 'setup', zip: 'portable' },
+  defaultArch: currentArch('win32'),
+  defaultType: preferredType('win32'),
+});
+if (selection.rest.length) throw new Error(`未知参数: ${selection.rest.join(', ')}`);
+const archs = selection.archs.includes('all') ? Object.keys(ARCH_TARGETS) : selection.archs;
+const types = selection.types.includes('all')
+  ? ['setup', 'portable']
+  : (legacyPortableOnly && !selection.explicitType ? ['portable'] : selection.types);
+
 if (process.platform !== 'win32') {
   throw new Error('Windows 发布包必须在 Windows 上构建');
 }
 
-const archs = requestedArchs();
 // 全新克隆必须先安装依赖；已安装时 pnpm 会快速校验后返回。
 run('pnpm', ['install', '--frozen-lockfile']);
 run('pnpm', ['--filter', '@bili/desktop', 'build']);
@@ -386,7 +394,7 @@ const results = [];
 for (const arch of archs) {
   const triple = ARCH_TARGETS[arch];
   const p = pathsFor(arch, triple);
-  clean(p);
+  clean(p, types);
   try {
     log(`\n[${arch}] 开始构建，目标 ${triple}`);
     run('rustup', ['target', 'add', triple]);
@@ -431,17 +439,22 @@ for (const arch of archs) {
     }
     run('cargo', ['build', '-p', 'bili-cli', '--release', '--target', triple], { env: cliEnv });
     stageCli(p);
-    if (portableOnly) {
-      buildGuiRelease(p);
-    } else {
+    const wantSetup = types.includes('setup');
+    const wantPortable = types.includes('portable');
+    if (wantSetup) {
       writeTauriPackageConfig(p);
       buildInstaller(p);
     }
-    buildPortable(p);
+    if (wantPortable) {
+      // 只打绿色版时 tauri 不会产出 GUI，需单独 cargo 构建；
+      // 同时打安装包时复用 buildInstaller 已产出的 GUI 可执行文件。
+      if (!wantSetup) buildGuiRelease(p);
+      buildPortable(p);
+    }
     results.push({
       arch,
       ok: true,
-      files: portableOnly ? [p.zip] : [p.setup, p.zip],
+      files: [wantSetup ? p.setup : null, wantPortable ? p.zip : null].filter(Boolean),
       stage: p.stage,
     });
   } catch (err) {

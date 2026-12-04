@@ -3,9 +3,9 @@
  *
  * 用法（仓库根目录）：
  *   pnpm package:linux                              # Windows 自动走 WSL，Linux 直接执行
- *   pnpm package:macos                              # 同上，默认 dmg + app.zip
- *   pnpm package:linux -- --arch arm64 --type tgz   # 参数原样转发给底层脚本
- *   pnpm package:macos -- --no-zip                  # 只打 dmg
+ *   pnpm package:macos                              # 同上，默认当前架构 + dmg
+ *   pnpm package:linux -- --arch arm64 --type tgz   # 指定架构/包类型
+ *   pnpm package:macos -- --arch all --type all     # 全部架构 + dmg/zip
  *   pnpm package:linux -- --mode=wsl --dry-run      # 只打印识别结果，不执行
  */
 import { spawnSync } from 'node:child_process';
@@ -21,13 +21,15 @@ function showHelp() {
     + '  pnpm package:linux -- [选项] [底层脚本参数]\n'
     + '  pnpm package:macos -- [选项] [底层脚本参数]\n\n'
     + '选项：\n'
+    + '  --arch NAME|all          架构，默认当前架构；all 为全部架构\n'
+    + '  --type NAME|all          包类型，默认当前系统优先类型；all 为全部类型\n'
     + '  --mode=auto|wsl|direct   默认 auto：Windows 走 WSL，Linux 直接执行\n'
-    + '  --with-zip / --no-zip    macOS 是否额外产出 app.zip（默认是）\n'
+    + '  --with-zip / --no-zip    macOS 兼容写法：等价于 --type all / --type dmg\n'
     + '  --dry-run                只打印识别到的命令，不执行\n'
     + '  --help                   显示本帮助\n\n'
     + '示例：\n'
     + '  pnpm package:linux -- --arch arm64 --type tgz\n'
-    + '  pnpm package:macos -- --mode=direct --arch arm64\n',
+    + '  pnpm package:macos -- --arch all --type all\n',
   );
 }
 
@@ -39,8 +41,8 @@ if (!platform || platform === '--help' || platform === '-h') {
 }
 
 let mode;
-let withZip = true;
 let dryRun = false;
+let zipHint = '';
 const forwarded = [];
 for (let i = 0; i < argv.length; i += 1) {
   const arg = argv[i];
@@ -50,9 +52,9 @@ for (let i = 0; i < argv.length; i += 1) {
   } else if (arg.startsWith('--mode=')) {
     mode = arg.slice('--mode='.length);
   } else if (arg === '--with-zip') {
-    withZip = true;
+    zipHint = 'all';
   } else if (arg === '--no-zip') {
-    withZip = false;
+    zipHint = 'dmg';
   } else if (arg === '--dry-run') {
     dryRun = true;
   } else if (arg === '--help' || arg === '-h') {
@@ -63,9 +65,12 @@ for (let i = 0; i < argv.length; i += 1) {
   }
 }
 
+const hasType = forwarded.some((a) => a === '--type' || a.startsWith('--type='));
+if (zipHint && !hasType) forwarded.push('--type', zipHint);
+
 let route;
 try {
-  route = resolveUnixPackageRoute(platform, { mode, withZip, forwarded });
+  route = resolveUnixPackageRoute(platform, { mode, forwarded });
 } catch (err) {
   process.stderr.write(`[package-unix] ${err.message}\n`);
   process.exit(1);

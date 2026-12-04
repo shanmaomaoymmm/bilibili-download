@@ -111,12 +111,24 @@ powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1
 powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1 -Arch arm64 -Type tgz
 ```
 
-`pnpm package:linux` / `pnpm package:macos` 会自动识别运行环境：Windows 上走 WSL 入口，Linux 上直接执行 `build.sh`；参数可用 `--` 原样转发（例如 `pnpm package:linux -- --arch arm64 --type tgz`）。需要手动指定时用 `--mode=wsl` 或 `--mode=direct`，加 `--dry-run` 可只查看识别结果而不打包。Linux 下若要用非容器的原生交叉打包脚本，仍是 `pnpm package:linux:native`。
+统一参数约定：
+
+- `pnpm package` 打**当前平台 + 当前架构**；`pnpm package:windows` 只打 Windows。
+- `--arch` 默认当前架构，`all` 为全部架构（Windows: x64/x86/arm64；Linux: x64/i386/arm64/armhf/riscv64/loongarch64；macOS: x64/arm64/universal）。
+- `--type` 默认当前系统最优先的包类型（Debian→deb，RHEL 系→rpm，Windows→setup，macOS→dmg），`all` 为全部类型；也接受 `installer` / `portable` 通用别名。
+- Linux / macOS **只打本机架构时不使用 Docker**，直接调用宿主工具链；跨架构或 `all` 才走容器。
+- `pnpm package:linux` / `pnpm package:macos` 会自动识别运行环境：Windows 上走 WSL，Linux 上直接执行 `build.sh`；`--mode=wsl|direct` 可覆盖，`--dry-run` 只看命令。Linux 下直接用原生交叉打包脚本仍是 `pnpm package:linux:native`。
+
+```bash
+pnpm package -- --arch all --type all          # 当前平台全部架构 + 全部包类型
+pnpm package:macos -- --arch all --type all    # macOS 全架构 + dmg/zip
+pnpm package:windows -- --type portable        # 只重建 Windows 绿色版
+```
 
 Linux / WSL 直接运行 `build.sh`：
 
 ```bash
-bash scripts/container/build.sh                          # 默认全部架构 + 全部包类型
+bash scripts/container/build.sh                          # 默认当前架构 + 当前系统优先包类型
 bash scripts/container/build.sh --arch x64 arm64         # 指定架构，空格/逗号分隔或重复传入
 bash scripts/container/build.sh --type deb tgz           # 指定包类型，空格/逗号分隔或重复传入
 bash scripts/container/build.sh --arch arm64 --type tgz  # 只打 arm64 便携版

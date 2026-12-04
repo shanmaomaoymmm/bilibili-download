@@ -9,7 +9,7 @@
 #   - 打包容器内断网运行（--network none），依赖全部预置在镜像里。
 #
 # 用法：
-#   bash scripts/container/build.sh                          # 全部架构 + 全部包类型（默认）
+#   bash scripts/container/build.sh                          # 当前架构 + 当前系统优先包类型（默认）
 #   bash scripts/container/build.sh --arch x64 arm64         # 指定架构，空格/逗号分隔或重复传入
 #   bash scripts/container/build.sh --type deb tgz           # 指定包类型，空格/逗号分隔或重复传入
 #   bash scripts/container/build.sh --arch arm64 --type tgz  # 只打 arm64 便携版
@@ -18,6 +18,7 @@
 #   bash scripts/container/build.sh --images-only            # 只构建缺失镜像，不打包
 #   bash scripts/container/build.sh --base-only              # 只构建共享 base 镜像
 #   bash scripts/container/build.sh --network host           # 放行容器网络（默认 none）
+#   bash scripts/container/build.sh --dry-run                # 只打印将走本机工具链还是 Docker
 #   bash scripts/container/build.sh --help
 set -euo pipefail
 
@@ -35,6 +36,33 @@ PREFIX="bili-builder"
 ARCHS=(x64 i386 arm64 armhf riscv64 loongarch64)
 TYPES=(deb rpm tgz)
 NETWORK="none"
+
+# 本机架构/优先包类型：只打本机架构时直接走宿主工具链，不启动 Docker。
+host_arch() {
+  case "$(uname -m)" in
+    x86_64|amd64) echo x64 ;;
+    aarch64|arm64) echo arm64 ;;
+    armv7*|armv6*) echo armhf ;;
+    i386|i486|i586|i686) echo i386 ;;
+    riscv64) echo riscv64 ;;
+    loongarch64) echo loongarch64 ;;
+    *) echo x64 ;;
+  esac
+}
+
+host_type() {
+  local id='' like=''
+  if [ -r /etc/os-release ]; then
+    id="$(grep -m1 '^ID=' /etc/os-release | cut -d= -f2- | tr -d '"' | tr '[:upper:]' '[:lower:]')"
+    like="$(grep -m1 '^ID_LIKE=' /etc/os-release | cut -d= -f2- | tr -d '"' | tr '[:upper:]' '[:lower:]')"
+  fi
+  case "$id $like" in
+    *debian*|*ubuntu*|*mint*|*raspbian*|*pop*|*kali*|*elementary*|*deepin*|*uos*) echo deb ;;
+    *fedora*|*rhel*|*centos*|*rocky*|*alma*|*suse*|*arch*|*manjaro*) echo rpm ;;
+    *) echo tgz ;;
+  esac
+}
+
 BUILD_JOBS_RAW="${BILI_BUILD_JOBS:-auto}"       # auto / 正整数；优先级：命令行 > 环境变量 > auto
 DOWNLOAD_JOBS_RAW="${BILI_DOWNLOAD_JOBS:-auto}"
 
@@ -42,6 +70,7 @@ SELECTED=()
 SELECTED_TYPES=()
 IMAGES_ONLY=0
 BASE_ONLY=0
+DRY_RUN=0
 
 log() { printf '[container] %s\n' "$*"; }
 die() { printf '[container] 错误: %s\n' "$*" >&2; exit 1; }
@@ -179,6 +208,7 @@ while [ $# -gt 0 ]; do
       ;;
     --images-only) IMAGES_ONLY=1; shift; continue ;;
     --base-only) BASE_ONLY=1; IMAGES_ONLY=1; shift; continue ;;
+    --dry-run) DRY_RUN=1; shift; continue ;;
     --package-only)
       log "提示：--package-only 已废弃并忽略；脚本现在自动按需构建镜像，直接运行即可。"
       shift; continue
@@ -190,7 +220,7 @@ while [ $# -gt 0 ]; do
       continue
       ;;
     -h|--help)
-      sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) die "未知参数: $1" ;;
@@ -209,11 +239,11 @@ elif [ "${DOWNLOAD_JOBS_RAW,,}" = auto ]; then
 fi
 log "并发: 构建镜像=$BUILD_JOBS，下载线程=$DOWNLOAD_JOBS$AUTO_NOTE"
 
-# 架构：默认全部；all 表示全部；可逗号分隔或重复传入。--base-only 只准备共享 base。
+# 架构：默认本机架构；all 表示全部；可逗号分隔或重复传入。--base-only 只准备共享 base。
 if [ "$BASE_ONLY" -eq 1 ]; then
   SELECTED=()
 else
-  [ "${#SELECTED[@]}" -eq 0 ] && SELECTED=("${ARCHS[@]}")
+  [ "${#SELECTED[@]}" -eq 0 ] && SELECTED=("$(host_arch)")
 fi
 for a in "${SELECTED[@]}"; do
   [ "$a" = "all" ] && { SELECTED=("${ARCHS[@]}"); break; }
@@ -225,17 +255,44 @@ for a in "${SELECTED[@]}"; do
   esac
 done
 
-# 包类型：默认全部；all 表示全部。
-[ "${#SELECTED_TYPES[@]}" -eq 0 ] && SELECTED_TYPES=("${TYPES[@]}")
-for t in "${SELECTED_TYPES[@]}"; do
-  [ "$t" = "all" ] && { SELECTED_TYPES=("${TYPES[@]}"); break; }
-done
+# 包类型：默认当前系统优先类型；all 表示全部。
+# installer / setup / portable 是跨平台通用别名。
+[ "${#SELECTED_TYPES[@]}" -eq 0 ] && SELECTED_TYPES=("$(host_type)")
+NORMALIZED_TYPES=()
 for t in "${SELECTED_TYPES[@]}"; do
   case "$t" in
-    deb|rpm|tgz) ;;
-    *) die "未知包类型: $t（可选: ${TYPES[*]}；tgz 即便携版 tar.gz）" ;;
+    all) NORMALIZED_TYPES=("${TYPES[@]}"); break ;;
+    installer|setup)
+      t="$(host_type)"
+      [ "$t" = tgz ] && t=deb
+      NORMALIZED_TYPES+=("$t")
+      ;;
+    portable) NORMALIZED_TYPES+=(tgz) ;;
+    deb|rpm|tgz) NORMALIZED_TYPES+=("$t") ;;
+    *) die "未知包类型: $t（可选: ${TYPES[*]} / installer / portable / all）" ;;
   esac
 done
+SELECTED_TYPES=("${NORMALIZED_TYPES[@]}")
+
+# 只打本机架构时不需要 Docker：直接用宿主工具链调用 package-linux.mjs。
+# 跨架构或 all 才走下面的容器构建流程。
+NATIVE=0
+if [ "${#SELECTED[@]}" -eq 1 ] && [ "${SELECTED[0]}" = "$(host_arch)" ]; then NATIVE=1; fi
+TYPE_ARG="$(IFS=,; printf '%s' "${SELECTED_TYPES[*]}")"
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  if [ "$NATIVE" -eq 1 ] && [ "$IMAGES_ONLY" -eq 0 ]; then
+    log "DRY-RUN 本机架构 ${SELECTED[0]}：跳过 Docker，执行 node scripts/package-linux.mjs --arch ${SELECTED[0]} --type $TYPE_ARG"
+  else
+    log "DRY-RUN 跨架构/镜像模式：使用 Docker，架构=${SELECTED[*]}，类型=$TYPE_ARG"
+  fi
+  exit 0
+fi
+
+if [ "$IMAGES_ONLY" -eq 0 ] && [ "$NATIVE" -eq 1 ]; then
+  log "目标 ${SELECTED[0]} 为本机架构，跳过 Docker，直接调用 package-linux.mjs（类型: $TYPE_ARG）"
+  exec node "$ROOT/scripts/package-linux.mjs" --arch "${SELECTED[0]}" --type "$TYPE_ARG"
+fi
 
 # 只有确实需要下载时才检查网络；镜像齐全时全流程可离线完成。
 # 检查时从 lib/mirrors.sh 的候选里挑第一个可达的 Debian 镜像，

@@ -3,10 +3,10 @@
  * 必须在 Linux（WSL / Debian）上执行：node scripts/package-linux.mjs [架构...] [目标...]
  *
  * 用法（仓库根目录）：
- *   node scripts/package-linux.mjs                      # x64 全部目标
- *   node scripts/package-linux.mjs arm64                # arm64 全部目标
- *   node scripts/package-linux.mjs i386 armhf riscv64   # 多架构
- *   node scripts/package-linux.mjs arm64 tgz            # arm64 只打 tar.gz 便携版
+ *   pnpm package:linux                                  # 当前架构 + 当前系统优先包类型
+ *   pnpm package:linux -- --arch all --type all         # 全部架构 + 全部包类型
+ *   pnpm package:linux -- --arch arm64 --type tgz       # arm64 便携版
+ *   pnpm package:linux -- --arch i386,armhf             # 多架构
  *
  * 架构名与 Rust target / Debian multiarch 的映射见 ARCH_CONFIG。
  * 交叉编译需在 WSL 里先运行 setup-cross.sh <架构> 安装目标架构依赖。
@@ -33,6 +33,7 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { currentArch, parseSelection, preferredType } from './lib/package-selection.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -250,15 +251,24 @@ function buildTgz(stage, runtime, cfg, arch) {
 }
 
 // ---- 参数解析 ----
-const argv = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-const archs = argv.filter((a) => a in ARCH_CONFIG);
-const targets = argv.filter((a) => TARGETS.includes(a));
-const invalid = argv.filter((a) => !(a in ARCH_CONFIG) && !TARGETS.includes(a));
-if (invalid.length) {
-  throw new Error(`未知参数: ${invalid.join(', ')}；架构: ${Object.keys(ARCH_CONFIG).join(', ')}；目标: ${TARGETS.join(', ')}`);
-}
-const selectedArchs = archs.length ? archs : ['x64'];
-const selectedTargets = targets.length ? targets : TARGETS;
+// 不填时：当前架构 + 当前系统最优先支持的包类型（Debian → deb，Fedora → rpm）。
+const preferred = preferredType('linux');
+const defaultType = preferred === 'portable' ? 'tgz' : preferred;
+const detectedArch = currentArch('linux');
+const selection = parseSelection(process.argv.slice(2).filter((a) => a !== '--'), {
+  archValues: Object.keys(ARCH_CONFIG),
+  typeValues: TARGETS,
+  typeAliases: {
+    installer: defaultType === 'tgz' ? 'deb' : defaultType,
+    setup: defaultType === 'tgz' ? 'deb' : defaultType,
+    portable: 'tgz',
+  },
+  defaultArch: detectedArch in ARCH_CONFIG ? detectedArch : 'x64',
+  defaultType,
+});
+if (selection.rest.length) throw new Error(`未知参数: ${selection.rest.join(', ')}`);
+const selectedArchs = selection.archs.includes('all') ? Object.keys(ARCH_CONFIG) : selection.archs;
+const selectedTargets = selection.types.includes('all') ? TARGETS : selection.types;
 
 if (process.platform !== 'linux') {
   throw new Error('Linux 发布包必须在 Linux（如 WSL）上构建');

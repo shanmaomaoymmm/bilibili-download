@@ -84,9 +84,13 @@ function resetDedicatedWsl() {
 
 /** Linux / macOS 统一走共享路由：Windows 自动 WSL，Linux 直接执行。 */
 function runUnixPlatform(platform) {
+  // 全量入口始终打全部架构和类型；--no-zip 只影响 macOS 的类型列表。
+  const forwarded = platform === 'macos'
+    ? ['--arch', 'all', '--type', opts.withZip ? 'all' : 'dmg']
+    : ['--arch', 'all', '--type', 'all'];
   const route = resolveUnixPackageRoute(platform, {
     mode: opts.mode,
-    withZip: opts.withZip,
+    forwarded,
   });
   if (opts.resetWsl && platform === 'linux' && route.mode === 'wsl') resetDedicatedWsl();
   const detail = route.note ? `，${route.note}` : '';
@@ -99,7 +103,7 @@ if (opts.windows) {
   if (!IS_WIN) log('跳过 Windows 打包：当前不是 Windows');
   else steps.push(['Windows 全架构', () => {
     run('pnpm', ['install', '--frozen-lockfile']);
-    run('pnpm', ['package']);
+    run('pnpm', ['package:windows', '--', '--arch', 'all', '--type', 'all']);
   }]);
 }
 if (opts.linux) steps.push(['Linux 六架构', () => runUnixPlatform('linux')]);

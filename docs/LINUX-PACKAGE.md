@@ -96,7 +96,8 @@ powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1 -Arch arm64
 ### 3.2 Linux / WSL（直接运行 sh）
 
 ```bash
-bash scripts/container/build.sh                          # 默认全部架构 + 全部包类型
+bash scripts/container/build.sh                          # 默认当前架构 + 当前系统优先包类型（本机架构不用 Docker）
+bash scripts/container/build.sh --arch all --type all    # 全部架构 + 全部包类型
 bash scripts/container/build.sh --arch x64 arm64         # 指定架构，空格/逗号分隔或重复传入
 bash scripts/container/build.sh --type deb tgz           # 指定包类型，空格/逗号分隔或重复传入
 bash scripts/container/build.sh --arch arm64 --type tgz  # 只打 arm64 便携版

@@ -35,8 +35,7 @@ export function detectWsl() {
  * @param {'linux'|'macos'} platform 平台
  * @param {object} opts
  * @param {'auto'|'wsl'|'direct'} [opts.mode] 打包模式，默认 auto
- * @param {boolean} [opts.withZip] macOS 是否额外产出 app.zip
- * @param {string[]} [opts.forwarded] 原样转发给底层脚本的参数
+ * @param {string[]} [opts.forwarded] 原样转发给底层脚本的参数（含 --arch / --type）
  * @returns {{platform:string, mode:string, command:string, args:string[], env:object, note:string}}
  */
 export function resolveUnixPackageRoute(platform, opts = {}) {
@@ -67,7 +66,6 @@ export function resolveUnixPackageRoute(platform, opts = {}) {
   }
 
   const forwarded = Array.isArray(opts.forwarded) ? opts.forwarded : [];
-  const withZip = opts.withZip !== false;
   const container = path.join(ROOT, 'scripts', 'container');
   const env = { ...process.env };
   let command;
@@ -85,16 +83,14 @@ export function resolveUnixPackageRoute(platform, opts = {}) {
       const distro = wsl.distros.includes(preferred) ? preferred : wsl.distros[0];
       env.BILI_MACOS_WSL_DISTRO = distro;
       note = `WSL 发行版: ${distro}`;
-      args = [...ps, path.join(container, 'macos', 'build.ps1'), '-Args',
-        ...(withZip ? ['--with-zip'] : []), ...forwarded];
+      args = [...ps, path.join(container, 'macos', 'build.ps1'), '-Args', ...forwarded];
     }
   } else {
     command = 'bash';
     if (platform === 'linux') {
       args = [path.join(container, 'build.sh'), ...forwarded];
     } else {
-      args = [path.join(container, 'macos', 'build.sh'),
-        ...(withZip ? ['--with-zip'] : []), ...forwarded];
+      args = [path.join(container, 'macos', 'build.sh'), ...forwarded];
     }
   }
 

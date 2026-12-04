@@ -80,8 +80,9 @@ GUI 的 `cli_binary()` 额外优先从 exe 同级找 `bili-dl`，CLI 的 `web_di
 常用命令：
 
 ```bash
-# Linux / WSL：默认产出 arm64、x64、universal 三套（内部仍用 aarch64/x86_64 target）
-# 首次运行会先 prepare-deps 下载 zig/SDK 到本地缓存，再构建镜像
+# Linux / WSL：默认当前架构 + dmg（本机架构不启用 Docker）
+# 全架构 + 全部包类型：--arch all --type all
+# 首次跨架构构建会先 prepare-deps 下载 zig/SDK 到本地缓存，再构建镜像
 bash scripts/container/macos/build.sh
 
 # 仅预下载依赖（大文件慢，可单独先跑，之后构建会命中缓存）
