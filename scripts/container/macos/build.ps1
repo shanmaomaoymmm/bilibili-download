@@ -28,9 +28,11 @@ if ($args -contains '-Help' -or $args -contains '--help' -or $args -contains '-H
 }
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+# PowerShell 5.1 传给 native argv 时会吞掉反斜杠，wslpath 必须先拿到正斜杠路径。
+$RootPosix = $Root -replace '\\', '/'
 $wslRoot = ''
 try {
-  $wslRoot = (& wsl -d $Distro -- wslpath "$Root" 2>$null).Trim()
+  $wslRoot = (& wsl -d $Distro -- wslpath "$RootPosix" 2>$null).Trim()
 } catch {
   throw "Cannot access WSL distro $Distro. Run the Linux packaging WSL setup first, or set BILI_MACOS_WSL_DISTRO."
 }
