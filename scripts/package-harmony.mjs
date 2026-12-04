@@ -253,17 +253,6 @@ requireFile(path.join(NDK, 'llvm', 'bin', process.platform === 'win32' ? 'clang.
 requireFile(path.join(NDK, 'llvm', 'bin', process.platform === 'win32' ? 'llvm-ar.exe' : 'llvm-ar'), 'OHOS NDK llvm-ar');
 requireFile(SYSROOT, 'OHOS NDK sysroot');
 
-/** Windows 下 RUSTFLAGS 是空格分隔的字符串，含空格的 sysroot 会被切断；换成 8.3 短路径。 */
-function shortPath(p) {
-  if (process.platform !== 'win32' || !/\s/.test(p)) return p;
-  const r = spawnSync('cmd.exe', ['/c', `for %I in ("${p}") do @echo %~sI`], {
-    encoding: 'utf8', shell: false,
-  });
-  const short = String(r.stdout ?? '').trim().split(/\r?\n/).pop()?.trim() ?? '';
-  return short && existsSync(short) ? short : p;
-}
-const SYSROOT_ARG = shortPath(SYSROOT);
-
 // 鸿蒙电脑对应 2in1；配置缺失时给出提示，不擅自改用户源码。
 const moduleConfig = readFileSync(path.join(HARMONY, 'entry', 'src', 'main', 'module.json5'), 'utf8');
 if (!/"2in1"/.test(moduleConfig)) {
@@ -346,11 +335,15 @@ function buildNative() {
     [`CARGO_TARGET_${target.toUpperCase().replace(/-/g, '_')}_LINKER`]: linker,
     [`CC_${target.replace(/-/g, '_')}`]: linker,
     [`AR_${target.replace(/-/g, '_')}`]: ar,
-    RUSTFLAGS: `-C link-arg=--target=${target} -C link-arg=--sysroot=${SYSROOT_ARG} -C link-arg=-fuse-ld=lld`,
+    // RUSTFLAGS 按空格切分，会把含空格的 sysroot 拆成多个 rustc 参数。
+    // CARGO_ENCODED_RUSTFLAGS 用 ASCII 0x1F 分隔，天然支持 Windows 路径空格。
+    RUSTFLAGS: '',
+    CARGO_ENCODED_RUSTFLAGS: [
+      '-C', `link-arg=--target=${target}`,
+      '-C', `link-arg=--sysroot=${SYSROOT}`,
+      '-C', 'link-arg=-fuse-ld=lld',
+    ].join('\x1f'),
   };
-  if (SYSROOT_ARG !== SYSROOT) {
-    log(`sysroot 含空格，已改用 8.3 短路径: ${SYSROOT_ARG}`);
-  }
   if (!opts.dryRun) {
     const installed = spawnSync('rustup', ['target', 'list', '--installed'], { encoding: 'utf8' });
     if (installed.status === 0 && !installed.stdout.split(/\s+/).includes(target)) {
