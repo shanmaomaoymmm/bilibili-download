@@ -68,7 +68,8 @@ function run(cmd, args, options = {}) {
   const r = spawnSync(cmd, args, {
     cwd: options.cwd ?? ROOT,
     stdio: 'inherit',
-    shell: options.shell ?? false,
+    // Windows 上 pnpm/powershell 是 .cmd/.exe shim，必须用 shell 才能被 spawnSync 解析。
+    shell: options.shell ?? (process.platform === 'win32'),
     env: options.env ?? process.env,
   });
   if (r.error) throw r.error;
