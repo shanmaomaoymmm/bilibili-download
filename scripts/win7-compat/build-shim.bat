@@ -47,10 +47,15 @@ pushd "%~dp0"
 echo [shim] 编译 %ARCH% bili_compat.dll -^> %OUTDIR%
 cl /nologo /LD /O2 /MT /D_WIN32_WINNT=0x0600 bili_compat.c /link /DEF:bili_compat.def /OUT:"%OUTDIR%\bili_compat.dll"
 set "RC=%ERRORLEVEL%"
+if "%RC%"=="0" (
+  echo [shim] 编译 diag-launch.exe -^> %OUTDIR%
+  cl /nologo /O2 /MT diag-launch.c /link /OUT:"%OUTDIR%\diag-launch.exe"
+  set "RC=%ERRORLEVEL%"
+)
 popd
 if not "%RC%"=="0" (
   echo [shim] cl 编译失败，退出码 %RC% >&2
   exit /b %RC%
 )
-echo [shim] 完成: %OUTDIR%\bili_compat.dll
+echo [shim] 完成: %OUTDIR%\bili_compat.dll, %OUTDIR%\diag-launch.exe
 exit /b 0
