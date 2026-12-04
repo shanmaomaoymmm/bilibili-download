@@ -81,6 +81,7 @@ apps/harmony/entry/libs/arm64-v8a/libbili_native.so
 !/releases/.gitkeep
 # 备用输出目录（BILI_RELEASES_DIR，避免覆盖被锁定的旧包）
 /releases-trimmed/*
+/release-full/*
 scripts/.tauri-package-*.json
 
 # logs & editor

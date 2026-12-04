@@ -150,51 +150,6 @@ function expandCab(cab, dest) {
   run(expandExe, ['-F:*', cab, dest], { shell: false });
 }
 
-/**
- * 生成 WebView2 绿色版「选择性复制」过滤器。
- * 本项目只用 WebView2 渲染本地前端 + 少量 CDN 图片，不需要多语言、DRM、PDF 预览等能力。
- * 只做保守裁剪：保留 en-US / zh-CN / zh-TW 三个语言包与所有核心引擎文件。
- * 用复制时过滤而不是「复制后删除」，避免批量删除触发系统安全策略，也保持缓存原样。
- * 设置 BILI_WEBVIEW2_KEEP_FULL=1 可关闭裁剪（出现兼容问题时快速回退）。
- */
-const WEBVIEW2_KEEP_LOCALES = new Set(['en-US.pak', 'zh-CN.pak', 'zh-TW.pak']);
-const WEBVIEW2_TRIM_DIRS = [
-  'WidevineCdm',              // 流媒体 DRM 解密
-  'Trust Protection Lists',   // 反欺诈名单更新
-  'PdfPreview',               // PDF 预览
-  'MEIPreload',               // 预加载数据
-  'edge_feedback',            // 诊断反馈
-];
-const WEBVIEW2_TRIM_FILES = [
-  'notification_helper.exe',              // 更新通知
-  'copilot_overlay_images_100_percent.pak',
-  'copilot_overlay_images_200_percent.pak',
-  'copilot_overlay_unscaled_images.pak',   // Copilot 浮层图片，本项目用不到
-];
-
-function makeWebview2CopyFilter(root) {
-  const keepFull = process.env.BILI_WEBVIEW2_KEEP_FULL === '1';
-  let skipped = 0;
-  const filter = (source) => {
-    if (keepFull) return true;
-    const name = path.basename(source);
-    const parent = path.dirname(source);
-    if (parent === root && (WEBVIEW2_TRIM_DIRS.includes(name) || WEBVIEW2_TRIM_FILES.includes(name))) {
-      skipped += 1;
-      return false;
-    }
-    if (path.basename(parent) === 'Locales'
-      && name.toLowerCase().endsWith('.pak')
-      && !WEBVIEW2_KEEP_LOCALES.has(name)) {
-      skipped += 1;
-      return false;
-    }
-    return true;
-  };
-  filter.skipped = () => skipped;
-  return filter;
-}
-
 /** 准备 WebView2 固定运行时：返回包内 webview2/ 目录（含 msedgewebview2.exe）。 */
 function prepareWebview2(arch) {
   const meta = WEBVIEW2_CABS[arch];
@@ -351,9 +306,8 @@ function buildPortable(p) {
   // 绿色版开箱即用：内置 WebView2 固定运行时（GUI 检测 exe 同级 webview2/ 后自动读取）。
   // 安装版不内置，走系统 WebView2，因此这里只在 buildPortable 阶段复制。
   const wv2 = prepareWebview2(p.arch);
-  const filter = makeWebview2CopyFilter(wv2);
-  cpSync(wv2, path.join(p.portable, 'webview2'), { recursive: true, dereference: true, filter });
-  log(`[${p.arch}] 绿色版内置 WebView2 运行时（裁剪 ${filter.skipped()} 项）: ${path.relative(ROOT, wv2)}`);
+  cpSync(wv2, path.join(p.portable, 'webview2'), { recursive: true, dereference: true });
+  log(`[${p.arch}] 绿色版内置 WebView2 运行时: ${path.relative(ROOT, wv2)}`);
 
   // 包内含 WebView2 运行时（近 1 GB 小文件），Compress-Archive 极慢；
   // 优先用 7-Zip（压缩率与速度都更好），未安装时回退系统 PowerShell。
@@ -423,7 +377,6 @@ if (rawArgs.some((a) => a === '--help' || a === '-h')) {
     '  BILI_KEEP_STAGE=1        保留本轮 .stage-* 临时目录',
     '  BILI_WEBVIEW2_X64_URL    覆盖 x64 WebView2 CAB 下载地址',
     '  BILI_WEBVIEW2_X64_SHA256 覆盖 x64 WebView2 CAB 校验值',
-    '  BILI_WEBVIEW2_KEEP_FULL=1 保留完整 WebView2 运行时（关闭裁剪）',
     '  BILI_RELEASES_DIR       产物输出目录，默认 releases（可避免覆盖被锁定的旧包）',
     '',
   ].join('\n'));
