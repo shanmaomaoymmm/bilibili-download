@@ -134,7 +134,27 @@ fi
 log "[$TARGET] 开始配置裁剪版 FFmpeg"
 mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
+
+# configure 的 stdatomic 探测会链接并运行一个 test.exe。Windows Defender /
+# 索引服务偶发锁定 /tmp 下的临时可执行文件，导致 "Permission denied"，被
+# configure 误判为「编译器不支持 C11 stdatomic」，从而回退到 FFmpeg 自带的
+# compat/atomics/win32/stdatomic.h。该头用逗号表达式 (MemoryBarrier(), *p)，
+# 在 clang 下 MemoryBarrier() 是 __asm__ 语句，触发 "expected expression"。
+# 把探测临时目录放到构建目录内，避开 /tmp 的锁竞争。
+export TMPDIR="$BUILD_DIR/.ffconf"
+mkdir -p "$TMPDIR"
+
 "$SRC_DIR/configure" --prefix="$STAGE_PREFIX" "${COMMON_FLAGS[@]}" "${ARCH_FLAGS[@]}"
+
+# 保险：即便探测仍被误判，也不能使用 win32 原子兼容头。已实测本机主机 clang
+# 交叉编译原生支持 C11 stdatomic（编译+链接均通过），直接用编译器自带实现。
+if [ "$TARGET" = "arm64" ]; then
+  CONFIG_MAK="$BUILD_DIR/ffbuild/config.mak"
+  if grep -q 'compat/atomics/win32' "$CONFIG_MAK"; then
+    log "stdatomic 探测被误判，移除 win32 原子兼容头，改用 clang 原生 stdatomic"
+    sed -i 's|-I\$(SRC_PATH)/compat/atomics/win32 ||' "$CONFIG_MAK"
+  fi
+fi
 
 log "[$TARGET] 开始编译（$JOBS 并行）"
 # Windows 上 Defender/索引服务偶尔会短暂锁定 MSYS2 工具链或中间文件，
