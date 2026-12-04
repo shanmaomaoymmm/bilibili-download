@@ -4,8 +4,8 @@
   Windows entry point: build macOS self-signed packages in WSL Docker.
 
 .DESCRIPTION
-  Reuses the dedicated WSL distro from the Linux multi-arch packaging flow
-  (default: bili-dl-builder) and calls scripts/container/macos/build.sh.
+  Reuses or creates the dedicated WSL distro from the Linux multi-arch packaging
+  flow (default: bili-dl-builder), then calls scripts/container/macos/build.sh.
   The image and artifacts stay local. Keep this file ASCII-only for PS 5.1.
 
 .PARAMETER Args
@@ -15,8 +15,12 @@
     -Args @('--network','none')
 #>
 $ErrorActionPreference = 'Stop'
+if (Test-Path variable:PSNativeCommandUseErrorActionPreference) {
+  $PSNativeCommandUseErrorActionPreference = $false
+}
 
 $Distro = $env:BILI_MACOS_WSL_DISTRO
+if (-not $Distro) { $Distro = $env:BILI_WSL_DISTRO }
 if (-not $Distro) { $Distro = 'bili-dl-builder' }
 
 if ($args -contains '-Help' -or $args -contains '--help' -or $args -contains '-H') {
@@ -28,16 +32,26 @@ if ($args -contains '-Help' -or $args -contains '--help' -or $args -contains '-H
 }
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-# PowerShell 5.1 传给 native argv 时会吞掉反斜杠，wslpath 必须先拿到正斜杠路径。
+# PS 5.1 strips backslashes in native argv, so wslpath must receive forward slashes.
 $RootPosix = $Root -replace '\\', '/'
-$wslRoot = ''
-try {
-  $wslRoot = (& wsl -d $Distro -- wslpath "$RootPosix" 2>$null).Trim()
-} catch {
-  throw "Cannot access WSL distro $Distro. Run the Linux packaging WSL setup first, or set BILI_MACOS_WSL_DISTRO."
+
+# The Linux entry point owns WSL rootfs import, user creation and Docker setup.
+# Calling it with -SetupOnly is cheap when the dedicated distro already exists.
+$env:BILI_WSL_DISTRO = $Distro
+$setupScript = Join-Path $PSScriptRoot '..\linux\build.ps1'
+Write-Host "[macos-container] Ensuring WSL '$Distro' and Docker are ready"
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setupScript -SetupOnly
+if ($LASTEXITCODE -ne 0) {
+  throw "WSL setup failed with exit code $LASTEXITCODE"
 }
+
+$wslOut = & wsl.exe -d $Distro -- wslpath "$RootPosix" 2>&1
+if ($LASTEXITCODE -ne 0) {
+  throw "Cannot access WSL distro ${Distro}: $($wslOut -join ' ')"
+}
+$wslRoot = ($wslOut | Select-Object -First 1).Trim()
 if (-not $wslRoot) {
-  throw "Cannot convert the project path to a WSL path. Check WSL distro $Distro."
+  throw "Cannot convert the project path to a WSL path. WSL distro: $Distro"
 }
 
 $Forward = @()
@@ -48,5 +62,5 @@ foreach ($a in $args) {
 
 $script = "$wslRoot/scripts/container/macos/build.sh"
 Write-Host "[macos-container] WSL: $Distro; project: $wslRoot"
-& wsl -d $Distro -- bash $script @Forward
+& wsl.exe -d $Distro -- bash $script @Forward
 exit $LASTEXITCODE

@@ -29,6 +29,10 @@
   space-separated (-Type deb tgz), comma-separated (-Type deb,tgz), or given by
   repeating -Type. Default: all.
 
+.PARAMETER SetupOnly
+  Only prepare/verify the dedicated WSL distro and Docker, then exit without packaging.
+  Used by the macOS Windows entry point when the shared distro was removed.
+
 .PARAMETER Args
   Extra arguments forwarded to build.sh, e.g. -Args @('--images-only','--network','host').
 
@@ -61,6 +65,7 @@ if (Test-Path variable:PSNativeCommandUseErrorActionPreference) {
 
 # WSL distro name and config path (English-only source to stay encoding-safe on PS 5.1)
 $DistroName = 'bili-dl-builder'
+if ($env:BILI_WSL_DISTRO) { $DistroName = $env:BILI_WSL_DISTRO }
 $ConfigPath = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'wsl-builder.config.json'
 $User = 'builder'
 
@@ -98,6 +103,7 @@ function Show-Help {
     '  -BuildJobs / -B       parallel image builds, positive int or auto (default: auto)',
     '  -DownloadJobs / -D    concurrent downloads per image, positive int or auto (default: auto)',
     '  -Args                 extra arguments forwarded to build.sh',
+    '  -SetupOnly            only prepare/verify WSL and Docker, no packaging',
     '  -Help / -H            show this help',
     '',
     '  Multiple values may be space-separated, comma-separated, or repeated.',
@@ -116,6 +122,7 @@ function Get-SelectedValues {
   $forwardTokens = @()
   $buildJobs = ''
   $downloadJobs = ''
+  $setupOnly = $false
   $mode = 'forward'
 
   foreach ($token in $RawArgs) {
@@ -125,6 +132,7 @@ function Get-SelectedValues {
     if ($token -match '^(-BuildJobs|--build-jobs|--buildjobs|-B)$') { $mode = 'buildjobs'; continue }
     if ($token -match '^(-DownloadJobs|--download-jobs|--downloadjobs|-D)$') { $mode = 'downloadjobs'; continue }
     if ($token -match '^(-Help|--help|-H)$') { Show-Help; exit 0 }
+    if ($token -match '^(-SetupOnly|--setup-wsl-only)$') { $setupOnly = $true; continue }
 
     if ($token.StartsWith('-')) {
       $forwardTokens += $token
@@ -145,6 +153,7 @@ function Get-SelectedValues {
   return @{
     Arch = $archTokens; Type = $typeTokens; Forward = $forwardTokens
     BuildJobs = $buildJobs; DownloadJobs = $downloadJobs
+    SetupOnly = $setupOnly
   }
 }
 
@@ -189,6 +198,7 @@ function New-RandomPassword {
 
 # --- 0. Parse, validate and forward arch/type selection ---
 $selection = Get-SelectedValues -RawArgs @($args)
+$setupOnly = [bool]$selection.SetupOnly
 $archList = @(Split-Values -Values $selection.Arch)
 $typeList = @(Split-Values -Values $selection.Type)
 $forward = @($selection.Forward)
@@ -347,6 +357,46 @@ printf '[boot]\nsystemd=true\n[user]\ndefault=builder\n' > /etc/wsl.conf
   Write-Info "WSL created and configured"
 } else {
   Write-Info "Reusing existing WSL '$DistroName'"
+}
+
+# --- 2b. Make sure Docker is ready inside the dedicated WSL ---
+# macOS packaging needs Docker too, so this runs for setup-only and packaging.
+$dockerSetup = @'
+set -e
+export DEBIAN_FRONTEND=noninteractive
+need=0
+for t in docker xz curl tar; do
+  command -v "$t" >/dev/null 2>&1 || need=1
+done
+if [ "$need" -eq 1 ]; then
+  apt-get update
+  apt-get install -y --no-install-recommends docker.io docker-cli ca-certificates curl tar xz-utils
+fi
+if ! docker info >/dev/null 2>&1; then
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-system-running >/dev/null 2>&1; then
+    systemctl enable --now docker >/dev/null 2>&1 || true
+  fi
+  if ! docker info >/dev/null 2>&1; then
+    nohup dockerd >/var/log/dockerd-container.log 2>&1 &
+  fi
+  for i in $(seq 1 30); do
+    docker info >/dev/null 2>&1 && break
+    sleep 1
+  done
+  docker info >/dev/null 2>&1 || { echo "Docker failed to start" >&2; exit 1; }
+fi
+'@
+$dockerSetupB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dockerSetup))
+Write-Info "Ensuring Docker is ready in WSL '$DistroName'"
+& wsl.exe -d $DistroName -u root -- sh -c "echo '$dockerSetupB64' | base64 -d | sh"
+if ($LASTEXITCODE -ne 0) {
+  Write-Err "Failed to prepare Docker in WSL (exit code $LASTEXITCODE)"
+  exit $LASTEXITCODE
+}
+
+if ($setupOnly) {
+  Write-Info "WSL setup complete; skipping packaging"
+  exit 0
 }
 
 # --- 3. Resolve project path inside WSL and call build.sh ---

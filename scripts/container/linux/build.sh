@@ -354,15 +354,15 @@ ensure_prereqs() {
   export DEBIAN_FRONTEND=noninteractive
 
   local need=0
-  for t in curl docker debootstrap tar; do
+  for t in curl docker debootstrap tar xz; do
     command -v "$t" >/dev/null 2>&1 || need=1
   done
   if [ "$need" -eq 1 ]; then
     require_network
-    log "安装基础工具（docker.io / docker-cli / debootstrap / curl）"
+    log "安装基础工具（docker.io / docker-cli / debootstrap / curl / xz-utils）"
     apt-get update || die "无法访问 apt 源，请检查网络或设置 BILI_APT_MIRROR。"
     apt-get install -y --no-install-recommends \
-      docker.io docker-cli debootstrap curl ca-certificates tar \
+      docker.io docker-cli debootstrap curl ca-certificates tar xz-utils \
       || die "基础工具安装失败，请检查网络或 apt 源。"
   fi
 

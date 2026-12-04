@@ -15,18 +15,26 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 const KINDS = new Set(['linux', 'macos']);
 
-/** 列出当前 Windows 主机上可用的 WSL 发行版。wsl.exe 常输出 UTF-16LE，需去掉 NUL。 */
+/** 检测 WSL 是否可用，并列出当前 Windows 主机上的发行版。wsl.exe 常输出 UTF-16LE，需去掉 NUL。 */
 export function detectWsl() {
   if (process.platform !== 'win32') return { available: false, distros: [] };
+  // --status 能区分「WSL 已安装但没有任何发行版」和「WSL 未安装」；
+  // 前者由 build.ps1 自动导入专用发行版，不应在这里直接报错。
+  const status = spawnSync('wsl.exe', ['--status'], {
+    encoding: 'utf8',
+    windowsHide: true,
+    maxBuffer: 1024 * 1024,
+  });
+  if (status.error) return { available: false, distros: [] };
   const r = spawnSync('wsl.exe', ['--list', '--quiet'], {
     encoding: 'utf8',
     windowsHide: true,
     maxBuffer: 1024 * 1024,
   });
-  if (r.error || r.status !== 0) return { available: false, distros: [] };
+  if (r.error) return { available: false, distros: [] };
   const text = String(r.stdout ?? '').replace(/\0/g, '');
   const distros = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  return { available: distros.length > 0, distros };
+  return { available: true, distros };
 }
 
 /**
@@ -79,10 +87,12 @@ export function resolveUnixPackageRoute(platform, opts = {}) {
       // linux/build.ps1 会按需创建专用发行版并转发参数给 build.sh。
       args = [...ps, path.join(container, 'linux', 'build.ps1'), '-Args', ...forwarded];
     } else {
+      // Do not silently fall back to an arbitrary distro: the shared Linux
+      // entry point creates the named distro when it is missing.
       const preferred = env.BILI_MACOS_WSL_DISTRO || env.BILI_WSL_DISTRO || 'bili-dl-builder';
-      const distro = wsl.distros.includes(preferred) ? preferred : wsl.distros[0];
-      env.BILI_MACOS_WSL_DISTRO = distro;
-      note = `WSL 发行版: ${distro}`;
+      env.BILI_MACOS_WSL_DISTRO = preferred;
+      env.BILI_WSL_DISTRO = preferred;
+      note = `WSL 发行版: ${preferred}（缺失时自动创建）`;
       args = [...ps, path.join(container, 'macos', 'build.ps1'), '-Args', ...forwarded];
     }
   } else {
