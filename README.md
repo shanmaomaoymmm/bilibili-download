@@ -111,6 +111,8 @@ powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1
 powershell -ExecutionPolicy Bypass -File scripts/container/build.ps1 -Arch arm64 -Type tgz
 ```
 
+`pnpm package:linux` / `pnpm package:macos` 会自动识别运行环境：Windows 上走 WSL 入口，Linux 上直接执行 `build.sh`；参数可用 `--` 原样转发（例如 `pnpm package:linux -- --arch arm64 --type tgz`）。需要手动指定时用 `--mode=wsl` 或 `--mode=direct`，加 `--dry-run` 可只查看识别结果而不打包。Linux 下若要用非容器的原生交叉打包脚本，仍是 `pnpm package:linux:native`。
+
 Linux / WSL 直接运行 `build.sh`：
 
 ```bash

@@ -13,6 +13,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { resolveUnixPackageRoute } from './lib/package-route.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const IS_WIN = process.platform === 'win32';
@@ -26,6 +27,7 @@ const opts = {
   resetWsl: false,
   wslDistro: process.env.BILI_WSL_DISTRO || 'bili-dl-builder',
   harmonyMode: 'release',
+  mode: process.env.BILI_PACKAGE_MODE || 'auto',
 };
 
 const argv = process.argv.slice(2).filter((a) => a !== '--');
@@ -38,6 +40,7 @@ for (const a of argv) {
   else if (a === '--reset-wsl') opts.resetWsl = true;
   else if (a.startsWith('--wsl-distro=')) opts.wslDistro = a.slice('--wsl-distro='.length);
   else if (a.startsWith('--harmony-mode=')) opts.harmonyMode = a.slice('--harmony-mode='.length);
+  else if (a.startsWith('--mode=')) opts.mode = a.slice('--mode='.length);
   else if (a === '--help' || a === '-h') {
     process.stdout.write(
       '全平台打包入口\n\n'
@@ -47,6 +50,7 @@ for (const a of argv) {
       + '  --no-zip                 macOS 只打 dmg，不额外打 portable.zip\n'
       + '  --reset-wsl              删除并重建专用 WSL（清除旧 Docker 镜像）\n'
       + '  --wsl-distro=<name>      指定 WSL 发行版，默认 bili-dl-builder\n'
+      + '  --mode=auto|wsl|direct   Linux/macOS 打包模式，默认自动识别\n'
       + '  --harmony-mode=debug    鸿蒙构建模式，默认 release\n',
     );
     process.exit(0);
@@ -71,28 +75,23 @@ function run(cmd, args, options = {}) {
   if (r.status !== 0) throw new Error(`步骤失败（${cmd}，退出码 ${r.status}）`);
 }
 
-function wslAvailable() {
-  return IS_WIN && spawnSync('wsl.exe', ['--list', '--quiet'], { encoding: 'utf8' }).status === 0;
+function resetDedicatedWsl() {
+  log(`删除并重建 WSL 发行版 ${opts.wslDistro}（旧镜像与容器将一并清除）`);
+  run('wsl.exe', ['--shutdown']);
+  const r = spawnSync('wsl.exe', ['--unregister', opts.wslDistro], { stdio: 'inherit' });
+  if (r.status !== 0) log(`WSL 发行版 ${opts.wslDistro} 原本不存在或未卸载成功，继续尝试创建`);
 }
 
-function runLinuxViaWsl() {
-  if (opts.resetWsl) {
-    log(`删除并重建 WSL 发行版 ${opts.wslDistro}（旧镜像与容器将一并清除）`);
-    run('wsl.exe', ['--shutdown']);
-    const r = spawnSync('wsl.exe', ['--unregister', opts.wslDistro], { stdio: 'inherit' });
-    if (r.status !== 0) log(`WSL 发行版 ${opts.wslDistro} 原本不存在或未卸载成功，继续尝试创建`);
-  }
-  run('powershell.exe', [
-    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-    path.join(ROOT, 'scripts', 'container', 'linux', 'build.ps1'),
-  ]);
-}
-
-function runMacosViaWsl() {
-  const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-    path.join(ROOT, 'scripts', 'container', 'macos', 'build.ps1'), '-Args'];
-  if (opts.withZip) args.push('--with-zip');
-  run('powershell.exe', args);
+/** Linux / macOS 统一走共享路由：Windows 自动 WSL，Linux 直接执行。 */
+function runUnixPlatform(platform) {
+  const route = resolveUnixPackageRoute(platform, {
+    mode: opts.mode,
+    withZip: opts.withZip,
+  });
+  if (opts.resetWsl && platform === 'linux' && route.mode === 'wsl') resetDedicatedWsl();
+  const detail = route.note ? `，${route.note}` : '';
+  log(`平台 ${route.platform}，模式 ${route.mode === 'wsl' ? 'WSL' : '直接'}${detail}`);
+  run(route.command, route.args, { env: route.env });
 }
 
 const steps = [];
@@ -103,23 +102,8 @@ if (opts.windows) {
     run('pnpm', ['package']);
   }]);
 }
-if (opts.linux) {
-  steps.push(['Linux 六架构', () => {
-    if (wslAvailable()) runLinuxViaWsl();
-    else if (!IS_WIN) run('bash', ['scripts/container/build.sh']);
-    else throw new Error('未检测到 WSL；请先启用 WSL2 并安装 Debian/Ubuntu');
-  }]);
-}
-if (opts.macos) {
-  steps.push(['macOS 三架构', () => {
-    if (wslAvailable()) runMacosViaWsl();
-    else if (!IS_WIN) {
-      const args = ['scripts/container/macos/build.sh'];
-      if (opts.withZip) args.push('--with-zip');
-      run('bash', args);
-    } else throw new Error('未检测到 WSL；macOS 交叉打包需要在 Linux/WSL 中运行');
-  }]);
-}
+if (opts.linux) steps.push(['Linux 六架构', () => runUnixPlatform('linux')]);
+if (opts.macos) steps.push(['macOS 三架构', () => runUnixPlatform('macos')]);
 if (opts.harmony) {
   steps.push(['HarmonyOS HAP', () => {
     run('pnpm', ['install', '--frozen-lockfile']);
