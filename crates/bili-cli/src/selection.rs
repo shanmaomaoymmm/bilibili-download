@@ -1,3 +1,4 @@
+use crate::i18n::{tr, trf};
 use anyhow::{anyhow, Result};
 use std::collections::BTreeSet;
 
@@ -45,13 +46,13 @@ fn parse_range(token: &str, label: &str) -> Result<(usize, usize)> {
         let from = a.trim().parse::<usize>()?;
         let to = b.trim().parse::<usize>()?;
         if from < 1 || to < 1 || from > to {
-            return Err(anyhow!("{label}范围无效: {token}"));
+            return Err(anyhow!(trf("{label}范围无效: {token}", &[("label", (label).to_string()), ("token", (token).to_string())])));
         }
         return Ok((from, to));
     }
     let n = token.parse::<usize>()?;
     if n < 1 {
-        return Err(anyhow!("{label}序号必须大于 0"));
+        return Err(anyhow!(trf("{label}序号必须大于 0", &[("label", (label).to_string())])));
     }
     Ok((n, n))
 }
@@ -59,13 +60,13 @@ fn parse_range(token: &str, label: &str) -> Result<(usize, usize)> {
 fn parse_pages(inner: &str) -> Result<Vec<u32>> {
     let mut set = BTreeSet::new();
     for token in split_top_level(inner) {
-        let (from, to) = parse_range(&token, "分 P")?;
+        let (from, to) = parse_range(&token, &tr("分 P"))?;
         for i in from..=to {
             set.insert(i as u32);
         }
     }
     if set.is_empty() {
-        return Err(anyhow!("分 P 选择为空"));
+        return Err(anyhow!(tr("分 P 选择为空")));
     }
     Ok(set.into_iter().collect())
 }
@@ -76,13 +77,13 @@ pub fn parse_selection(input: Option<&str>) -> Result<Option<Selection>> {
         return Ok(None);
     }
     if raw.contains('(') && !raw.contains(')') {
-        return Err(anyhow!("-p 语法错误: 括号未闭合"));
+        return Err(anyhow!(tr("-p 语法错误: 括号未闭合")));
     }
     let mut entries = Vec::new();
     for token in split_top_level(raw) {
         let (head, pages) = if let Some(pos) = token.find('(') {
             if !token.ends_with(')') {
-                return Err(anyhow!("-p 语法错误: {token} 括号未闭合"));
+                return Err(anyhow!(trf("-p 语法错误: {token} 括号未闭合", &[("token", (token).to_string())])));
             }
             (
                 &token[..pos],
@@ -91,11 +92,11 @@ pub fn parse_selection(input: Option<&str>) -> Result<Option<Selection>> {
         } else {
             (token.as_str(), None)
         };
-        let (from, to) = parse_range(head, "序号")?;
+        let (from, to) = parse_range(head, &tr("序号"))?;
         entries.push(SelectionEntry { from, to, pages });
     }
     if entries.is_empty() {
-        return Err(anyhow!("-p 未解析出任何序号"));
+        return Err(anyhow!(tr("-p 未解析出任何序号")));
     }
     Ok(Some(Selection { entries, raw: raw.into() }))
 }

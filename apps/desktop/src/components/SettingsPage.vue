@@ -13,6 +13,7 @@ import {
 } from '../constants';
 import { useAppState } from '../composables/useAppState';
 import { useImageCache } from '../composables/useImageCache';
+import { languageLabel, localeOptions, t, tOptions, type GuiLocalePref } from '../i18n';
 import type { AccentMode, ThemeMode } from '../types';
 import AboutCard from './AboutCard.vue';
 import CodecSort from './CodecSort.vue';
@@ -24,10 +25,10 @@ import LicenseCard from './LicenseCard.vue';
 const {
   downloadDir, namingTemplate, multiPageDirTemplate, collectionDirTemplate,
   quality, codecOrder, concurrency, cacheMB, maxCacheMB, cacheInvalid,
-  themeMode, accentMode, customAccent, recentAccents, effectiveAccent, supportsAccent,
+  themeMode, accentMode, customAccent, recentAccents, effectiveAccent, supportsAccent, localePreference,
   user, openUserSpace, logout, openLoginDialog,
   changeDownloadDir, openModal, closeModal,
-  setThemeMode, setAccentMode, chooseAccent,
+  setThemeMode, setAccentMode, setGuiLocale, chooseAccent,
   webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemotePasswordConfirm, webRemoteHasPassword,
   saveWebRemote, resetWebRemote, toggleWebRemote,
 } = useAppState();
@@ -98,9 +99,9 @@ onMounted(async () => {
 
 /** 通行密钥添加时间：后端 createdAt 是 Unix 秒，转成浏览器本地时间。 */
 function passkeyAddedAt(ts: number): string {
-  if (!Number.isFinite(ts) || ts <= 0) return '未知';
+  if (!Number.isFinite(ts) || ts <= 0) return t('未知');
   const d = new Date(ts * 1000);
-  if (Number.isNaN(d.getTime())) return '未知';
+  if (Number.isNaN(d.getTime())) return t('未知');
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
@@ -110,10 +111,10 @@ function passkeyActionError(action: 'register' | 'revoke', e: unknown): string {
   const name = (e as { name?: string } | null)?.name;
   if (action === 'register') {
     return name === 'NotAllowedError'
-      ? '添加通行密钥已取消或未获授权，请重试'
-      : '添加通行密钥失败，请检查浏览器权限后重试';
+      ? t('添加通行密钥已取消或未获授权，请重试')
+      : t('添加通行密钥失败，请检查浏览器权限后重试');
   }
-  return '撤销通行密钥失败，请重试';
+  return t('撤销通行密钥失败，请重试');
 }
 
 async function registerPasskey() {
@@ -147,12 +148,15 @@ const colorPicker = ref<HTMLInputElement | null>(null);
  * 主题色来源下拉仅支持系统强调色的平台保留（Windows / macOS / GNOME 系）；
  * Web、鸿蒙与其它 Linux 参照 Web 策略：固定手动并常驻色板。
  */
-const accentOptions = computed(() => (supportsAccent.value ? ACCENT_MODE_OPTIONS : []));
+const accentOptions = computed(() => (supportsAccent.value ? tOptions(ACCENT_MODE_OPTIONS) : []));
+const themeOptions = computed(() => tOptions(THEME_OPTIONS));
+const qualityOptions = computed(() => tOptions(QUALITY_OPTIONS));
 /** 固定手动：无来源下拉，色板常驻（Web / 鸿蒙 / 非 GNOME Linux）。 */
 const accentFixedManual = computed(() => IS_WEB || !supportsAccent.value);
 
 function onThemeMode(v: string | number) { setThemeMode(v as ThemeMode); }
 function onAccentMode(v: string | number) { setAccentMode(v as AccentMode); }
+function onLocale(v: string | number) { setGuiLocale(v as GuiLocalePref); }
 
 /** 浅色块上的对勾改用深色，避免白勾在亮黄/亮绿上看不清。 */
 function isLight(hex: string) {
@@ -176,8 +180,8 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
   <section class="page settings-page">
     <div class="page-head">
       <div>
-        <h1>设置</h1>
-        <p class="section-sub">{{ IS_WEB ? '外观主题与主题色保存在当前浏览器本地存储，其余选项与远程主机共用 data/config.json。' : '这些选项与命令行共用同一份 data/config.json，修改后自动保存。' }}</p>
+        <h1>{{ $t('设置') }}</h1>
+        <p class="section-sub">{{ IS_WEB ? $t('外观主题与主题色保存在当前浏览器本地存储，其余选项与远程主机共用 data/config.json。') : $t('这些选项与命令行共用同一份 data/config.json，修改后自动保存。') }}</p>
       </div>
     </div>
 
@@ -189,95 +193,93 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
           <div class="settings-column">
             <!-- 用户卡片：展示当前 B 站登录态，提供查看个人空间 / 退出登录。 -->
             <div class="settings-section subtle-card user-card">
-              <h2 class="section-title">账号</h2>
+              <h2 class="section-title">{{ $t('账号') }}</h2>
               <div class="user-profile">
                 <div class="user-avatar">
-                  <img v-if="user.isLogin && user.face" :src="avatarSrc" alt="头像" referrerpolicy="no-referrer" />
+                  <img v-if="user.isLogin && user.face" :src="avatarSrc" :alt="$t('头像')" referrerpolicy="no-referrer" />
                   <FluentIcon v-else name="people" :size="24" />
                 </div>
                 <div class="user-text">
-                  <strong>{{ user.isLogin ? (user.uname || '已登录') : (user.hasCredentials ? '登录已失效' : '未登录') }}</strong>
-                  <div class="tiny muted">{{ user.isLogin ? '已登录 B 站，可下载高清与会员内容' : (user.hasCredentials ? '凭据已过期或被踢下线，请重新扫码登录' : '扫码登录可解锁高清与会员内容') }}</div>
+                  <strong>{{ user.isLogin ? (user.uname || $t('已登录')) : (user.hasCredentials ? $t('登录已失效') : $t('未登录')) }}</strong>
+                  <div class="tiny muted">{{ user.isLogin ? $t('已登录 B 站，可下载高清与会员内容') : (user.hasCredentials ? $t('凭据已过期或被踢下线，请重新扫码登录') : $t('扫码登录可解锁高清与会员内容')) }}</div>
                 </div>
               </div>
               <div class="user-actions">
                 <template v-if="user.isLogin">
                   <fluent-button appearance="outline" @click="openUserSpace">
-                    <FluentIcon slot="start" name="link" :size="15" /> 查看个人空间
-                  </fluent-button>
+                    <FluentIcon slot="start" name="link" :size="15" />{{ $t('查看个人空间') }}</fluent-button>
                   <fluent-button class="logout-button" appearance="outline" @click="logout">
-                    <FluentIcon slot="start" name="people" :size="15" /> 退出登录
-                  </fluent-button>
+                    <FluentIcon slot="start" name="people" :size="15" />{{ $t('退出登录') }}</fluent-button>
                 </template>
                 <fluent-button v-else appearance="primary" @click="openLoginDialog">
-                  <FluentIcon slot="start" name="people" :size="15" /> {{ user.hasCredentials ? '重新登录' : '扫码登录' }}
+                  <FluentIcon slot="start" name="people" :size="15" /> {{ user.hasCredentials ? $t('重新登录') : $t('扫码登录') }}
                 </fluent-button>
               </div>
             </div>
 
             <div class="settings-section subtle-card">
-              <h2 class="section-title">下载</h2>
+              <h2 class="section-title">{{ $t('下载') }}</h2>
               <div class="setting-row" :class="{ column: IS_WEB }">
                 <div>
-                  <strong>下载目录</strong>
-                  <div class="tiny muted">{{ IS_WEB ? '远程主机上的绝对路径，输入后自动保存' : '点击选择成品 MP4 的保存位置' }}</div>
+                  <strong>{{ $t('下载目录') }}</strong>
+                  <div class="tiny muted">{{ IS_WEB ? $t('远程主机上的绝对路径，输入后自动保存') : $t('点击选择成品 MP4 的保存位置') }}</div>
                 </div>
                 <FluentInput v-if="IS_WEB" v-model="downloadDir" class="path-input" type="text" />
-                <button v-else class="path-field" title="点击更改下载目录" @click="changeDownloadDir">
+                <button v-else class="path-field" :title="$t('点击更改下载目录')" @click="changeDownloadDir">
                   <FluentIcon name="folder" :size="15" />
                   <span class="path-text">{{ downloadDir }}</span>
                   <FluentIcon name="chevron" :size="13" />
                 </button>
               </div>
               <div class="setting-row">
-                <div><strong>默认清晰度</strong><div class="tiny muted">缺档时自动升一级，帧率取最高</div></div>
+                <div><strong>{{ $t('默认清晰度') }}</strong><div class="tiny muted">{{ $t('缺档时自动升一级，帧率取最高') }}</div></div>
                 <div class="setting-field">
-                  <FluentSelect v-model="quality" :options="QUALITY_OPTIONS" />
+                  <FluentSelect v-model="quality" :options="qualityOptions" />
                 </div>
               </div>
               <div class="setting-row">
-                <div><strong>编码优先级</strong><div class="tiny muted">从左到右尝试，AVC 始终兜底</div></div>
+                <div><strong>{{ $t('编码优先级') }}</strong><div class="tiny muted">{{ $t('从左到右尝试，AVC 始终兜底') }}</div></div>
                 <div class="setting-field"><CodecSort v-model="codecOrder" /></div>
               </div>
               <div class="setting-row">
-                <div><strong>并发数</strong><div class="tiny muted">同时下载的分 P 数量</div></div>
+                <div><strong>{{ $t('并发数') }}</strong><div class="tiny muted">{{ $t('同时下载的分 P 数量') }}</div></div>
                 <div class="setting-field short"><FluentInput v-model="concurrency" type="number" :min="1" :max="32" /></div>
               </div>
             </div>
 
             <div class="settings-section subtle-card">
-              <h2 class="section-title">文件名格式</h2>
+              <h2 class="section-title">{{ $t('文件名格式') }}</h2>
               <div class="setting-row column">
-                <div><strong>成品文件名</strong><div class="tiny muted">可用变量：{{ NAMING_TEMPLATE_HINT }}</div></div>
+                <div><strong>{{ $t('成品文件名') }}</strong><div class="tiny muted">{{ $t('可用变量：') }} {{ NAMING_TEMPLATE_HINT }}</div></div>
                 <div class="setting-field wide"><FluentInput v-model="namingTemplate" type="text" /></div>
               </div>
               <div class="setting-row column">
-                <div><strong>多 P 视频文件夹</strong><div class="tiny muted">可用变量：{{ DIR_TEMPLATE_HINT }}</div></div>
+                <div><strong>{{ $t('多 P 视频文件夹') }}</strong><div class="tiny muted">{{ $t('可用变量：') }} {{ DIR_TEMPLATE_HINT }}</div></div>
                 <div class="setting-field wide"><FluentInput v-model="multiPageDirTemplate" type="text" /></div>
               </div>
               <div class="setting-row column">
-                <div><strong>合集 / UP 主文件夹</strong><div class="tiny muted">可用变量：{{ DIR_TEMPLATE_HINT }}</div></div>
+                <div><strong>{{ $t('合集 / UP 主文件夹') }}</strong><div class="tiny muted">{{ $t('可用变量：') }} {{ DIR_TEMPLATE_HINT }}</div></div>
                 <div class="setting-field wide"><FluentInput v-model="collectionDirTemplate" type="text" /></div>
               </div>
               <div class="tip subtle-card">
                 <FluentIcon name="info" :size="18" />
-                <span class="tiny muted">留空将恢复默认。文件名无需手写 .mp4；非法字符会被自动替换，过长自动截断。修改后自动保存，仅对新下载生效。</span>
+                <span class="tiny muted">{{ $t('留空将恢复默认。文件名无需手写 .mp4；非法字符会被自动替换，过长自动截断。修改后自动保存，仅对新下载生效。') }}</span>
               </div>
             </div>
 
             <div class="settings-section subtle-card">
-              <h2 class="section-title">Web 远程</h2>
+              <h2 class="section-title">{{ $t('Web 远程') }}</h2>
               <div v-if="!IS_WEB" class="setting-row remote-toggle-row">
-                <div><strong>开启 Web 远程</strong><div class="tiny muted">勾选后立即在本机后台启动或停止远程服务</div></div>
-                <label class="remote-toggle" title="勾选立即开启">
+                <div><strong>{{ $t('开启 Web 远程') }}</strong><div class="tiny muted">{{ $t('勾选后立即在本机后台启动或停止远程服务') }}</div></div>
+                <label class="remote-toggle" :title="$t('勾选立即开启')">
                   <input v-model="webRemote" type="checkbox" @change="onRemoteToggle" />
                 </label>
               </div>
               <div class="setting-row column">
                 <div>
-                  <strong>远程用户名</strong>
+                  <strong>{{ $t('远程用户名') }}</strong>
                   <div class="tiny muted">
-                    {{ IS_WEB ? '首次访问设置的账户名；留空并保存将重置远程账户' : '手机浏览器访问时使用的账户名；留空并保存将删除登录用户与全部通行密钥' }}
+                    {{ IS_WEB ? $t('首次访问设置的账户名；留空并保存将重置远程账户') : $t('手机浏览器访问时使用的账户名；留空并保存将删除登录用户与全部通行密钥') }}
                   </div>
                 </div>
                 <div class="setting-field wide">
@@ -286,29 +288,29 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
               </div>
               <div class="setting-row column">
                 <div>
-                  <strong>远程密码</strong>
-                  <div class="tiny muted">{{ webRemoteHasPassword ? '留空表示不修改当前密码' : '至少 6 位，且不能全是数字' }}</div>
+                  <strong>{{ $t('远程密码') }}</strong>
+                  <div class="tiny muted">{{ webRemoteHasPassword ? $t('留空表示不修改当前密码') : $t('至少 6 位，且不能全是数字') }}</div>
                 </div>
                 <div class="setting-field wide">
-                  <FluentInput v-model="webRemotePassword" type="password" autocomplete="new-password" placeholder="留空不修改" />
+                  <FluentInput v-model="webRemotePassword" type="password" autocomplete="new-password" :placeholder="$t('留空不修改')" />
                 </div>
               </div>
               <div v-if="webRemotePassword" class="setting-row column">
                 <div>
-                  <strong>确认远程密码</strong>
-                  <div class="tiny muted">再次输入新密码以确认</div>
+                  <strong>{{ $t('确认远程密码') }}</strong>
+                  <div class="tiny muted">{{ $t('再次输入新密码以确认') }}</div>
                 </div>
                 <div class="setting-field wide">
-                  <FluentInput v-model="webRemotePasswordConfirm" type="password" autocomplete="new-password" placeholder="再次输入新密码" />
+                  <FluentInput v-model="webRemotePasswordConfirm" type="password" autocomplete="new-password" :placeholder="$t('再次输入新密码')" />
                 </div>
               </div>
               <div v-if="!IS_WEB" class="setting-row">
-                <div><strong>端口</strong><div class="tiny muted">默认 2636，手机访问需用同一局域网 IP</div></div>
+                <div><strong>{{ $t('端口') }}</strong><div class="tiny muted">{{ $t('默认 2636，手机访问需用同一局域网 IP') }}</div></div>
                 <div class="setting-field short"><FluentInput v-model="webRemotePort" type="number" :min="1" :max="65535" /></div>
               </div>
               <div class="setting-row remote-save-row">
-                <span class="tiny muted">{{ IS_WEB ? '修改后立即对下次登录生效' : '仅保存账户与端口，不影响远程开关' }}</span>
-                <fluent-button appearance="primary" @click="onSaveRemote">保存远程设置</fluent-button>
+                <span class="tiny muted">{{ IS_WEB ? $t('修改后立即对下次登录生效') : $t('仅保存账户与端口，不影响远程开关') }}</span>
+                <fluent-button appearance="primary" @click="onSaveRemote">{{ $t('保存远程设置') }}</fluent-button>
               </div>
 
               <div class="passkey-block">
@@ -322,11 +324,11 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
                   @keydown.space.prevent="passkeyExpanded = !passkeyExpanded"
                 >
                   <div class="passkey-head-text">
-                    <strong>通行密钥（WebAuthn）</strong>
+                    <strong>{{ $t('通行密钥（WebAuthn）') }}</strong>
                     <div class="tiny muted">
                       {{ IS_WEB
-                        ? '无密码登录；浏览器需 localhost 或 HTTPS 域名'
-                        : '可在此撤销已注册的登录令牌' }}
+                        ? $t('无密码登录；浏览器需 localhost 或 HTTPS 域名')
+                        : $t('可在此撤销已注册的登录令牌') }}
                     </div>
                   </div>
                   <span class="passkey-chevron" :class="{ expanded: passkeyExpanded }" aria-hidden="true">
@@ -334,7 +336,7 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
                   </span>
                 </div>
                 <div v-if="IS_WEB && !passkeyUsable" class="tiny muted passkey-tip">
-                  {{ passkeyReason || '当前环境不支持通行密钥' }}
+                  {{ passkeyReason || $t('当前环境不支持通行密钥') }}
                 </div>
                 <div v-if="passkeyError" class="tiny passkey-error">{{ passkeyError }}</div>
                 <Transition name="accent-collapse">
@@ -343,13 +345,13 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
                       <div v-for="c in passkeyCredentials" :key="c.id" class="passkey-row">
                         <span class="passkey-id" :title="c.id">{{ c.id.slice(0, 18) }}…</span>
                         <span class="tiny muted passkey-label">{{ c.label }}</span>
-                        <span class="tiny muted passkey-time">添加时间：{{ passkeyAddedAt(c.createdAt) }}</span>
+                        <span class="tiny muted passkey-time">{{ $t('添加时间：') }}{{ passkeyAddedAt(c.createdAt) }}</span>
                         <fluent-button class="passkey-revoke" appearance="secondary" :disabled="passkeyBusy" @click="revokePasskey(c.id)">
-                          撤销
+                          {{ $t('撤销') }}
                         </fluent-button>
                       </div>
                     </div>
-                    <div v-else class="tiny muted passkey-empty">尚未注册通行密钥</div>
+                    <div v-else class="tiny muted passkey-empty">{{ $t('尚未注册通行密钥') }}</div>
                     <fluent-button
                       v-if="IS_WEB && passkeyUsable"
                       class="passkey-register"
@@ -357,7 +359,7 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
                       :disabled="passkeyBusy"
                       @click="registerPasskey"
                     >
-                      {{ passkeyBusy ? '添加中…' : '添加通行密钥' }}
+                      {{ passkeyBusy ? $t('添加中…') : $t('添加通行密钥') }}
                     </fluent-button>
                   </div>
                 </Transition>
@@ -367,28 +369,28 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
 
           <div class="settings-column">
             <div class="settings-section subtle-card">
-              <h2 class="section-title">性能与外观</h2>
+              <h2 class="section-title">{{ $t('性能与外观') }}</h2>
               <div class="setting-row">
-                <div><strong>内存下载缓存</strong></div>
+                <div><strong>{{ $t('内存下载缓存') }}</strong></div>
                 <div class="setting-field short">
                   <FluentInput v-model="cacheMB" type="number" :min="0" :max="maxCacheMB" />
-                  <div v-if="cacheInvalid" class="invalid-text">数值无效</div>
+                  <div v-if="cacheInvalid" class="invalid-text">{{ $t('数值无效') }}</div>
                 </div>
               </div>
               <div class="setting-row">
-                <div><strong>外观主题</strong></div>
+                <div><strong>{{ $t('外观主题') }}</strong></div>
                 <div class="setting-field">
-                  <FluentSelect :model-value="themeMode" :options="THEME_OPTIONS" @update:model-value="onThemeMode" />
+                  <FluentSelect :model-value="themeMode" :options="themeOptions" @update:model-value="onThemeMode" />
                 </div>
               </div>
 
               <div v-if="accentFixedManual" class="setting-row accent-row">
                 <div>
-                  <strong>主题色</strong>
+                  <strong>{{ $t('主题色') }}</strong>
                   <div class="tiny muted">
                     {{ IS_WEB
-                      ? '从下方色板选择，或用「查看颜色」自定义；仅保存在当前浏览器'
-                      : '当前平台无法读取系统主题色，从下方色板选择或用「查看颜色」自定义' }}
+                      ? $t('从下方色板选择，或用「查看颜色」自定义；仅保存在当前浏览器')
+                      : $t('当前平台无法读取系统主题色，从下方色板选择或用「查看颜色」自定义') }}
                   </div>
                 </div>
                 <div class="setting-field current-accent">
@@ -397,7 +399,7 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
                 </div>
               </div>
               <div v-else-if="!accentFixedManual" class="setting-row accent-row">
-                <div><strong>主题色</strong></div>
+                <div><strong>{{ $t('主题色') }}</strong></div>
                 <div class="setting-field">
                   <FluentSelect :model-value="accentMode" :options="accentOptions" @update:model-value="onAccentMode" />
                 </div>
@@ -408,7 +410,7 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
                   <div class="accent-picker-inner">
                     <div class="accent-picker-content">
                       <div v-if="recentAccents.length" class="color-group">
-                        <div class="group-label">最近使用的颜色</div>
+                        <div class="group-label">{{ $t('最近使用的颜色') }}</div>
                         <div class="color-grid recent">
                           <button
                             v-for="c in recentAccents"
@@ -439,8 +441,8 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
                         </div>
                       </div>
                       <div class="custom-row">
-                        <div><strong>自定义颜色</strong><div class="tiny muted">当前 {{ effectiveAccent.toUpperCase() }}</div></div>
-                        <fluent-button class="color-button" appearance="outline" @click="openColorPicker">选择颜色</fluent-button>
+                        <div><strong>{{ $t('自定义颜色') }}</strong><div class="tiny muted">{{ $t('当前 {value}', { value: effectiveAccent.toUpperCase() }) }}</div></div>
+                        <fluent-button class="color-button" appearance="outline" @click="openColorPicker">{{ $t('选择颜色') }}</fluent-button>
                         <input ref="colorPicker" class="native-color" type="color" :value="customAccent" @input="onColorInput" />
                       </div>
                     </div>
@@ -450,7 +452,15 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
               <div class="divider"></div>
               <div class="tip subtle-card">
                 <FluentIcon name="info" :size="18" />
-                <span class="tiny muted">缓存只在进程内复用相同 CDN 流；写盘采用双缓冲流式写入，不会等缓存占满才落盘。</span>
+                <span class="tiny muted">{{ $t('缓存只在进程内复用相同 CDN 流；写盘采用双缓冲流式写入，不会等缓存占满才落盘。') }}</span>
+              </div>
+
+              <div class="divider"></div>
+              <div class="setting-row language-row">
+                <div><strong>{{ languageLabel }}</strong></div>
+                <div class="setting-field">
+                  <FluentSelect :model-value="localePreference" :options="localeOptions" @update:model-value="onLocale" />
+                </div>
               </div>
             </div>
             <LicenseCard />
@@ -465,26 +475,26 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
       <div v-if="resetStage" class="reset-overlay" @click.self="resetStage = ''">
         <div class="card reset-dialog">
           <div class="dialog-head">
-            <strong>{{ resetStage === 'done' ? '重置完成' : '重置 Web 远程账户？' }}</strong>
-            <button class="dialog-close" title="关闭" @click="resetStage = ''">
+            <strong>{{ resetStage === 'done' ? $t('重置完成') : $t('重置 Web 远程账户？') }}</strong>
+            <button class="dialog-close" :title="$t('关闭')" @click="resetStage = ''">
               <FluentIcon name="close" :size="16" />
             </button>
           </div>
           <template v-if="resetStage === 'confirm'">
             <p class="confirm-text">
-              将删除 Web 登录用户和全部通行密钥，远程服务一并停止；下次访问时需重新设置用户名和密码。此操作不可撤销。
+              {{ $t('将删除 Web 登录用户和全部通行密钥，远程服务一并停止；下次访问时需重新设置用户名和密码。此操作不可撤销。') }}
             </p>
             <div class="dialog-actions">
-              <fluent-button :disabled="resetBusy" @click="resetStage = ''">取消</fluent-button>
+              <fluent-button :disabled="resetBusy" @click="resetStage = ''">{{ $t('取消') }}</fluent-button>
               <fluent-button appearance="primary" :disabled="resetBusy" @click="confirmReset">
-                {{ resetBusy ? '重置中…' : '确认重置' }}
+                {{ resetBusy ? $t('重置中…') : $t('确认重置') }}
               </fluent-button>
             </div>
           </template>
           <template v-else>
-            <p class="confirm-text">已删除 Web 登录用户与全部通行密钥，恢复到未设置用户名密码状态。</p>
+            <p class="confirm-text">{{ $t('已删除 Web 登录用户与全部通行密钥，恢复到未设置用户名密码状态。') }}</p>
             <div class="dialog-actions">
-              <fluent-button appearance="primary" @click="resetStage = ''">知道了</fluent-button>
+              <fluent-button appearance="primary" @click="resetStage = ''">{{ $t('知道了') }}</fluent-button>
             </div>
           </template>
         </div>

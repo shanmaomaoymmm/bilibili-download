@@ -344,3 +344,11 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 - 解析类型以选项卡为准：`info --kind video|user|season|series|collection`，五个选项卡与五个 CLI 子命令一一对应（收藏集下载走 `collection` 子命令），不再靠链接或数字大小猜；链接只提取对应 ID，错配或没结果提示「没找到」。Tauri 侧仍只有一个 `inspect_video` 命令，kind 原样透传给 CLI。
 - 装扮收藏集依赖 B 站公开接口 `x/vas/dlc_act/lottery/home_detail/v2`，接口字段曾在 `item_list` / `collect_list.collect_infos` / 数字键 `collect_list` 之间变动，CLI 三种结构都兼容；若活动下架或接口再次改版，解析会明确报错而不是静默下载空列表。二维码图片需在本地文件系统中，Web 远程模式不支持选择本机图片。
 - **season 与 series 不可合并**：实测 season_id 与 series_id 数值空间重合（`1701588` 同时是两个不同用户的有效合集/列表 ID），底层也是两个互不兼容的 API。core 保持 `resolveSeason()` / `resolveSeries()` 两个独立函数，CLI 保持 `season` / `series` 两个独立子命令，GUI 提供「合集」与「视频列表」两个独立选项卡；任何自动试接口或合并入口都会静默下载到错误集合。曾因裸 `/lists/<id>` 被误判为 user 导致「合集解析出来是 UP 主投稿」，现已从根上改为显式类型。Tauri 运行时调用 `bili-dl` Rust 可执行文件，改 `crates/bili-cli` / `crates/bili-core` 源码后必须重编才会生效；`pnpm dev:gui` / `tauri dev` 已自动串入 `cargo build -p bili-cli`，纯前端 `pnpm --filter @bili/desktop dev` 不会重编。
+
+
+## 11. 多语言（i18n）
+
+- GUI 支持 7 种界面语言：英语、简体中文、繁体中文、日语、韩语、法语、西班牙语，外加「自动」（默认）跟随系统语言；系统语言不支持时回退英语。语言选择器位于设置页「性能与外观」卡片最底部，label 格式为「当前显示语言的‘语言’ + (Language)」，英语自身不追加后缀。
+- 文案表是 JSON 文件：`apps/desktop/src/i18n/locales/*.json`，键为界面原文；模板用 `$t('原文')`，脚本用 `t('原文', { 参数 })`，选项标签用 `tOptions()` 转换。未收录条目回退英文，再回退原文。
+- CLI 只支持中英双语，语言由 `data/config.json` 的 `language`（`auto` / `zh-CN` / `en`，默认 auto）决定；译文在 `crates/bili-cli/src/i18n/*.json`，启动时由 `runtime::run_with_args` 初始化。用户输入（如 `--assets 图片`）不参与翻译，只有输出文案会本地化。
+- GUI 专属偏好单独存 `data/config.gui.json`（`read_gui_config` / `save_gui_config`），包含界面语言、主题、主题色与最近颜色；旧版写在 `config.json` 顶层的这些字段会在首次读取时迁移。Web 远程模式仍把语言与外观只存当前浏览器 localStorage，不写远程主机。鸿蒙端用 `prefs` 的 `guiConfig` 键保存同一份 JSON。

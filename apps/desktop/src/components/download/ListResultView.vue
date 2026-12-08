@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { t } from '../../i18n';
 import { useAppState } from '../../composables/useAppState';
 import ListInfoCard from './ListInfoCard.vue';
 import ListItemCard from './ListItemCard.vue';
@@ -7,10 +8,10 @@ import BatchCard from './BatchCard.vue';
 
 const { listInfo, listSelected, isAllListItemsSelected, toggleAllListItems } = useAppState();
 const titleLabel = computed(() =>
-  listInfo.value?.source === 'user' ? '投稿列表' : '视频列表'
+  listInfo.value?.source === 'user' ? t('投稿列表') : t('视频列表')
 );
 const unitLabel = computed(() =>
-  listInfo.value?.source === 'user' ? '投稿' : '视频'
+  listInfo.value?.source === 'user' ? t('投稿') : t('视频')
 );
 </script>
 
@@ -22,7 +23,7 @@ const unitLabel = computed(() =>
         <div class="card-head">
           <div>
             <h2 class="section-title">{{ titleLabel }}</h2>
-            <p class="section-sub tiny">勾选条目；多 P 视频在编码右侧选择分 P，默认全选</p>
+            <p class="section-sub tiny">{{ $t('勾选条目；多 P 视频在编码右侧选择分 P，默认全选') }}</p>
           </div>
           <div class="head-actions">
             <label class="select-all">
@@ -30,14 +31,14 @@ const unitLabel = computed(() =>
                 :checked.prop="isAllListItemsSelected()"
                 @change="toggleAllListItems"
               />
-              <span>全选</span>
+              <span>{{ $t('全选') }}</span>
             </label>
-            <span class="badge">{{ listSelected.size }} / {{ listInfo.items.length }} 选中</span>
+            <span class="badge">{{ $t('{selected} / {total} 选中', { selected: listSelected.size, total: listInfo.items.length }) }}</span>
           </div>
         </div>
         <div class="list-body">
           <ListItemCard v-for="item in listInfo.items" :key="item.bvid" :item="item" />
-          <div v-if="!listInfo.items.length" class="empty-state tiny muted">没有解析到{{ unitLabel }}</div>
+          <div v-if="!listInfo.items.length" class="empty-state tiny muted">{{ $t('没有解析到{unit}', { unit: unitLabel }) }}</div>
         </div>
       </div>
       <div class="col side result-side">

@@ -90,6 +90,11 @@ pub fn config_file() -> PathBuf {
     data_dir().join("config.json")
 }
 
+/// GUI 专属偏好（界面语言、主题、主题色等）单独存放，避免与 CLI 配置互相覆盖。
+pub fn gui_config_file() -> PathBuf {
+    data_dir().join("config.gui.json")
+}
+
 pub fn cookie_file() -> PathBuf {
     data_dir().join("cookies.json")
 }

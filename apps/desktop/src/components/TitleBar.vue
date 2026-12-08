@@ -19,22 +19,22 @@ function onTitlePointerDown(e: PointerEvent) {
   <header class="titlebar" data-tauri-drag-region>
     <!-- macOS：红绿灯三键居左；Windows / 鸿蒙三键居右 -->
     <div v-if="OS_PLATFORM === 'macos'" class="traffic-lights">
-      <button class="tl close" title="关闭" @click="windowAction('close')"><span>×</span></button>
-      <button class="tl min" title="最小化" @click="windowAction('min')"><span>−</span></button>
-      <button class="tl max" title="最大化" @click="windowAction('max')"><span>⤢</span></button>
+      <button class="tl close" :title="$t('关闭')" @click="windowAction('close')"><span>×</span></button>
+      <button class="tl min" :title="$t('最小化')" @click="windowAction('min')"><span>−</span></button>
+      <button class="tl max" :title="$t('最大化')" @click="windowAction('max')"><span>⤢</span></button>
     </div>
     <div class="brand" data-tauri-drag-region>
       <img class="brand-icon" :src="appIcon" alt="" draggable="false" />
       <span class="brand-name" data-tauri-drag-region>{{ APP_NAME }}</span>
     </div>
     <div v-if="OS_PLATFORM !== 'macos'" class="window-actions">
-      <button class="chrome-btn" title="最小化" @click="windowAction('min')">
+      <button class="chrome-btn" :title="$t('最小化')" @click="windowAction('min')">
         <FluentIcon name="minimize" :size="14" />
       </button>
-      <button class="chrome-btn" title="最大化" @click="windowAction('max')">
+      <button class="chrome-btn" :title="$t('最大化')" @click="windowAction('max')">
         <FluentIcon name="maximize" :size="13" />
       </button>
-      <button class="chrome-btn close" title="关闭" @click="windowAction('close')">
+      <button class="chrome-btn close" :title="$t('关闭')" @click="windowAction('close')">
         <FluentIcon name="close" :size="14" />
       </button>
     </div>

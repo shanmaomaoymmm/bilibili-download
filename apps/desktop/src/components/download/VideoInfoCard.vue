@@ -17,7 +17,7 @@ const totalSizeMB = computed(() =>
 <template>
   <div v-if="videoInfo" class="card info-card">
     <div class="cover">
-      <img v-if="videoInfo.pic" :src="videoInfo.pic" alt="封面" referrerpolicy="no-referrer" />
+      <img v-if="videoInfo.pic" :src="videoInfo.pic" :alt="$t('封面')" referrerpolicy="no-referrer" />
       <FluentIcon v-else name="film" :size="30" />
     </div>
     <div class="info-main">
@@ -26,12 +26,12 @@ const totalSizeMB = computed(() =>
         <span>{{ videoInfo.owner }}</span>
         <span v-if="totalDuration"> · {{ fmtDuration(totalDuration) }}</span>
         <span v-if="totalSizeMB"> · {{ totalSizeMB }} MB</span>
-        <span> · {{ pageCount }} 个分 P</span>
+        <span> · {{ $t('{count} 个分 P', { count: pageCount }) }}</span>
         <span> · <span class="mono">{{ videoInfo.bvid }}</span></span>
       </div>
     </div>
     <button class="text-btn" :disabled="inspecting" @click="reparseCurrent">
-      {{ inspecting ? '解析中…' : '重新解析' }}
+      {{ inspecting ? $t('解析中…') : $t('重新解析') }}
     </button>
   </div>
 </template>

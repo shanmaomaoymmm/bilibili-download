@@ -1,3 +1,4 @@
+use crate::i18n::{tr, trf};
 use anyhow::{anyhow, Result};
 
 pub fn parse_codec(input: &str) -> Result<String> {
@@ -6,7 +7,7 @@ pub fn parse_codec(input: &str) -> Result<String> {
         "" | "avc" | "h264" => Ok("avc".into()),
         "hevc" | "h265" => Ok("hevc".into()),
         "av1" => Ok("av1".into()),
-        _ => Err(anyhow!("无效编码 \"{input}\"，可选：avc / hevc / av1")),
+        _ => Err(anyhow!(trf("无效编码 \"{input}\"，可选：avc / hevc / av1", &[("input", (input).to_string())]))),
     }
 }
 
@@ -38,11 +39,11 @@ pub fn codecs_from_value(value: &serde_json::Value) -> Result<Vec<String>> {
     }
 }
 
-pub fn label(codec: Option<&str>) -> &str {
+pub fn label(codec: Option<&str>) -> String {
     match codec {
-        Some("avc") => "AVC",
-        Some("hevc") => "HEVC",
-        Some("av1") => "AV1",
-        _ => "未知",
+        Some("avc") => "AVC".into(),
+        Some("hevc") => "HEVC".into(),
+        Some("av1") => "AV1".into(),
+        _ => tr("未知"),
     }
 }

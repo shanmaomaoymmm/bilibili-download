@@ -1,3 +1,4 @@
+use crate::i18n::{tr, trf};
 use crate::api::{fetch_user_profile, parse_duration, BiliApi};
 use crate::http::{header_pairs_owned, Http};
 use crate::types::{CollectionMeta, VideoRef};
@@ -36,7 +37,7 @@ pub async fn resolve_bvid(api: &BiliApi, input: &str) -> Result<String> {
             }
         }
     }
-    Err(anyhow!("没找到"))
+    Err(anyhow!(tr("没找到")))
 }
 
 fn extract_num(input: &str, pattern: &str) -> Option<u64> {
@@ -131,12 +132,12 @@ pub async fn resolve(api: &BiliApi, input: &str, max_pages: Option<usize>, kind:
         "user" => resolve_user(api, input, max_pages).await,
         "season" => resolve_season(api, input).await,
         "series" => resolve_series(api, input).await,
-        _ => Err(anyhow!("没找到")),
+        _ => Err(anyhow!(tr("没找到"))),
     }
 }
 
 async fn resolve_user(api: &BiliApi, input: &str, max_pages: Option<usize>) -> Result<Vec<VideoRef>> {
-    let mid = user_id(input).ok_or_else(|| anyhow!("没找到"))?;
+    let mid = user_id(input).ok_or_else(|| anyhow!(tr("没找到")))?;
     let refs_url = format!("https://space.bilibili.com/{mid}/upload/video");
     let mut out = Vec::new();
     let mut owner = String::new();
@@ -183,7 +184,7 @@ async fn resolve_user(api: &BiliApi, input: &str, max_pages: Option<usize>) -> R
 }
 
 async fn resolve_season(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
-    let season_id = list_id(input).ok_or_else(|| anyhow!("没找到"))?;
+    let season_id = list_id(input).ok_or_else(|| anyhow!(tr("没找到")))?;
     let mut owner_mid = space_mid(input).unwrap_or(0);
     let mut name = String::new();
     let mut out = Vec::new();
@@ -196,10 +197,10 @@ async fn resolve_season(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
         let r = api.http.get_json(&url, &header_pairs_owned(&headers)).await?;
         let code = r.get("code").and_then(Value::as_i64).unwrap_or(0);
         if code == -404 || r.get("data").is_none() {
-            return Err(anyhow!("没找到"));
+            return Err(anyhow!(tr("没找到")));
         }
         if code != 0 {
-            return Err(anyhow!("合集解析失败: {code}"));
+            return Err(anyhow!(trf("合集解析失败: {code}", &[("code", (code).to_string())])));
         }
         let d = &r["data"];
         owner_mid = d.get("meta").and_then(|m| m.get("mid")).and_then(Value::as_u64).unwrap_or(owner_mid);
@@ -208,7 +209,7 @@ async fn resolve_season(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
         }
         let archives = d.get("archives").and_then(Value::as_array).cloned().unwrap_or_default();
         if page == 1 && archives.is_empty() {
-            return Err(anyhow!("没找到"));
+            return Err(anyhow!(tr("没找到")));
         }
         for a in &archives {
             out.push(VideoRef {
@@ -245,16 +246,16 @@ async fn resolve_season(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
 }
 
 async fn resolve_series(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
-    let series_id = list_id(input).ok_or_else(|| anyhow!("没找到"))?;
+    let series_id = list_id(input).ok_or_else(|| anyhow!(tr("没找到")))?;
     let http = Http::new()?;
     let meta_headers = vec![("Referer".to_string(), "https://www.bilibili.com/".to_string())];
     let meta_res = http.get_json(&format!("https://api.bilibili.com/x/series/series?series_id={series_id}"), &header_pairs_owned(&meta_headers)).await?;
     if meta_res.get("code").and_then(Value::as_i64) != Some(0) {
-        return Err(anyhow!("没找到"));
+        return Err(anyhow!(tr("没找到")));
     }
     let real_mid = space_mid(input)
         .or_else(|| meta_res.get("data").and_then(|d| d.get("meta")).and_then(|m| m.get("mid")).and_then(Value::as_u64))
-        .ok_or_else(|| anyhow!("没找到"))?;
+        .ok_or_else(|| anyhow!(tr("没找到")))?;
     let name = meta_res.get("data").and_then(|d| d.get("meta")).and_then(|m| m.get("name")).and_then(Value::as_str).unwrap_or("").to_string();
     let mut out = Vec::new();
     let mut pn = 1u64;
@@ -264,14 +265,14 @@ async fn resolve_series(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
         let r = api.http.get_json(&url, &header_pairs_owned(&headers)).await?;
         let code = r.get("code").and_then(Value::as_i64).unwrap_or(0);
         if matches!(code, -400 | -404) || r.get("data").is_none() {
-            return Err(anyhow!("没找到"));
+            return Err(anyhow!(tr("没找到")));
         }
         if code != 0 {
-            return Err(anyhow!("系列解析失败: {code}"));
+            return Err(anyhow!(trf("系列解析失败: {code}", &[("code", (code).to_string())])));
         }
         let archives = r.get("data").and_then(|d| d.get("archives")).and_then(Value::as_array).cloned().unwrap_or_default();
         if pn == 1 && archives.is_empty() {
-            return Err(anyhow!("没找到"));
+            return Err(anyhow!(tr("没找到")));
         }
         for a in &archives {
             out.push(VideoRef {

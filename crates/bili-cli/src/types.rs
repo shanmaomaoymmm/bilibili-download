@@ -22,7 +22,9 @@ pub struct Config {
     pub web_username: String,
     /// `salt$sha256(salt:password)`，不存明文。
     pub web_password_hash: String,
-    /// GUI 外观偏好等未知字段，写回配置时原样保留。
+    /// CLI 输出语言：auto / zh-CN / en。GUI 的 7 语言偏好在 config.gui.json。
+    pub language: String,
+    /// 其它未知字段写回配置时原样保留。
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -53,6 +55,7 @@ impl Default for Config {
             web_port: 2636,
             web_username: String::new(),
             web_password_hash: String::new(),
+            language: "auto".into(),
             extra: BTreeMap::new(),
         }
     }

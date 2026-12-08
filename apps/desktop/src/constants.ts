@@ -1,4 +1,8 @@
+import pkg from '../package.json';
 import type { AccentMode, Codec, NavKey, ThemeMode } from './types';
+
+/** 应用版本直接取自桌面端 package.json，避免「关于」卡片与发布包漂移。 */
+export const APP_VERSION: string = pkg.version;
 
 /** 解析历史最多展示的条数（SQLite 仍保留更长记录）。 */
 export const MAX_HISTORY = 12;

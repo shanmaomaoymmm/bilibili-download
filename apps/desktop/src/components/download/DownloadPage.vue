@@ -13,23 +13,22 @@ const { kind, inspectResult, showResult, switchKind, resetInspect } = useAppStat
   <section class="page download-page">
     <div class="page-head">
       <div>
-        <h1>视频下载</h1>
-        <p class="section-sub">解析后勾选条目与分 P，再批量下载。</p>
+        <h1>{{ $t('视频下载') }}</h1>
+        <p class="section-sub">{{ $t('解析后勾选条目与分 P，再批量下载。') }}</p>
       </div>
     </div>
 
     <!-- 视图由阶段状态决定，与解析结果数据解耦；重新解析期间保持在结果页 -->
     <div v-if="showResult" class="back-bar">
       <button class="text-btn" @click="resetInspect">
-        <FluentIcon name="back" :size="16" /> 返回
-      </button>
+        <FluentIcon name="back" :size="16" />{{ $t('返回') }}</button>
     </div>
     <fluent-tablist v-else class="mode-tabs" :activeid="kind" @change="switchKind(($event.target as any).activetab?.id ?? kind)">
-      <fluent-tab id="video"><FluentIcon slot="start" name="film" :size="16" /> 视频</fluent-tab>
-      <fluent-tab id="user"><FluentIcon slot="start" name="people" :size="16" /> UP 主</fluent-tab>
-      <fluent-tab id="season"><FluentIcon slot="start" name="collection" :size="16" /> 合集</fluent-tab>
-      <fluent-tab id="series"><FluentIcon slot="start" name="series" :size="16" /> 视频列表</fluent-tab>
-      <fluent-tab id="collection"><FluentIcon slot="start" name="collection" :size="16" /> 装扮收藏集</fluent-tab>
+      <fluent-tab id="video"><FluentIcon slot="start" name="film" :size="16" />{{ $t('视频') }}</fluent-tab>
+      <fluent-tab id="user"><FluentIcon slot="start" name="people" :size="16" />{{ $t('UP 主') }}</fluent-tab>
+      <fluent-tab id="season"><FluentIcon slot="start" name="collection" :size="16" />{{ $t('合集') }}</fluent-tab>
+      <fluent-tab id="series"><FluentIcon slot="start" name="series" :size="16" />{{ $t('视频列表') }}</fluent-tab>
+      <fluent-tab id="collection"><FluentIcon slot="start" name="collection" :size="16" />{{ $t('装扮收藏集') }}</fluent-tab>
     </fluent-tablist>
 
     <!-- 形态一（输入）↔ 形态二（结果）：Fluent 2 淡入 + 轻微上移切换。

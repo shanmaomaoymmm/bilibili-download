@@ -97,3 +97,18 @@ bili-dl.exe auth logout
 视频链接支持 b23.tv 短链：`video` / `info` 会跟随跳转到 `www.bilibili.com/video/BV…` 或 `av<aid>`，后者由 `x/web-interface/view?aid=` 换成 BV 号；解析阶段就把短链转成 BV 号，下载时不再依赖短链是否仍有效。短链看不出资源类型，默认按视频解释；收藏集短链必须显式加 `--kind collection`（GUI 里选「装扮收藏集」选项卡即如此）。
 
 游客模式无需登录，但清晰度受限，充电/大会员内容不可下载。GUI 与 CLI 共用同一份 `data\`，登录一次两边都可用。
+
+
+## 语言
+
+CLI 只支持简体中文与英文。语言由 `data/config.json` 的 `language` 字段控制：`auto`（默认，跟随系统语言）、`zh-CN`、`en`；不支持的系统语言回退英文。
+
+示例：
+
+```text
+bili-dl.exe config language zh-CN
+bili-dl.exe config language en
+bili-dl.exe config language auto
+```
+
+GUI 的 7 种界面语言与外观偏好保存在独立的 `data/config.gui.json`，不写入 CLI 配置。

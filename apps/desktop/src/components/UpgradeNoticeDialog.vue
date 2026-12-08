@@ -61,23 +61,20 @@ onMounted(async () => {
   <Teleport to="body">
     <transition name="login-fade" @before-enter="openModal" @leave="closeModal">
       <div v-if="visible" class="upgrade-overlay" @click.self="dismiss">
-        <div class="card upgrade-dialog" role="dialog" aria-modal="true" aria-label="推荐通用版">
+        <div class="card upgrade-dialog" role="dialog" aria-modal="true" :aria-label="$t('推荐通用版')">
           <div class="dialog-head">
-            <h2 class="section-title">推荐切换到通用版</h2>
-            <fluent-button class="dialog-close" size="small" appearance="subtle" icon-only title="关闭" @click="dismiss">
+            <h2 class="section-title">{{ $t('推荐切换到通用版') }}</h2>
+            <fluent-button class="dialog-close" size="small" appearance="subtle" icon-only :title="$t('关闭')" @click="dismiss">
               <FluentIcon name="close" :size="14" />
             </fluent-button>
           </div>
 
-          <p class="upgrade-message">
-            你当前使用的是 <strong>Windows 7 兼容版</strong>，为了兼容旧系统，它关闭了透明窗口效果并使用内置旧版 WebView2 运行时。
-            你正在 Windows 10/11 上运行，<strong>通用版</strong>能提供更好的外观与性能，建议改用它。
-          </p>
-          <p class="upgrade-hint">此提示只会出现一次，可在设置或下载页继续使用当前版本。</p>
+          <p class="upgrade-message">{{ $t('你当前使用的是') }}<strong>{{ $t('Windows 7 兼容版') }}</strong>{{ $t('，为了兼容旧系统，它关闭了透明窗口效果并使用内置旧版 WebView2 运行时。') }}<br />{{ $t('你正在 Windows 10/11 上运行，') }}<strong>{{ $t('通用版') }}</strong>{{ $t('能提供更好的外观与性能，建议改用它。') }}</p>
+          <p class="upgrade-hint">{{ $t('此提示只会出现一次，可在设置或下载页继续使用当前版本。') }}</p>
 
           <div class="dialog-actions">
-            <fluent-button @click="dismiss">暂不更换</fluent-button>
-            <fluent-button appearance="primary" @click="openDownload">前往下载通用版</fluent-button>
+            <fluent-button @click="dismiss">{{ $t('暂不更换') }}</fluent-button>
+            <fluent-button appearance="primary" @click="openDownload">{{ $t('前往下载通用版') }}</fluent-button>
           </div>
         </div>
       </div>

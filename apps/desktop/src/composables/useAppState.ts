@@ -8,6 +8,12 @@ import { computed, ref, watch } from 'vue';
 import { appWindow, invoke, IS_WEB, OS_PLATFORM, listen, type UnlistenFn } from '../bridge';
 import { applyAccentVars, applyFluentTheme, resolveAccent } from '../fluent';
 import {
+  localePreference,
+  setLocalePref,
+  t,
+  type GuiLocalePref,
+} from '../i18n';
+import {
   CODEC_OPTIONS,
   DEFAULT_COLLECTION_DIR_TEMPLATE,
   DEFAULT_MULTI_PAGE_DIR_TEMPLATE,
@@ -71,6 +77,7 @@ interface LocalAppearance {
   themeMode?: ThemeMode;
   customAccent?: string;
   recentAccents?: string[];
+  language?: GuiLocalePref;
 }
 
 function readLocalAppearance(): LocalAppearance {
@@ -100,6 +107,7 @@ function applyLocalAppearance(value: LocalAppearance) {
   }
   // Web 端不提供「自动 / 手动」来源切换：主题色只能手动选择，旧数据里的 system 直接忽略。
   accentMode.value = 'custom';
+  setLocalePref(value.language);
   if (isHexColor(value.customAccent)) customAccent.value = value.customAccent.toLowerCase();
   if (Array.isArray(value.recentAccents)) {
     recentAccents.value = value.recentAccents.filter(isHexColor).slice(0, MAX_RECENT_ACCENTS).map((c) => c.toLowerCase());
@@ -130,6 +138,8 @@ const logs = ref<Array<{ level: string; text: string }>>([]);
 const toast = ref('');
 const activeRunId = ref('');
 const configRaw = ref<Record<string, unknown>>({});
+/** GUI 专属偏好独立存于 data/config.gui.json，不与 CLI 的 config.json 混写。 */
+const guiConfigRaw = ref<Record<string, any>>({});
 
 // Web 远程设置：桌面端可开关服务，Web 端只改账户密码。
 const webRemote = ref(false);
@@ -313,18 +323,19 @@ let toastTimer: number | undefined;
 let systemAppearanceTimer: number | undefined;
 
 function notify(text: string) {
-  toast.value = text;
+  toast.value = t(text);
   if (toastTimer) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => (toast.value = ''), 2800);
 }
 
 function addLog(level: string, text: string) {
-  logs.value.push({ level, text });
+  logs.value.push({ level, text: t(text) });
   if (logs.value.length > 80) logs.value.splice(0, logs.value.length - 80);
 }
 
 function qualityLabelFor(token: string): string {
-  return QUALITY_LABEL_MAP[token] || token.toUpperCase();
+  const label = QUALITY_LABEL_MAP[token];
+  return label ? t(label) : token.toUpperCase();
 }
 
 function qualityOptionsFor(p: PageInspection): string[] {
@@ -384,7 +395,7 @@ async function loadHistory() {
       return h;
     });
   } catch (e) {
-    addLog('warn', `读取历史记录失败：${e}`);
+    addLog('warn', t('读取历史记录失败：{error}', { error: String(e) }));
   }
 }
 
@@ -393,7 +404,7 @@ async function pushHistory(e: HistoryEntry) {
   try {
     await invoke('push_inspect_history', { entry: e });
   } catch (err) {
-    addLog('warn', `保存历史记录失败：${err}`);
+    addLog('warn', t('保存历史记录失败：{error}', { error: String(err) }));
   }
 }
 
@@ -404,7 +415,7 @@ async function deleteHistory(bvid: string) {
     history.value = history.value.filter((h) => h.bvid !== bvid);
     notify('已删除该条历史记录');
   } catch (err) {
-    addLog('warn', `删除历史记录失败：${err}`);
+    addLog('warn', t('删除历史记录失败：{error}', { error: String(err) }));
   }
 }
 
@@ -415,7 +426,7 @@ async function clearHistory() {
     history.value = [];
     notify('已清空历史记录');
   } catch (err) {
-    addLog('warn', `清空历史记录失败：${err}`);
+    addLog('warn', t('清空历史记录失败：{error}', { error: String(err) }));
   }
 }
 
@@ -456,7 +467,7 @@ async function refreshLoginState() {
     user.value = await invoke<LoginProfile>('auth_status');
   } catch (e) {
     user.value = { isLogin: false };
-    addLog('warn', `读取登录态失败：${e}`);
+    addLog('warn', t('读取登录态失败：{error}', { error: String(e) }));
   }
 }
 
@@ -478,7 +489,7 @@ async function openUserSpace() {
   try {
     await invoke('open_user_space', { mid: user.value.mid });
   } catch (e) {
-    notify(`打开主页失败：${e}`);
+    notify(t('打开主页失败：{error}', { error: String(e) }));
   }
 }
 
@@ -490,8 +501,8 @@ async function logout() {
     notify('已退出登录');
     addLog('success', '已退出登录，本地 Cookie 已清除');
   } catch (e) {
-    notify(`退出登录失败：${e}`);
-    addLog('error', `退出登录失败：${e}`);
+    notify(t('退出登录失败：{error}', { error: String(e) }));
+    addLog('error', t('退出登录失败：{error}', { error: String(e) }));
   }
 }
 
@@ -507,7 +518,7 @@ async function openVideoFile(dir: string, rel: string) {
   try {
     await invoke('open_video_file', { dir, rel });
   } catch (e) {
-    notify(`打开视频失败：${e}`);
+    notify(t('打开视频失败：{error}', { error: String(e) }));
   }
 }
 
@@ -517,7 +528,7 @@ async function showInFolder(dir: string, rel: string) {
   try {
     await invoke('show_in_folder', { dir, rel });
   } catch (e) {
-    notify(`打开目录失败：${e}`);
+    notify(t('打开目录失败：{error}', { error: String(e) }));
   }
 }
 
@@ -530,20 +541,20 @@ function stopQrPolling() {
 async function startQrLogin() {
   stopQrPolling();
   loginDialogOpen.value = true;
-  qr.value = { image: '', url: '', message: '正在生成二维码…', status: 'loading' };
+  qr.value = { image: '', url: '', message: t('正在生成二维码…'), status: 'loading' };
   try {
     const ticket = await invoke<{ key: string; url: string; qrDataUrl: string }>('auth_qr_start');
     qrKey = ticket.key;
     qr.value = {
       image: ticket.qrDataUrl,
       url: ticket.url,
-      message: '请用 B 站 App 扫码，并在手机上确认',
+      message: t('请用 B 站 App 扫码，并在手机上确认'),
       status: 'pending',
     };
     qrDeadline = Date.now() + 180_000;
     qrPoller = window.setInterval(() => void pollQrOnce(), 2000);
   } catch (e) {
-    qr.value = { ...qr.value, message: `二维码获取失败：${e}`, status: 'failed' };
+    qr.value = { ...qr.value, message: t('二维码获取失败：{error}', { error: String(e) }), status: 'failed' };
   }
 }
 
@@ -564,7 +575,7 @@ async function pollQrOnce() {
   if (polling || !qrKey) return;
   if (Date.now() > qrDeadline) {
     stopQrPolling();
-    qr.value = { ...qr.value, message: '二维码已过期，请刷新', status: 'expired' };
+    qr.value = { ...qr.value, message: t('二维码已过期，请刷新'), status: 'expired' };
     return;
   }
   polling = true;
@@ -577,13 +588,13 @@ async function pollQrOnce() {
       notify('登录成功');
       addLog('success', 'B 站扫码登录成功');
     } else if (result.status === 'scanned') {
-      qr.value = { ...qr.value, message: '已扫描，请在手机上确认…', status: 'scanned' };
+      qr.value = { ...qr.value, message: t('已扫描，请在手机上确认…'), status: 'scanned' };
     } else if (result.status === 'expired') {
       stopQrPolling();
-      qr.value = { ...qr.value, message: '二维码已失效，请刷新', status: 'expired' };
+      qr.value = { ...qr.value, message: t('二维码已失效，请刷新'), status: 'expired' };
     } else if (result.status === 'failed') {
       stopQrPolling();
-      qr.value = { ...qr.value, message: '扫码成功但未获取到 Cookie，请刷新重试', status: 'failed' };
+      qr.value = { ...qr.value, message: t('扫码成功但未获取到 Cookie，请刷新重试'), status: 'failed' };
     }
   } catch {
     // 单次轮询失败（网络抖动）不影响后续轮询
@@ -780,7 +791,7 @@ async function flushItemDetails() {
     }
     for (const d of details) itemDetailLoaded.value.add(d.bvid);
   } catch (e) {
-    addLog('warn', `加载列表项详情失败：${e}`);
+    addLog('warn', t('加载列表项详情失败：{error}', { error: String(e) }));
   } finally {
     for (const bvid of pending) itemDetailLoading.value.delete(bvid);
   }
@@ -924,12 +935,12 @@ function applyInspectResult(result: InspectResult) {
 async function doInspect(options?: { silent?: boolean; source?: string }) {
   const value = options?.source?.trim() || target.value.trim();
   if (!value) {
-    const label = kind.value === 'video' ? '视频链接或 BV 号'
-      : kind.value === 'user' ? 'UP 主链接或 UID'
-        : kind.value === 'series' ? '视频列表链接或 series_id'
-          : kind.value === 'collection' ? '收藏集链接、二维码图片或 act_id:lottery_id'
-            : '合集链接或 season_id';
-    return notify(`请先输入${label}`);
+    const label = kind.value === 'video' ? t('视频链接或 BV 号')
+      : kind.value === 'user' ? t('UP 主链接或 UID')
+        : kind.value === 'series' ? t('视频列表链接或 series_id')
+          : kind.value === 'collection' ? t('收藏集链接、二维码图片或 act_id:lottery_id')
+            : t('合集链接或 season_id');
+    return notify(t('请先输入{label}', { label }));
   }
   if (inspecting.value && !options?.silent) return;
   const silent = !!options?.silent;
@@ -955,20 +966,20 @@ async function doInspect(options?: { silent?: boolean; source?: string }) {
       pushHistory({
         input: value, title: result.name, bvid: historyKey(k, value),
         // 合集 / 视频列表也要带 UP 主昵称；装扮收藏集没有 UP 主，用固定标识。
-        owner: result.kind === 'collection' ? '装扮收藏集' : result.owner,
+        owner: result.kind === 'collection' ? t('装扮收藏集') : result.owner,
         at: Date.now(), kind: k, result: JSON.stringify(result),
       });
     }
-    addLog('success', `解析完成：${result.kind === 'video' ? result.title : result.name}`);
+    addLog('success', t('解析完成：{name}', { name: result.kind === 'video' ? result.title : result.name }));
   } catch (e) {
     if (seq !== inspectSeq) return;
     if (silent) {
       // 后台刷新失败：保留已恢复的缓存界面，仅记日志，不弹错误打断用户。
-      addLog('warn', `后台刷新失败，继续使用缓存数据：${e}`);
+      addLog('warn', t('后台刷新失败，继续使用缓存数据：{error}', { error: String(e) }));
     } else {
       const msg = String(e);
       notify(msg.includes('没找到') ? '没找到' : '解析失败');
-      addLog('error', `解析失败：${msg}`);
+      addLog('error', t('解析失败：{message}', { message: msg }));
     }
   } finally {
     if (seq === inspectSeq) inspecting.value = false;
@@ -983,9 +994,9 @@ function startCliForTask(task: Task, args: string[]) {
   running.value = true;
   activeRunId.value = task.id;
   task.status = 'running';
-  task.detail = '正在解析…';
+  task.detail = t('正在解析…');
   logs.value = [];
-  addLog('info', `开始下载：${task.title}`);
+  addLog('info', t('开始下载：{title}', { title: task.title }));
   // GUI 自己负责扫码登录；未登录时 CLI 的 jsonMode ask 会默认选「扫码登录」并挂起轮询，
   // 导致任务一直停在「下载中 0%」。这里显式让 CLI 走游客模式，避免无声等待。
   const cliArgs = user.value.isLogin ? [...args] : [...args, '--guest'];
@@ -1009,12 +1020,12 @@ function launchDownload(args: string[], title: string, bvid: string, qualityLabe
   const task: Task = {
     id, title, bvid, quality: qualityLabel, codec: codecLabelText,
     status: busy ? 'queued' : 'running',
-    progress: 0, detail: busy ? '排队中…' : '正在解析…',
+    progress: 0, detail: busy ? t('排队中…') : t('正在解析…'),
     args: [...args], files: [], items: [],
   };
   tasks.value = [task, ...tasks.value];
   if (busy) {
-    addLog('info', `已加入队列：${title}`);
+    addLog('info', t('已加入队列：{title}', { title }));
     notify('已加入下载队列');
     return Promise.resolve();
   }
@@ -1049,7 +1060,7 @@ function startBatchDownload() {
   if (codecOrder.value.length) args.push('-dc', ...codecOrder.value);
   args.push('--concurrency', String(concurrency.value));
   if (force.value) args.push('-f');
-  const qlabel = batchQuality.value === 'auto' ? '自动最高' : batchQuality.value.toUpperCase();
+  const qlabel = batchQuality.value === 'auto' ? t('自动最高') : batchQuality.value.toUpperCase();
   launchDownload(args, info.title, info.bvid, qlabel, codecOrderLabel.value);
 }
 
@@ -1065,7 +1076,7 @@ function startPageDownload(p: PageInspection) {
   if (codecs.length) args.push('-dc', ...codecs);
   args.push('--concurrency', String(concurrency.value));
   if (force.value) args.push('-f');
-  const qlabel = q ? qualityLabelFor(q) : '自动最高';
+  const qlabel = q ? qualityLabelFor(q) : t('自动最高');
   launchDownload(args, `${info.title} · P${p.page}`, info.bvid, qlabel, codecs.map((c) => c.toUpperCase()).join(' → '));
 }
 
@@ -1088,7 +1099,7 @@ function startListBatchDownload() {
   if (force.value) args.push('-f');
   if (allPages.value) args.push('--all-pages');
 
-  const qlabel = batchQuality.value === 'auto' ? '自动最高' : batchQuality.value.toUpperCase();
+  const qlabel = batchQuality.value === 'auto' ? t('自动最高') : batchQuality.value.toUpperCase();
   launchDownload(args, info.name, historyKey(info.source as DownloadKind, source), qlabel, codecOrderLabel.value);
 }
 
@@ -1104,12 +1115,12 @@ function startCollectionDownload() {
   const args: string[] = ['collection', source, '--assets', assets.join(',')];
   args.push('--concurrency', String(concurrency.value));
   if (force.value) args.push('-f');
-  const label = assets.map((a) => a === 'image' ? '图片' : a === 'video' ? '动画' : '水印动画').join(' + ');
+  const label = assets.map((a) => t(a === 'image' ? '图片' : a === 'video' ? '动画' : '水印动画')).join(' + ');
   launchDownload(
     args,
     info.name,
     `collection:${info.actId}:${info.lotteryId}`,
-    '原画质',
+    t('原画质'),
     label,
   );
 }
@@ -1127,12 +1138,12 @@ async function chooseCollectionQr() {
     if (!file) return;
     const link = await invoke<string>('decode_collection_qr', { path: file });
     target.value = link;
-    addLog('info', `二维码已解码：${link}`);
+    addLog('info', t('二维码已解码：{link}', { link }));
     await doInspect({ source: link });
   } catch (e) {
     const msg = String(e);
     notify('二维码解析失败');
-    addLog('error', `二维码解析失败：${msg}`);
+    addLog('error', t('二维码解析失败：{message}', { message: msg }));
   }
 }
 
@@ -1157,7 +1168,7 @@ function startItemDownload(index: number) {
   if (codecs.length) args.push('-dc', ...codecs);
   args.push('--concurrency', String(concurrency.value));
   if (force.value) args.push('-f');
-  const qlabel = q ? qualityLabelFor(q) : '自动最高';
+  const qlabel = q ? qualityLabelFor(q) : t('自动最高');
   launchDownload(args, item.title, item.bvid, qlabel, codecs.map((c) => c.toUpperCase()).join(' → '));
 }
 
@@ -1178,12 +1189,12 @@ async function pauseTask(id: string) {
     try {
       await invoke('cancel_cli');
     } catch (e) {
-      addLog('warn', `暂停时取消进程失败：${e}`);
+      addLog('warn', t('暂停时取消进程失败：{error}', { error: String(e) }));
     }
     running.value = false;
   }
   task.status = 'paused';
-  task.detail = '已暂停（可续传）';
+  task.detail = t('已暂停（可续传）');
   for (const row of task.items) if (row.status === 'running' || row.status === 'queued') row.status = 'paused';
   notify('已暂停');
   // 暂停的是当前运行任务时进程已取消，队列里的下一个任务接上。
@@ -1198,7 +1209,7 @@ async function resumeTask(id: string) {
   if (running.value) {
     // 有其他任务在跑：排队等待调度器接上，而不是拒绝用户。
     task.status = 'queued';
-    task.detail = '排队中…';
+    task.detail = t('排队中…');
     notify('已加入下载队列');
     return;
   }
@@ -1223,7 +1234,7 @@ async function redownloadTask(id: string) {
   if (running.value) {
     // 其他任务在跑：排队等待，不打断当前下载。
     task.status = 'queued';
-    task.detail = '排队中…';
+    task.detail = t('排队中…');
     notify('已加入下载队列');
     return;
   }
@@ -1258,9 +1269,9 @@ async function deleteTasks(ids: string[], alsoFiles = false) {
     if (paths.length) {
       try {
         const n = await invoke<number>('remove_task_files', { paths });
-        if (n > 0) notify(`已删除 ${n} 个文件`);
+        if (n > 0) notify(t('已删除 {count} 个文件', { count: n }));
       } catch (e) {
-        addLog('warn', `删除文件失败：${e}`);
+        addLog('warn', t('删除文件失败：{error}', { error: String(e) }));
       }
     }
   }
@@ -1274,9 +1285,9 @@ async function deleteTasks(ids: string[], alsoFiles = false) {
   pumpQueue();
   try {
     await invoke('delete_download_tasks', { ids });
-    notify(`已删除 ${removing.length} 个任务`);
+    notify(t('已删除 {count} 个任务', { count: removing.length }));
   } catch (e) {
-    addLog('error', `删除任务失败：${e}`);
+    addLog('error', t('删除任务失败：{error}', { error: String(e) }));
     notify('删除任务失败');
   }
 }
@@ -1284,13 +1295,13 @@ async function deleteTasks(ids: string[], alsoFiles = false) {
 function markTask(message: string) {
   const active = tasks.value.find((t) => t.id === activeRunId.value);
   if (!active) return;
-  if (message.includes('清晰度')) {
+  if (message.includes('清晰度') || message.includes('quality')) {
     const m = message.match(/(\d{3,4}x\d{3,4})/);
-    if (m) active.detail = `已选流 ${m[1]}`;
-  } else if (message.includes('完成：成功')) {
+    if (m) active.detail = t('已选流 {value}', { value: m[1] });
+  } else if (message.includes('完成：成功') || message.includes('succeeded')) {
     active.status = 'done';
     active.progress = 100;
-    active.detail = '已完成';
+    active.detail = t('已完成');
   }
 }
 
@@ -1346,15 +1357,15 @@ function handleCliLine(line: string) {
     const task = tasks.value.find((t) => t.id === activeRunId.value);
     if (task && ev.total) {
       task.progress = Math.round(((ev.current || 0) / ev.total) * 100);
-      task.detail = ev.label ? `正在处理 ${ev.current}/${ev.total}` : `${task.progress}%`;
+      task.detail = ev.label ? t('正在处理 {current}/{total}', { current: ev.current ?? 0, total: ev.total ?? 0 }) : `${task.progress}%`;
     }
   } else if (ev.type === 'error') {
-    addLog('error', ev.message || '未知错误');
+    addLog('error', ev.message || t('未知'));
     running.value = false;
     const task = tasks.value.find((t) => t.id === activeRunId.value);
     if (task) {
       task.status = 'failed';
-      task.detail = ev.message || '下载失败';
+      task.detail = ev.message || t('下载失败');
       for (const row of task.items) if (row.status === 'queued' || row.status === 'running') row.status = 'failed';
     }
     activeRunId.value = '';
@@ -1366,13 +1377,13 @@ function handleCliLine(line: string) {
     if (active) {
       active.status = 'done';
       active.progress = 100;
-      active.detail = '已完成';
+      active.detail = t('已完成');
       for (const row of active.items) if (row.status !== 'failed') { row.status = 'done'; row.progress = 100; }
       if (Array.isArray(ev.files)) active.files = ev.files;
       if (typeof ev.dir === 'string' && ev.dir) active.dir = ev.dir;
     }
     activeRunId.value = '';
-    addLog('success', '任务已完成');
+    addLog('success', t('已完成'));
     pumpQueue();
   }
 }
@@ -1388,6 +1399,43 @@ function normalizeCodecOrder(value: unknown): Codec[] {
   const unique = [...new Set(order)];
   for (const c of all) if (!unique.includes(c)) unique.push(c);
   return unique;
+}
+
+/** GUI 配置字段统一在这里落地；旧版 config.json 里的外观字段由 loadGuiConfig 迁移。 */
+function applyGuiConfig(cfg: Record<string, any>) {
+  if (cfg.themeMode === 'system' || cfg.themeMode === 'dark' || cfg.themeMode === 'light') {
+    themeMode.value = cfg.themeMode;
+  }
+  if (cfg.accentMode === 'system' || cfg.accentMode === 'custom') accentMode.value = cfg.accentMode;
+  if (isHexColor(cfg.accentColor)) customAccent.value = cfg.accentColor.toLowerCase();
+  if (Array.isArray(cfg.recentAccents)) {
+    recentAccents.value = cfg.recentAccents.filter(isHexColor).slice(0, MAX_RECENT_ACCENTS).map((c: string) => c.toLowerCase());
+  }
+  setLocalePref(cfg.language);
+}
+
+async function loadGuiConfig() {
+  if (IS_WEB) {
+    applyLocalAppearance(readLocalAppearance());
+    return;
+  }
+  try {
+    const cfg = await invoke<Record<string, any>>('read_gui_config');
+    guiConfigRaw.value = cfg ?? {};
+    // 兼容旧版本：外观偏好曾写在 config.json 顶层，首次读到时搬进 config.gui.json。
+    const legacy = configRaw.value;
+    let migrated = false;
+    for (const key of ['themeMode', 'accentMode', 'accentColor', 'recentAccents'] as const) {
+      if (guiConfigRaw.value[key] === undefined && legacy[key] !== undefined) {
+        guiConfigRaw.value[key] = legacy[key];
+        migrated = true;
+      }
+    }
+    applyGuiConfig(guiConfigRaw.value);
+    if (migrated) await invoke('save_gui_config', { value: guiConfigRaw.value });
+  } catch (e) {
+    addLog('warn', t('读取 GUI 配置失败：{error}', { error: String(e) }));
+  }
 }
 
 async function loadConfig() {
@@ -1413,21 +1461,10 @@ async function loadConfig() {
     if (typeof cfg.webUsername === 'string' && cfg.webUsername.trim()) webRemoteUsername.value = cfg.webUsername;
     webRemoteHasPassword.value = typeof cfg.webPasswordHash === 'string' && !!cfg.webPasswordHash;
 
-    // 外观偏好：Web 存浏览器 localStorage，桌面端仍与 CLI 共用 config.json。
-    if (IS_WEB) {
-      applyLocalAppearance(readLocalAppearance());
-    } else {
-      if (cfg.themeMode === 'system' || cfg.themeMode === 'dark' || cfg.themeMode === 'light') {
-        themeMode.value = cfg.themeMode;
-      }
-      if (cfg.accentMode === 'system' || cfg.accentMode === 'custom') accentMode.value = cfg.accentMode;
-      if (isHexColor(cfg.accentColor)) customAccent.value = cfg.accentColor.toLowerCase();
-      if (Array.isArray(cfg.recentAccents)) {
-        recentAccents.value = cfg.recentAccents.filter(isHexColor).slice(0, MAX_RECENT_ACCENTS).map((c: string) => c.toLowerCase());
-      }
-    }
+    // 外观偏好在 loadGuiConfig() 中处理；Web 仍读浏览器 localStorage。
+    if (IS_WEB) applyLocalAppearance(readLocalAppearance());
   } catch (e) {
-    addLog('warn', `读取配置失败：${e}`);
+    addLog('warn', t('读取配置失败：{error}', { error: String(e) }));
   } finally {
     configLoaded = true;
     suppressAutoSave = false;
@@ -1457,24 +1494,30 @@ async function saveSettings(options?: { silent?: boolean }) {
     collectionDirTemplate: normalizeTemplate(collectionDirTemplate.value, DEFAULT_COLLECTION_DIR_TEMPLATE),
     codec: codecOrder.value,
   };
+  // GUI 专属偏好写入独立文件，config.json 只保留 CLI 与下载设置。
+  for (const key of ['themeMode', 'accentMode', 'accentColor', 'recentAccents'] as const) delete next[key];
+  const guiValue: Record<string, unknown> = {
+    ...guiConfigRaw.value,
+    language: localePreference.value,
+    themeMode: themeMode.value,
+    accentMode: accentMode.value,
+    accentColor: customAccent.value,
+    recentAccents: [...recentAccents.value],
+  };
   if (IS_WEB) {
-    // 外观偏好不进入远程主机的 config.json，只存当前浏览器。
-    delete next.themeMode;
-    delete next.accentMode;
-    delete next.accentColor;
-    delete next.recentAccents;
+    // Web 远程不把浏览器偏好写回远程主机，只存当前浏览器。
     writeLocalAppearance({
       themeMode: themeMode.value,
       customAccent: customAccent.value,
       recentAccents: [...recentAccents.value],
+      language: localePreference.value,
     });
-  } else {
-    next.themeMode = themeMode.value;
-    next.accentMode = accentMode.value;
-    next.accentColor = customAccent.value;
-    next.recentAccents = [...recentAccents.value];
   }
   try {
+    if (!IS_WEB) {
+      await invoke('save_gui_config', { value: guiValue });
+      guiConfigRaw.value = guiValue;
+    }
     await invoke('save_config', { value: next });
     configRaw.value = next;
     if (!silent) {
@@ -1504,7 +1547,7 @@ async function loadWebRemoteStatus() {
     webRemoteUsername.value = status.username;
     webRemoteHasPassword.value = status.hasPassword;
   } catch (e) {
-    addLog('warn', `读取 Web 远程设置失败：${e}`);
+    addLog('warn', t('读取 Web 远程设置失败：{error}', { error: String(e) }));
   }
 }
 
@@ -1523,11 +1566,11 @@ async function resetWebRemote(): Promise<boolean> {
       await invoke('web_remote_stop').catch(() => undefined);
     }
     notify('已重置 Web 远程账户与全部通行密钥');
-    addLog('success', `Web 远程已恢复为未设置状态，清除 ${status.credentialsRemoved ?? 0} 个通行密钥`);
+    addLog('success', t('Web 远程已恢复为未设置状态，清除 {count} 个通行密钥', { count: status.credentialsRemoved ?? 0 }));
     return true;
   } catch (e) {
     notify('重置 Web 远程失败');
-    addLog('error', `重置 Web 远程失败：${e}`);
+    addLog('error', t('重置 Web 远程失败：{error}', { error: String(e) }));
     return false;
   }
 }
@@ -1543,11 +1586,11 @@ async function toggleWebRemote(enabled: boolean) {
     const status = await invoke<WebRemoteStatus>('web_remote_set_enabled', { enabled });
     webRemote.value = status.enabled;
     notify(enabled ? 'Web 远程已开启' : 'Web 远程已关闭');
-    addLog('success', `Web 远程已${enabled ? '开启' : '关闭'}`);
+    addLog('success', enabled ? t('Web 远程已开启') : t('Web 远程已关闭'));
   } catch (e) {
     webRemote.value = !enabled;
     notify(enabled ? '开启 Web 远程失败' : '关闭 Web 远程失败');
-    addLog('error', `切换 Web 远程失败：${e}`);
+    addLog('error', t('切换 Web 远程失败：{error}', { error: String(e) }));
   }
 }
 
@@ -1585,7 +1628,7 @@ async function saveWebRemote() {
     webRemotePassword.value = '';
     webRemotePasswordConfirm.value = '';
     notify('远程设置已保存');
-    addLog('success', `远程设置已保存，端口 ${status.port}`);
+    addLog('success', t('远程设置已保存，端口 {port}', { port: status.port }));
   } catch (e) {
     notify('保存远程设置失败');
     addLog('error', String(e));
@@ -1620,7 +1663,7 @@ async function changeDownloadDir() {
     notify('下载目录已更新');
   } catch (e) {
     notify('当前环境无法选择文件夹');
-    addLog('warn', `选择下载目录失败：${e}`);
+    addLog('warn', t('选择下载目录失败：{error}', { error: String(e) }));
   }
 }
 
@@ -1651,6 +1694,12 @@ function setThemeMode(mode: ThemeMode) {
   themeMode.value = mode;
   // 刚从手动切回「跟随系统」时立刻对齐一次，避免等下一个轮询周期。
   if (mode === 'system') void refreshSystemAppearance();
+  void saveSettings({ silent: true });
+}
+
+/** GUI 语言即时生效并静默写入 config.gui.json（Web 存当前浏览器）。 */
+function setGuiLocale(value: GuiLocalePref) {
+  setLocalePref(value);
   void saveSettings({ silent: true });
 }
 
@@ -1743,7 +1792,7 @@ async function loadQueue() {
     // 口重启而消失，Web 端进程在服务端独立存活，刷新页面不能把在跑的任务改成暂停。
     tasks.value = restored;
   } catch (e) {
-    addLog('warn', `读取下载队列失败：${e}`);
+    addLog('warn', t('读取下载队列失败：{error}', { error: String(e) }));
   }
   queueLoaded = true;
 }
@@ -1838,7 +1887,7 @@ async function clearQueue() {
     tasks.value = keep;
     notify('已清空队列');
   } catch (e) {
-    addLog('warn', `清空队列失败：${e}`);
+    addLog('warn', t('清空队列失败：{error}', { error: String(e) }));
     notify('清空队列失败');
   }
 }
@@ -1889,6 +1938,7 @@ async function init() {
   ]);
   await reconcileRunningState();
   await loadConfig();
+  await loadGuiConfig();
   await loadWebRemoteStatus();
   if (!IS_WEB) {
     // Tauri 启动时 Web 服务一律默认关闭：不再按上次配置自动拉起，
@@ -1898,7 +1948,7 @@ async function init() {
       webRemote.value = status?.enabled === true;
     } catch (e) {
       webRemote.value = false;
-      addLog('warn', `启动时关闭 Web 远程失败：${e}`);
+      addLog('warn', t('启动时关闭 Web 远程失败：{error}', { error: String(e) }));
     }
     // 同步内存配置，避免后续 saveSettings 用旧的 webRemote=true 覆盖落盘结果。
     if (configRaw.value && typeof configRaw.value === 'object') configRaw.value.webRemote = false;
@@ -1916,7 +1966,7 @@ async function init() {
       const task = tasks.value.find((t) => t.id === e.payload.run_id);
       if (task && task.status === 'running') {
         task.status = 'failed';
-        task.detail = `下载失败（进程退出码 ${e.payload.code}）`;
+        task.detail = t('下载失败（进程退出码 {code}）', { code: e.payload.code });
         for (const row of task.items) if (row.status === 'queued' || row.status === 'running') row.status = 'failed';
       }
       notify('下载失败，请查看日志');
@@ -1954,7 +2004,7 @@ const state = {
   nav, dark, themeMode, accentMode, customAccent, recentAccents, effectiveAccent,
   systemAccent, supportsAccent, maximized, target, kind, quality, concurrency, cacheMB, maxCacheMB,
   force, allPages, downloadDir, namingTemplate, multiPageDirTemplate, collectionDirTemplate,
-  running, logs, toast, activeRunId, configRaw,
+  running, logs, toast, activeRunId, configRaw, guiConfigRaw, localePreference,
   webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemotePasswordConfirm, webRemoteHasPassword,
   user, loginDialogOpen, qr, modalOpen, openModal, closeModal,
   confirmOpen, confirmTaskIds, confirmRowCount, alsoDeleteFiles, askDelete, confirmDelete,
@@ -1979,7 +2029,7 @@ const state = {
   startCollectionDownload, toggleCollectionAsset, chooseCollectionQr,
   pauseTask, resumeTask, redownloadTask, deleteTasks,
   markTask, handleCliLine, loadConfig, changeDownloadDir,
-  setThemeMode, setAccentMode, chooseAccent, refreshSystemAccent, refreshMaxCache, windowAction,
+  setThemeMode, setAccentMode, setGuiLocale, chooseAccent, refreshSystemAccent, refreshMaxCache, windowAction,
   loadWebRemoteStatus, saveWebRemote, resetWebRemote, toggleWebRemote,
   loadQueue, clearQueue,
   init, dispose,

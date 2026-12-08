@@ -337,8 +337,69 @@ fn save_config(value: serde_json::Value) -> Result<(), String> {
     std::fs::write(path, format!("{text}\n")).map_err(|e| format!("保存配置失败：{e}"))
 }
 
+/// 读取实际可用的 FFmpeg 版本（优先 config.ffmpegPath，其次随包/系统 PATH）。
+#[tauri::command]
+fn ffmpeg_version() -> Result<String, String> {
+    let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
+    let cfg = read_config()?;
+    let configured = cfg.get("ffmpegPath").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let candidate = if configured.is_empty() {
+        "ffmpeg".to_string()
+    } else {
+        let p = Path::new(configured);
+        if p.is_absolute() {
+            configured.to_string()
+        } else {
+            let bundled = root.join(configured);
+            if bundled.is_file() {
+                bundled.to_string_lossy().into_owned()
+            } else {
+                configured.to_string()
+            }
+        }
+    };
+    let mut cmd = Command::new(&candidate);
+    cmd.arg("-version");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let output = cmd.output().map_err(|e| format!("读取 FFmpeg 版本失败：{e}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text.lines().next().unwrap_or("").trim().to_string())
+}
+
+/// GUI 专属配置（界面语言与外观偏好）单独存到 data/config.gui.json。
+#[tauri::command]
+fn read_gui_config() -> Result<serde_json::Value, String> {
+    let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
+    let path = root.join("data").join("config.gui.json");
+    if !path.is_file() {
+        return Ok(serde_json::json!({
+            "language": "auto",
+            "themeMode": "system",
+            "accentMode": "system",
+            "accentColor": "#0f6cbd",
+            "recentAccents": []
+        }));
+    }
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("读取 GUI 配置失败：{e}"))?;
+    serde_json::from_str(&text).map_err(|e| format!("解析 GUI 配置失败：{e}"))
+}
+
+#[tauri::command]
+fn save_gui_config(value: serde_json::Value) -> Result<(), String> {
+    let root = project_root().ok_or_else(|| "找不到项目根目录".to_string())?;
+    let dir = root.join("data");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建 data 目录失败：{e}"))?;
+    let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("config.gui.json"), format!("{text}\n"))
+        .map_err(|e| format!("保存 GUI 配置失败：{e}"))
+}
+
 /// 打开系统原生「选择文件夹」对话框，返回用户选中的目录；取消返回 None。
-/// GUI 的下载目录卡片与设置页共用它，选中后再由前端 save_config 落盘。
 #[tauri::command]
 fn choose_download_dir() -> Result<Option<String>, String> {
     Ok(rfd::FileDialog::new()
@@ -1849,6 +1910,9 @@ fn main() {
             shutdown_app,
             read_config,
             save_config,
+            ffmpeg_version,
+            read_gui_config,
+            save_gui_config,
             choose_download_dir,
             choose_image_file,
             max_download_cache_mb,

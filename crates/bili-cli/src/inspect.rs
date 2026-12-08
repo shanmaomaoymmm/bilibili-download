@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::api::BiliApi;
 use crate::resolver::{detect_kind, resolve, resolve_bvid, user_profile};
 use crate::types::{InspectItem, InspectItemDetail, InspectList, InspectVideo, PageInspection};
@@ -7,7 +8,7 @@ use serde_json::Value;
 
 pub fn cover_display(pic: &str) -> String {
     if pic.is_empty() {
-        return "(无封面)".into();
+        return tr("(无封面)").into();
     }
     let name = pic.rsplit('/').next().unwrap_or("cover").split('?').next().unwrap_or("cover");
     let mut h = 0u32;
@@ -72,7 +73,7 @@ pub async fn inspect(input: &str, api: &BiliApi, max_pages: Option<usize>, kind:
     if matches!(kind.as_str(), "user" | "season" | "series") {
         let refs = resolve(api, input, max_pages, &kind).await?;
         if refs.is_empty() {
-            return Err(anyhow!("没找到"));
+            return Err(anyhow!(tr("没找到")));
         }
         let items: Vec<InspectItem> = refs
             .iter()
@@ -101,9 +102,9 @@ pub async fn inspect(input: &str, api: &BiliApi, max_pages: Option<usize>, kind:
             .as_ref()
             .map(|c| c.name.clone())
             .unwrap_or_else(|| match kind.as_str() {
-                "user" => "用户投稿".into(),
-                "season" => "合集".into(),
-                _ => "系列".into(),
+                "user" => tr("用户投稿").into(),
+                "season" => tr("合集").into(),
+                _ => tr("系列").into(),
             });
         let mut list_owner = items[0].owner.clone();
         if !profile_name.is_empty() {
@@ -124,7 +125,7 @@ pub async fn inspect(input: &str, api: &BiliApi, max_pages: Option<usize>, kind:
         };
         return Ok(serde_json::to_value(result)?);
     }
-    Err(anyhow!("没找到"))
+    Err(anyhow!(tr("没找到")))
 }
 
 pub async fn inspect_items(api: &BiliApi, bvids: Vec<String>) -> Vec<InspectItemDetail> {

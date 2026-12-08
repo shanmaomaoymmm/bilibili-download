@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { QUALITY_OPTIONS, useAppState } from '../../composables/useAppState';
+import { t, tOptions } from '../../i18n';
 import CodecSort from '../CodecSort.vue';
 import FluentIcon from '../FluentIcon.vue';
 import FluentSelect from '../FluentSelect.vue';
@@ -11,9 +13,10 @@ const {
 } = useAppState();
 
 // 视频页按分 P 计数；列表页按勾选的视频数计数。
+const qualityOptions = computed(() => tOptions(QUALITY_OPTIONS));
 const isList = () => !!listInfo.value;
 const selectedCount = () => (isList() ? listSelected.value.size : effectiveSelected().length);
-const unitLabel = () => (isList() ? (listInfo.value?.source === 'user' ? '投稿' : '视频') : '个 P');
+const unitLabel = () => t(isList() ? (listInfo.value?.source === 'user' ? '投稿' : '视频') : '个 P');
 const handleStart = () => (isList() ? startListBatchDownload() : startBatchDownload());
 // 下载页只负责发起：按钮始终可点（多任务自动排队）；无选中时由 start* 提示「请选择视频」。
 </script>
@@ -22,34 +25,34 @@ const handleStart = () => (isList() ? startListBatchDownload() : startBatchDownl
   <div class="card batch-card">
     <div class="card-head">
       <div>
-        <h2 class="section-title">批量操作</h2>
-        <p class="section-sub tiny">拖动编码调整优先级</p>
+        <h2 class="section-title">{{ $t('批量操作') }}</h2>
+        <p class="section-sub tiny">{{ $t('拖动编码调整优先级') }}</p>
       </div>
     </div>
     <div class="batch-body">
-      <label class="input-label">清晰度</label>
-      <FluentSelect v-model="batchQuality" :options="QUALITY_OPTIONS" />
+      <label class="input-label">{{ $t('清晰度') }}</label>
+      <FluentSelect v-model="batchQuality" :options="qualityOptions" />
 
-      <label class="input-label">编码优先级</label>
+      <label class="input-label">{{ $t('编码优先级') }}</label>
       <CodecSort v-model="codecOrder" />
 
       <label class="toggle-line batch-force">
         <fluent-switch :checked.prop="force" @change="force = ($event.target as HTMLInputElement).checked"></fluent-switch>
-        <span>强制重新下载</span>
+        <span>{{ $t('强制重新下载') }}</span>
       </label>
 
       <div class="batch-actions">
         <fluent-button appearance="primary" @click="handleStart">
-          <FluentIcon slot="start" name="download" :size="16" /> 开始下载（{{ selectedCount() }} {{ unitLabel() }}）
+          <FluentIcon slot="start" name="download" :size="16" /> {{ $t('开始下载（{count} {unit}）', { count: selectedCount(), unit: unitLabel() }) }}
         </fluent-button>
       </div>
     </div>
 
     <!-- 并入批量卡片底部，使右栏只有一张卡片且与左栏卡片底边对齐；点击弹出系统文件夹选择框 -->
-    <button class="path-card path-block" type="button" title="点击更改下载目录" @click="changeDownloadDir">
+    <button class="path-card path-block" type="button" :title="$t('点击更改下载目录')" @click="changeDownloadDir">
       <FluentIcon name="folder" :size="20" />
       <div class="path-text">
-        <div class="tiny muted">下载目录 <span class="path-hint">（点击更改）</span></div>
+        <div class="tiny muted">{{ $t('下载目录') }}<span class="path-hint">{{ $t('（点击更改）') }}</span></div>
         <div class="tiny path-value">{{ downloadDir }}</div>
       </div>
       <FluentIcon class="path-chevron" name="chevron" :size="14" />

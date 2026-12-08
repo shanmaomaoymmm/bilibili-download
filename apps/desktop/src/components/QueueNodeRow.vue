@@ -2,6 +2,7 @@
 /** 任务队列树的一行：集合 / 视频 / 分 P 共用同一套布局，分 P 不渲染封面。 */
 import { computed } from 'vue';
 import { IS_WEB } from '../bridge';
+import { t } from '../i18n';
 import { useAppState } from '../composables/useAppState';
 import { useImageCache } from '../composables/useImageCache';
 import {
@@ -40,7 +41,7 @@ const dir = computed(() => props.node.task.dir || '');
 const badge = computed(() => badgeClass(props.node.status));
 const statusText = computed(() => statusLabel(props.node));
 const tag = computed(() => sourceTag(props.node.item)
-  || (props.node.kind === 'group' && props.node.collectionKind === 'user' ? 'UP 主' : ''));
+  || (props.node.kind === 'group' && props.node.collectionKind === 'user' ? t('UP 主') : ''));
 const showProgress = computed(() => props.node.status !== 'failed');
 // 集合根节点不提供「打开」：它聚合多个视频，没有唯一可打开的文件。
 const canOpenFile = computed(() => props.node.kind !== 'group'
@@ -70,13 +71,13 @@ function onRowClick(e: MouseEvent) {
         type="checkbox"
         :checked="selected"
         :indeterminate.prop="!!indeterminate"
-        :title="node.kind === 'group' ? '选中集合内全部视频' : '选中该视频'"
+        :title="node.kind === 'group' ? $t('选中集合内全部视频') : $t('选中该视频')"
         @change="emit('toggle-select', node.key)"
       />
       <button
         v-if="canExpand"
         class="expand-btn"
-        :title="expanded ? '收起' : '展开'"
+        :title="expanded ? $t('收起') : $t('展开')"
         @click="emit('toggle-expand', node.key)"
       >
         <FluentIcon name="chevron" :size="13" :class="{ open: expanded }" />
@@ -89,7 +90,7 @@ function onRowClick(e: MouseEvent) {
       <img
         v-if="node.cover"
         :src="coverSrc(node.cover)"
-        alt="封面"
+        :alt="$t('封面')"
         loading="lazy"
         decoding="async"
         referrerpolicy="no-referrer"
@@ -112,9 +113,9 @@ function onRowClick(e: MouseEvent) {
             <span class="video-owner">{{ node.owner }}</span>
             <span class="dot">·</span>
           </template>
-          <span>{{ node.videoCount }} 个视频</span>
+          <span>{{ $t('{count} 个视频', { count: node.videoCount }) }}</span>
           <span class="dot">·</span>
-          <span>{{ node.partCount }} 个分 P</span>
+          <span>{{ $t('{count} 个分 P', { count: node.partCount }) }}</span>
           <template v-if="tag">
             <span class="dot">·</span>
             <span class="source-tag">{{ tag }}</span>
@@ -132,7 +133,7 @@ function onRowClick(e: MouseEvent) {
           </template>
           <template v-if="node.partCount > 1">
             <span class="dot">·</span>
-            <span>{{ node.partCount }} 个分 P</span>
+            <span>{{ $t('{count} 个分 P', { count: node.partCount }) }}</span>
           </template>
           <template v-if="tag">
             <span class="dot">·</span>
@@ -148,7 +149,7 @@ function onRowClick(e: MouseEvent) {
       <template v-if="canOpenFile">
         <button
           class="action-btn"
-          :title="node.isImage ? '打开图片' : '打开视频'"
+          :title="node.isImage ? $t('打开图片') : $t('打开视频')"
           @click="openVideoFile(dir, node.relPath)"
         >
           <FluentIcon :name="node.isImage ? 'image' : 'play'" :size="16" />
@@ -158,7 +159,7 @@ function onRowClick(e: MouseEvent) {
         <button
           v-if="node.kind === 'group'"
           class="action-btn"
-          title="打开集合所在目录"
+          :title="$t('打开集合所在目录')"
           @click="showInFolder(dir, node.relPath)"
         >
           <FluentIcon name="folder" :size="16" />
@@ -166,7 +167,7 @@ function onRowClick(e: MouseEvent) {
         <button
           v-else
           class="action-btn"
-          :title="node.isImage ? '打开图片所在目录' : '打开视频所在目录'"
+          :title="node.isImage ? $t('打开图片所在目录') : $t('打开视频所在目录')"
           @click="showInFolder(dir, node.relPath)"
         >
           <FluentIcon name="folder" :size="16" />
@@ -176,7 +177,7 @@ function onRowClick(e: MouseEvent) {
         <button
           v-if="node.status === 'running' || node.status === 'queued'"
           class="action-btn"
-          title="暂停所属下载任务"
+          :title="$t('暂停所属下载任务')"
           @click="pauseTask(taskId)"
         >
           <FluentIcon name="pause" :size="16" />
@@ -184,7 +185,7 @@ function onRowClick(e: MouseEvent) {
         <button
           v-if="node.status === 'paused'"
           class="action-btn"
-          title="继续（断点续传）"
+          :title="$t('继续（断点续传）')"
           @click="resumeTask(taskId)"
         >
           <FluentIcon name="play" :size="16" />
@@ -192,12 +193,12 @@ function onRowClick(e: MouseEvent) {
         <button
           v-if="node.status !== 'running'"
           class="action-btn"
-          title="重新下载"
+          :title="$t('重新下载')"
           @click="redownloadTask(taskId)"
         >
           <FluentIcon name="redo" :size="16" />
         </button>
-        <button class="action-btn danger" title="删除所属下载任务" @click="askDelete([taskId], 1)">
+        <button class="action-btn danger" :title="$t('删除所属下载任务')" @click="askDelete([taskId], 1)">
           <FluentIcon name="delete" :size="16" />
         </button>
       </template>

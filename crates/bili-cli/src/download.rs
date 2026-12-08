@@ -1,3 +1,4 @@
+use crate::i18n::{tr, trf};
 use crate::api::{BiliApi, PlayUrlInfo, VideoInfo};
 use crate::auth::load_cookies;
 use crate::codec::{codecs_from_value, label as codec_label};
@@ -207,7 +208,7 @@ async fn download_stream(
             match download(opts).await {
                 Ok(stats) => {
                     if stats.resumed {
-                        reporter.success(format!("{}从断点续传完成: {}", if kind == "video" { "视频流" } else { "音频流" }, dest.file_name().and_then(|s| s.to_str()).unwrap_or("")));
+                        reporter.success(trf("{}从断点续传完成: {}", &[("__0", (if kind == "video" { tr("视频流") } else { tr("音频流") }).to_string()), ("__1", (dest.file_name().and_then(|s| s.to_str()).unwrap_or("")).to_string())]));
                     }
                     return Ok(total);
                 }
@@ -218,9 +219,9 @@ async fn download_stream(
             .unwrap()
             .is_match(&last_err);
         if !expired || round == 2 {
-            return Err(anyhow!("{}下载失败: {}", kind, &last_err[..last_err.len().min(200)]));
+            return Err(anyhow!(trf("{}下载失败: {}", &[("__0", (kind).to_string()), ("__1", (&last_err[..last_err.len().min(200)]).to_string())])));
         }
-        reporter.warn(format!("{}真实链接已失效，后台重新获取…", if kind == "video" { "视频流" } else { "音频流" }));
+        reporter.warn(trf("{}真实链接已失效，后台重新获取…", &[("__0", (if kind == "video" { tr("视频流") } else { tr("音频流") }).to_string())]));
         let fresh: PlayUrlInfo = api.play_url(bvid, cid, choice, codecs).await?;
         let next = if kind == "video" {
             collect_stream_urls(fresh.video_url, fresh.video_backups)
@@ -228,7 +229,7 @@ async fn download_stream(
             collect_stream_urls(fresh.audio_url, fresh.audio_backups)
         };
         if next.is_empty() {
-            return Err(anyhow!("{}重新获取的真实链接为空", kind));
+            return Err(anyhow!(trf("{}重新获取的真实链接为空", &[("__0", (kind).to_string())])));
         }
         let new_total = probe_size(api, &next[0], referer, cookie, fallback).await;
         if new_total > 0 && total > 0 && new_total.abs_diff(total) > std::cmp::max(4096, total / 100) {
@@ -239,7 +240,7 @@ async fn download_stream(
         }
         urls = next;
     }
-    Err(anyhow!("{}重试次数已用尽", kind))
+    Err(anyhow!(trf("{}重试次数已用尽", &[("__0", (kind).to_string())])))
 }
 
 async fn download_page(
@@ -295,7 +296,7 @@ async fn download_page(
             }
             save_states(&guard);
         }
-        reporter.success(format!("跳过已存在: {file_name}"));
+        reporter.success(trf("跳过已存在: {file_name}", &[("file_name", (file_name).to_string())]));
         done_event(reporter, completed, queue_len, &job.bvid, job.page, &file_name, "skipped");
         return "skipped";
     }
@@ -325,25 +326,19 @@ async fn download_page(
     let play = match api.play_url(&job.bvid, cid, &choice, &codecs).await {
         Ok(p) => p,
         Err(e) => {
-            reporter.error(format!("解析播放地址失败 {}: {e}", job.bvid));
+            reporter.error(trf("解析播放地址失败 {}: {e}", &[("e", (e).to_string()), ("__0", (job.bvid).to_string())]));
             return "failed";
         }
     };
     if let QualityChoice::Fixed(token) = &choice {
         if let Some(q) = main_qn(token) {
             if play.quality < q {
-                reporter.warn(format!("{} p{} 无片源，实际 {}", job.bvid, job.page, play.quality));
+                reporter.warn(trf("{} p{} 无片源，实际 {}", &[("__0", (job.bvid).to_string()), ("__1", (job.page).to_string()), ("__2", (play.quality).to_string())]));
             }
         }
     }
     if play.codec_fallback {
-        reporter.warn(format!(
-            "{} p{}: {} 在该档无片源，已回退 {}",
-            job.bvid,
-            job.page,
-            codec_label(codecs.first().map(String::as_str)),
-            codec_label(play.codec.as_deref())
-        ));
+        reporter.warn(trf("{} p{}: {} 在该档无片源，已回退 {}", &[("__0", (job.bvid).to_string()), ("__1", (job.page).to_string()), ("__2", (codec_label(codecs.first().map(String::as_str))).to_string()), ("__3", (codec_label(play.codec.as_deref())).to_string())]));
     }
     let duration = job.info.pages.iter().find(|p| p.page == job.page).map(|p| p.duration).unwrap_or(0);
     let has_audio = play.dash && play.audio_url.is_some();
@@ -362,13 +357,13 @@ async fn download_page(
 
     let video_urls = collect_stream_urls(play.video_url.clone(), play.video_backups.clone());
     if video_urls.is_empty() {
-        reporter.error("未获取到视频流地址");
+        reporter.error(tr("未获取到视频流地址"));
         return "failed";
     }
     let video_fallback = play.video_size.saturating_mul(duration) / 8;
     let video_total = Arc::new(AtomicU64::new(0));
     if stream_complete(&video_dest, 0) {
-        reporter.success("视频流已完成，直接复用");
+        reporter.success(tr("视频流已完成，直接复用"));
     } else {
         if has_audio {
             let stop = Arc::new(AtomicBool::new(false));
@@ -378,7 +373,7 @@ async fn download_page(
             match r {
                 Ok(n) => video_total.store(n, Ordering::Relaxed),
                 Err(e) => {
-                    reporter.error(format!("视频流失败: {e}"));
+                    reporter.error(trf("视频流失败: {e}", &[("e", (e).to_string())]));
                     return "failed";
                 }
             }
@@ -390,7 +385,7 @@ async fn download_page(
             match r {
                 Ok(n) => video_total.store(n, Ordering::Relaxed),
                 Err(e) => {
-                    reporter.error(format!("视频流失败: {e}"));
+                    reporter.error(trf("视频流失败: {e}", &[("e", (e).to_string())]));
                     return "failed";
                 }
             }
@@ -407,7 +402,7 @@ async fn download_page(
         let r = download_stream(api, cfg, reporter, urls, &audio_dest, &referer, &cookie, fallback, &job.bvid, cid, "audio", &choice, &codecs).await;
         stop.store(true, Ordering::Relaxed);
         if let Err(e) = r {
-            reporter.error(format!("音频流失败: {e}"));
+            reporter.error(trf("音频流失败: {e}", &[("e", (e).to_string())]));
             return "failed";
         }
         report(96, "audio");
@@ -420,7 +415,7 @@ async fn download_page(
             }
             save_states(&guard);
         }
-        reporter.info(format!("合成: {file_name}"));
+        reporter.info(trf("合成: {file_name}", &[("file_name", (file_name).to_string())]));
         report(98, "merge");
         let opts = MuxOptions {
             video: video_dest.to_string_lossy().to_string(),
@@ -432,20 +427,20 @@ async fn download_page(
         match result {
             Ok(Ok(r)) if r.ok => {}
             Ok(Ok(r)) => {
-                reporter.error(format!("音视频合成失败: {}", r.error.unwrap_or_default()));
+                reporter.error(trf("音视频合成失败: {}", &[("__0", (r.error.unwrap_or_default()).to_string())]));
                 return "failed";
             }
             Ok(Err(e)) => {
-                reporter.error(format!("音视频合成失败: {e}"));
+                reporter.error(trf("音视频合成失败: {e}", &[("e", (e).to_string())]));
                 return "failed";
             }
             Err(e) => {
-                reporter.error(format!("合成任务失败: {e}"));
+                reporter.error(trf("合成任务失败: {e}", &[("e", (e).to_string())]));
                 return "failed";
             }
         }
     } else if let Err(e) = std::fs::copy(&video_dest, &temp_target) {
-        reporter.error(format!("落盘失败: {e}"));
+        reporter.error(trf("落盘失败: {e}", &[("e", (e).to_string())]));
         return "failed";
     }
 
@@ -453,7 +448,7 @@ async fn download_page(
         let _ = std::fs::remove_file(&target);
     }
     if let Err(e) = std::fs::rename(&temp_target, &target) {
-        reporter.error(format!("重命名失败: {e}"));
+        reporter.error(trf("重命名失败: {e}", &[("e", (e).to_string())]));
         return "failed";
     }
     let _ = std::fs::remove_dir_all(&work);
@@ -540,7 +535,7 @@ pub async fn run_download(
     let _ = std::fs::create_dir_all(downdir);
     let selection: Option<Selection> = parse_selection(pages)?;
     if let Some(sel) = &selection {
-        reporter.info(format!("选择 -p {}", preview(sel)));
+        reporter.info(trf("选择 -p {}", &[("__0", (preview(sel)).to_string())]));
     }
 
     let active: Vec<VideoRef> = match &selection {
@@ -555,7 +550,7 @@ pub async fn run_download(
     };
 
     if dry_run {
-        reporter.info(format!("[dry-run] 选中 {} 个视频，目标根目录 {}", active.len(), downdir.display()));
+        reporter.info(trf("[dry-run] 选中 {} 个视频，目标根目录 {}", &[("__0", (active.len()).to_string()), ("__1", (downdir.display()).to_string())]));
         for r in &active {
             reporter.info(format!("  {} {}", r.bvid, r.title.clone().unwrap_or_default()));
         }
@@ -582,7 +577,7 @@ pub async fn run_download(
         let info = match api.video_info(&r.bvid).await {
             Ok(i) => i,
             Err(e) => {
-                reporter.error(format!("解析失败 {}: {e}", r.bvid));
+                reporter.error(trf("解析失败 {}: {e}", &[("e", (e).to_string()), ("__0", (r.bvid).to_string())]));
                 outcome.failed += 1;
                 continue;
             }
@@ -662,7 +657,7 @@ pub async fn run_download(
     reporter.plan(&plan);
 
     let concurrency = cfg.concurrency.max(1) as usize;
-    reporter.info(format!("开始下载 {} 个分 P，并发 {concurrency}", jobs.len()));
+    reporter.info(trf("开始下载 {} 个分 P，并发 {concurrency}", &[("concurrency", (concurrency).to_string()), ("__0", (jobs.len()).to_string())]));
     let cursor = Arc::new(AtomicU64::new(0));
     let completed = Arc::new(AtomicU64::new(0));
     let ok_count = Arc::new(AtomicU64::new(0));
@@ -712,9 +707,6 @@ pub async fn run_download(
     outcome.skipped = skipped_count.load(Ordering::Relaxed) as usize;
     outcome.failed = failed_count.load(Ordering::Relaxed) as usize;
     outcome.files = collect_mp4(downdir.as_ref(), downdir.as_ref());
-    reporter.success(format!(
-        "完成：成功 {}，跳过 {}，失败 {}，目录 {}",
-        outcome.ok, outcome.skipped, outcome.failed, downdir.display()
-    ));
+    reporter.success(trf("完成：成功 {}，跳过 {}，失败 {}，目录 {}", &[("__0", (outcome.ok).to_string()), ("__1", (outcome.skipped).to_string()), ("__2", (outcome.failed).to_string()), ("__3", (downdir.display()).to_string())]));
     Ok(outcome)
 }

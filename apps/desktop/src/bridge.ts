@@ -4,6 +4,7 @@
  * 桌面端继续走 Tauri invoke/event；浏览器打开 Rust CLI 的 Web 服务时，
  * 同一套业务命令映射到 /api/invoke，Tauri 事件映射到 SSE /api/events。
  */
+import { t } from './i18n';
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -78,7 +79,7 @@ function encodeBase64Url(buffer: ArrayBuffer): string {
 /** webauthn-rs 的 challenge 响应形如 { publicKey: {...} }，不能把外层直接传给 create()。 */
 function toCreationOptions(challenge: any): PublicKeyCredentialCreationOptions {
   const options = challenge?.publicKey;
-  if (!options) throw new Error('注册挑战缺少 publicKey');
+  if (!options) throw new Error(t('注册挑战缺少 publicKey'));
   options.challenge = decodeBase64Url(options.challenge);
   options.user.id = decodeBase64Url(options.user.id);
   if (Array.isArray(options.excludeCredentials)) {
@@ -92,7 +93,7 @@ function toCreationOptions(challenge: any): PublicKeyCredentialCreationOptions {
 
 function toRequestOptions(challenge: any): PublicKeyCredentialRequestOptions {
   const options = challenge?.publicKey;
-  if (!options) throw new Error('认证挑战缺少 publicKey');
+  if (!options) throw new Error(t('认证挑战缺少 publicKey'));
   options.challenge = decodeBase64Url(options.challenge);
   if (Array.isArray(options.allowCredentials)) {
     options.allowCredentials = options.allowCredentials.map((c: any) => ({
@@ -144,7 +145,7 @@ export async function webAuthnRegister(): Promise<WebAuthnCredential> {
   const credential = await navigator.credentials.create({
     publicKey: toCreationOptions(begin.challenge),
   });
-  if (!credential) throw new Error('未生成通行密钥');
+  if (!credential) throw new Error(t('未生成通行密钥'));
   const result = await readJson<{ id: string; label: string }>(
     await fetch('/api/webauthn/register/finish', {
       method: 'POST',
@@ -166,7 +167,7 @@ export async function webAuthnLogin(): Promise<void> {
   const credential = await navigator.credentials.get({
     publicKey: toRequestOptions(begin.challenge),
   });
-  if (!credential) throw new Error('未读取到通行密钥');
+  if (!credential) throw new Error(t('未读取到通行密钥'));
   await readJson(await fetch('/api/webauthn/login/finish', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

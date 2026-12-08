@@ -15,7 +15,7 @@ const showOwner = computed(() => !isUser.value && !!listInfo.value?.owner);
   <div v-if="listInfo" class="card info-card">
     <!-- UP 主：正方形头像；合集/系列：长方形封面 -->
     <div class="cover" :class="{ square: isUser }">
-      <img v-if="listInfo.cover" :src="coverSrc" alt="封面" referrerpolicy="no-referrer" />
+      <img v-if="listInfo.cover" :src="coverSrc" :alt="$t('封面')" referrerpolicy="no-referrer" />
       <FluentIcon
         v-else
         :name="isUser ? 'people' : listInfo.source === 'series' ? 'series' : 'collection'"
@@ -24,21 +24,21 @@ const showOwner = computed(() => !isUser.value && !!listInfo.value?.owner);
     </div>
     <div class="info-main">
       <h2>{{ listInfo.name }}</h2>
-      <div v-if="showOwner" class="owner tiny">UP 主：{{ listInfo.owner }}</div>
+      <div v-if="showOwner" class="owner tiny">{{ $t('UP 主：{owner}', { owner: listInfo.owner }) }}</div>
       <div class="tiny muted">
         <template v-if="isUser">
-          UP 主 · {{ listInfo.items.length }} 个投稿
+          {{ $t('UP 主 · {count} 个投稿', { count: listInfo.items.length }) }}
         </template>
         <template v-else-if="listInfo.source === 'series'">
-          视频列表 · {{ listInfo.items.length }} 个视频
+          {{ $t('视频列表 · {count} 个视频', { count: listInfo.items.length }) }}
         </template>
         <template v-else>
-          合集 · {{ listInfo.items.length }} 个视频
+          {{ $t('合集 · {count} 个视频', { count: listInfo.items.length }) }}
         </template>
       </div>
     </div>
     <button class="text-btn" :disabled="inspecting" @click="reparseCurrent">
-      {{ inspecting ? '解析中…' : '重新解析' }}
+      {{ inspecting ? $t('解析中…') : $t('重新解析') }}
     </button>
   </div>
 </template>

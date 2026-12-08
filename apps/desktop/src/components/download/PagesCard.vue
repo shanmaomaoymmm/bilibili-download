@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n';
 import { useAppState } from '../../composables/useAppState';
 import FluentIcon from '../FluentIcon.vue';
 import FluentSelect from '../FluentSelect.vue';
@@ -16,7 +17,7 @@ function qualityOpts(p: Page) {
 // 编码选项：首项「默认」= 跟随批量，其余为该分 P 探测出的可下载编码。
 function codecOpts(p: Page) {
   return [
-    { value: '', label: '默认' },
+    { value: '', label: t('默认') },
     ...codecOptionsFor(p).map((c) => ({ value: c, label: codecLabelFor(c) })),
   ];
 }
@@ -26,8 +27,8 @@ function codecOpts(p: Page) {
   <div v-if="videoInfo" class="card pages-card">
     <div class="card-head">
       <div>
-        <h2 class="section-title">分 P 列表</h2>
-        <p class="section-sub tiny">勾选要下载的分 P；默认全选，可点「全选」快速切换</p>
+        <h2 class="section-title">{{ $t('分 P 列表') }}</h2>
+        <p class="section-sub tiny">{{ $t('勾选要下载的分 P；默认全选，可点「全选」快速切换') }}</p>
       </div>
       <div class="head-actions">
         <label class="select-all">
@@ -35,9 +36,9 @@ function codecOpts(p: Page) {
             :checked.prop="isAllPagesSelected()"
             @change="toggleAllPages"
           />
-          <span>全选</span>
+          <span>{{ $t('全选') }}</span>
         </label>
-        <span class="badge">{{ effectiveSelected().length }} / {{ videoInfo.pages.length }} 选中</span>
+        <span class="badge">{{ $t('{selected} / {total} 选中', { selected: effectiveSelected().length, total: videoInfo.pages.length }) }}</span>
       </div>
     </div>
     <div class="pages-list">
@@ -64,8 +65,7 @@ function codecOpts(p: Page) {
               <FluentSelect v-model="pageCodec[p.page]" :options="codecOpts(p)" />
             </div>
             <fluent-button class="page-download" size="small" appearance="primary" @click="startPageDownload(p)">
-              <FluentIcon slot="start" name="download" :size="14" /> 下载
-            </fluent-button>
+              <FluentIcon slot="start" name="download" :size="14" />{{ $t('下载') }}</fluent-button>
           </div>
         </div>
       </div>

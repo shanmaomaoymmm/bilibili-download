@@ -8,6 +8,7 @@
 //!
 //! 视频是 CDN 直链 mp4，图片是 PNG，不需要 FFmpeg，复用 Reporter 的 plan/progress-item/item 事件接入队列。
 
+use crate::i18n::{tr, trf};
 use anyhow::{anyhow, Result};
 use futures::{stream, StreamExt};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -187,7 +188,7 @@ fn ids_from_text(input: &str) -> Option<(u64, u64)> {
 /// 供 `qr-decode` 内部命令调用，GUI 选图后先解出链接再发起解析。
 pub fn decode_qr(path: &Path) -> Result<String> {
     let img = image::open(path)
-        .map_err(|e| anyhow!("读取二维码图片失败：{e}"))?
+        .map_err(|e| anyhow!(trf("读取二维码图片失败：{e}", &[("e", (e).to_string())])))?
         .to_luma8();
     let mut prepared = rqrr::PreparedImage::prepare(img);
     let grids = prepared.detect_grids();
@@ -198,7 +199,7 @@ pub fn decode_qr(path: &Path) -> Result<String> {
             }
         }
     }
-    Err(anyhow!("图片中没有识别到二维码：{}", path.display()))
+    Err(anyhow!(trf("图片中没有识别到二维码：{}", &[("__0", (path.display()).to_string())])))
 }
 
 /// 解析分享链接：b23.tv 短链跟随跳转，最终 URL 上通常带 act_id/lottery_id。
@@ -214,7 +215,7 @@ async fn ids_from_url(input: &str) -> Result<(u64, u64)> {
     if let Some(ids) = ids_from_text(&text) {
         return Ok(ids);
     }
-    Err(anyhow!("分享链接中没有找到 act_id：{final_url}"))
+    Err(anyhow!(trf("分享链接中没有找到 act_id：{final_url}", &[("final_url", (final_url).to_string())])))
 }
 
 /// 只拿到 act_id 时：先试 act_id+1（B 站收藏集绝大多数如此），再用活动列表兜底。
@@ -250,14 +251,14 @@ async fn resolve_lottery_id(act_id: u64) -> Result<u64> {
             }
         }
     }
-    Err(anyhow!("无法根据 act_id={act_id} 找到 lottery_id，请在链接里提供完整参数"))
+    Err(anyhow!(trf("无法根据 act_id={act_id} 找到 lottery_id，请在链接里提供完整参数", &[("act_id", (act_id).to_string())])))
 }
 
 /// 支持 URL、二维码图片、`act_id:lottery_id` 三种输入。
 pub async fn resolve_ids(input: &str) -> Result<(u64, u64)> {
     let input = input.trim();
     if input.is_empty() {
-        return Err(anyhow!("请输入收藏集分享链接、二维码图片或 act_id:lottery_id"));
+        return Err(anyhow!(tr("请输入收藏集分享链接、二维码图片或 act_id:lottery_id")));
     }
     let path = PathBuf::from(input);
     if path.is_file() {
@@ -283,7 +284,7 @@ async fn resolve_text(input: &str) -> Result<(u64, u64)> {
         }
         return Ok((ids.0, resolve_lottery_id(ids.0).await?));
     }
-    Err(anyhow!("无法识别收藏集输入：{input}"))
+    Err(anyhow!(trf("无法识别收藏集输入：{input}", &[("input", (input).to_string())])))
 }
 
 fn push_asset(
@@ -316,15 +317,12 @@ pub async fn fetch_info(act_id: u64, lottery_id: u64) -> Result<CollectionInfo> 
     let url = format!("{DETAIL_API}?act_id={act_id}&lottery_id={lottery_id}&f_source=plat&from=picture&web_location=333.40208");
     let json = http.get(&url).headers(header_map()).send().await?.json::<Value>().await?;
     if json.get("code").and_then(Value::as_i64).unwrap_or(-1) != 0 {
-        return Err(anyhow!(
-            "收藏集接口返回错误：{}",
-            as_str(json.get("message"))
-        ));
+        return Err(anyhow!(trf("收藏集接口返回错误：{}", &[("__0", (as_str(json.get("message"))).to_string())])));
     }
-    let data = json.get("data").ok_or_else(|| anyhow!("收藏集详情为空"))?;
+    let data = json.get("data").ok_or_else(|| anyhow!(tr("收藏集详情为空")))?;
     let name = as_str(data.get("name"));
     if name.is_empty() {
-        return Err(anyhow!("收藏集不存在或已下架（act_id={act_id}, lottery_id={lottery_id}）"));
+        return Err(anyhow!(trf("收藏集不存在或已下架（act_id={act_id}, lottery_id={lottery_id}）", &[("act_id", (act_id).to_string()), ("lottery_id", (lottery_id).to_string())])));
     }
 
     let mut assets = Vec::new();
@@ -535,7 +533,7 @@ pub async fn download(
         selected.truncate(n);
     }
     if selected.is_empty() {
-        return Err(anyhow!("收藏集「{}」没有可下载的资产", info.name));
+        return Err(anyhow!(trf("收藏集「{}」没有可下载的资产", &[("__0", (info.name).to_string())])));
     }
 
     let activity_dir = safe_name(&info.name);
@@ -560,7 +558,7 @@ pub async fn download(
             pic: if asset.pic.is_empty() { info.cover.clone() } else { asset.pic.clone() },
             file: file.clone(),
             rel_path: rel_path.clone(),
-            owner: "装扮收藏集".into(),
+            owner: tr("装扮收藏集").into(),
             source: "collection".into(),
             collection_name: info.name.clone(),
             collection_kind: "collection".into(),
@@ -591,7 +589,7 @@ pub async fn download(
                 let status = match result {
                     Ok(s) => s,
                     Err(e) => {
-                        reporter.error(format!("{} 下载失败：{e}", asset.name));
+                        reporter.error(trf("{} 下载失败：{e}", &[("e", (e).to_string()), ("__0", (asset.name).to_string())]));
                         "failed"
                     }
                 };

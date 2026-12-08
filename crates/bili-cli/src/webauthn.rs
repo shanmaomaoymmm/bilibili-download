@@ -3,6 +3,7 @@
 //! 凭据独立存于 `data/webauthn.json`，CLI、Web 与 Tauri 三端共用，
 //! 因此 `bili-dl webauthn revoke` 与桌面设置页可撤销任意已注册令牌。
 
+use crate::i18n::tr;
 use crate::paths::{ensure_layout, webauthn_file};
 use anyhow::{anyhow, Result};
 use axum::http::HeaderMap;
@@ -65,7 +66,7 @@ pub fn revoke_credential(prefix: &str) -> Result<StoredCredential> {
         .credentials
         .iter()
         .position(|c| c.id.starts_with(prefix))
-        .ok_or_else(|| anyhow!("未找到匹配的 WebAuthn 凭据"))?;
+        .ok_or_else(|| anyhow!(tr("未找到匹配的 WebAuthn 凭据")))?;
     let removed = store.credentials.remove(pos);
     save_store(&store)?;
     Ok(removed)
@@ -122,12 +123,12 @@ pub fn webauthn_for_request(headers: &HeaderMap) -> Result<Webauthn> {
     let host = headers
         .get(axum::http::header::HOST)
         .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| anyhow!("缺少 Host 请求头"))?;
+        .ok_or_else(|| anyhow!(tr("缺少 Host 请求头")))?;
     let rp_id = host
         .split(':')
         .next()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow!("无法从 Host 推导 rpId"))?;
+        .ok_or_else(|| anyhow!(tr("无法从 Host 推导 rpId")))?;
 
     // 反向代理场景可通过 X-Forwarded-Proto 声明外部协议，默认 http。
     let scheme = headers

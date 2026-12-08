@@ -1,3 +1,4 @@
+use crate::i18n::{tr, trf};
 use anyhow::{anyhow, Result};
 
 pub const TOKENS: [&str; 6] = ["360", "480", "720", "1080", "1080+", "4k"];
@@ -35,7 +36,7 @@ pub fn parse_quality(input: Option<&str>) -> Result<QualityChoice> {
         }
         return Ok(QualityChoice::Fixed("4k".into()));
     }
-    Err(anyhow!("无效清晰度 \"{}\"，可选：{}（不填=自动最高）", input.unwrap_or(""), TOKENS.join(" / ")))
+    Err(anyhow!(trf("无效清晰度 \"{}\"，可选：{}（不填=自动最高）", &[("__0", (input.unwrap_or("")).to_string()), ("__1", (TOKENS.join(" / ")).to_string())])))
 }
 
 pub fn quality_from_value(value: &serde_json::Value) -> Result<QualityChoice> {
@@ -78,7 +79,7 @@ pub fn token_from_qn(qn: u64) -> Option<&'static str> {
 
 pub fn label(choice: &QualityChoice) -> String {
     match choice {
-        QualityChoice::Auto => "自动最高".into(),
+        QualityChoice::Auto => tr("自动最高").into(),
         QualityChoice::Fixed(t) => match t.as_str() {
             "360" => "360P",
             "480" => "480P",

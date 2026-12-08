@@ -1,3 +1,4 @@
+use crate::i18n::trf;
 use crate::types::CookieJar;
 use anyhow::{anyhow, Result};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, COOKIE, REFERER, USER_AGENT};
@@ -94,7 +95,7 @@ impl Http {
                 }
             }
         }
-        Err(anyhow!("请求失败: {last}"))
+        Err(anyhow!(trf("请求失败: {last}", &[("last", (last).to_string())])))
     }
 
     /// 返回 B 站 JSON 包，风控码自动退避重试。
@@ -111,7 +112,7 @@ impl Http {
                 return Err(anyhow!("HTTP {status}: {}", &text[..text.len().min(200)]));
             }
             let parsed: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|_| anyhow!("非 JSON 响应: {}", &text[..text.len().min(200)]))?;
+                .map_err(|_| anyhow!(trf("非 JSON 响应: {}", &[("__0", (&text[..text.len().min(200)]).to_string())])))?;
             let code = parsed.get("code").and_then(|v| v.as_i64()).unwrap_or(0);
             if matches!(code, -412 | -352 | -403 | -509) && attempt < 3 {
                 last = parsed;

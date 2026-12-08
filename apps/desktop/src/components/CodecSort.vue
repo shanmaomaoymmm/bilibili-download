@@ -201,7 +201,7 @@ onBeforeUnmount(() => {
           [markerClass(c)]: true,
         }"
         tabindex="0"
-        :aria-label="`${c.toUpperCase()} 编码，左右方向键调整优先级`"
+        :aria-label="$t('{value} 编码，左右方向键调整优先级', { value: c.toUpperCase() })"
         @pointerdown="beginCodecDrag(c, $event)"
         @pointermove="moveCodecDrag"
         @pointerup="endCodecDrag"

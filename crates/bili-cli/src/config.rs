@@ -1,3 +1,4 @@
+use crate::i18n::{tr, trf};
 use crate::paths::{config_file, ensure_layout};
 use crate::types::Config;
 use anyhow::{anyhow, Result};
@@ -15,7 +16,7 @@ const KNOWN_KEYS: &[&str] = &[
     "downloadDir", "namingTemplate", "multiPageDirTemplate", "collectionDirTemplate",
     "concurrency", "quality", "codec", "downloadCacheMB", "allPages",
     "autoQualityFallback", "ffmpegPath", "webRemote", "webPort", "webUsername",
-    "webPasswordHash",
+    "webPasswordHash", "language",
 ];
 
 /// 生成 `salt$sha256(salt:password)`，不落明文密码。
@@ -117,7 +118,10 @@ pub fn load_config() -> Result<Config> {
         if let Some(v) = value.get("webPasswordHash").and_then(|v| v.as_str()) {
             cfg.web_password_hash = v.into();
         }
-        // GUI 外观偏好等未知字段原样保留，避免 CLI 写回配置时把它们抹掉。
+        if let Some(v) = value.get("language").and_then(|v| v.as_str()) {
+            cfg.language = v.into();
+        }
+        // 其它未知字段原样保留，避免 CLI 写回配置时把外部偏好抹掉。
         let mut extra = BTreeMap::new();
         if let Value::Object(map) = value {
             for (k, v) in map {
@@ -142,10 +146,10 @@ pub fn save_config(cfg: &Config) -> Result<()> {
 /// Web 首次设置、Web 设置页与 Tauri 设置页共用，避免三处规则漂移。
 pub fn validate_password(password: &str) -> Result<(), String> {
     if password.chars().count() < 6 {
-        return Err("密码至少 6 位，且不能全是数字".to_string());
+        return Err(tr("密码至少 6 位，且不能全是数字").to_string());
     }
     if !password.chars().any(|c| !c.is_numeric()) {
-        return Err("密码不能全是数字".to_string());
+        return Err(tr("密码不能全是数字").to_string());
     }
     Ok(())
 }
@@ -157,7 +161,7 @@ pub fn set_config(key: &str, values: &[String]) -> Result<Config> {
         "concurrency" => {
             let n: i64 = first.parse()?;
             if n < 1 {
-                return Err(anyhow!("并发数必须是正整数"));
+                return Err(anyhow!(tr("并发数必须是正整数")));
             }
             cfg.concurrency = n;
         }
@@ -181,7 +185,7 @@ pub fn set_config(key: &str, values: &[String]) -> Result<Config> {
         "webPort" => cfg.web_port = first.parse::<u16>().unwrap_or(DEFAULT_WEB_PORT),
         "webUsername" => {
             if first.trim().is_empty() {
-                return Err(anyhow!("远程用户名不能为空"));
+                return Err(anyhow!(tr("远程用户名不能为空")));
             }
             cfg.web_username = first.into();
         }
@@ -191,7 +195,14 @@ pub fn set_config(key: &str, values: &[String]) -> Result<Config> {
             }
             cfg.web_password_hash = hash_password(first);
         }
-        _ => return Err(anyhow!("未知配置项: {key}")),
+        "language" => {
+            let value = first.to_ascii_lowercase();
+            cfg.language = match value.as_str() {
+                "auto" | "zh" | "zh-cn" | "en" => value,
+                _ => "auto".into(),
+            };
+        }
+        _ => return Err(anyhow!(trf("未知配置项: {key}", &[("key", (key).to_string())]))),
     }
     save_config(&cfg)?;
     Ok(cfg)

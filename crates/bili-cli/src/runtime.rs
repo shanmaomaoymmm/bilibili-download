@@ -3,6 +3,7 @@
 //! 桌面 Tauri 走独立子进程，鸿蒙端走 NAPI 在 App 进程内调用同一个 `run_with_args`，
 //! 两边共用完全相同的解析、下载、登录与错误语义。
 
+use crate::i18n::{tr, trf};
 use anyhow::{anyhow, Result};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
@@ -94,7 +95,7 @@ fn apply_overrides(mut cfg: Config, cli: &Cli) -> Result<Config> {
     }
     if let Some(n) = cli.concurrency {
         if n < 1 {
-            return Err(anyhow!("并发数必须是正整数"));
+            return Err(anyhow!(tr("并发数必须是正整数")));
         }
         cfg.concurrency = n;
     }
@@ -116,7 +117,7 @@ fn apply_overrides(mut cfg: Config, cli: &Cli) -> Result<Config> {
     parse_quality(Some(&value_as_text(&cfg.quality)))?;
     codecs_from_value(&cfg.codec)?;
     if cfg.concurrency < 1 {
-        return Err(anyhow!("并发数必须是正整数"));
+        return Err(anyhow!(tr("并发数必须是正整数")));
     }
     Ok(cfg)
 }
@@ -125,8 +126,22 @@ fn value_as_text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Number(n) => n.to_string(),
-        _ => "0".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Array(items) => items
+            .iter()
+            .map(value_as_text)
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => serde_json::to_string(v).unwrap_or_default(),
+        Value::Null => String::new(),
     }
+}
+
+fn config_value_as_text(cfg: &Value, key: &str) -> String {
+    if key == "webPassword" {
+        return "******".into();
+    }
+    cfg.get(key).map(value_as_text).unwrap_or_default()
 }
 
 async fn handle_auth(action: &str, arg: Option<&str>, reporter: &Reporter) -> Result<()> {
@@ -145,7 +160,7 @@ async fn handle_auth(action: &str, arg: Option<&str>, reporter: &Reporter) -> Re
             }));
         }
         "qr-poll" => {
-            let key = arg.ok_or_else(|| anyhow!("缺少二维码 key：auth qr-poll <key>"))?;
+            let key = arg.ok_or_else(|| anyhow!(tr("缺少二维码 key：auth qr-poll <key>")))?;
             let (status, state) = poll_qr_login(key).await?;
             let mut payload = json!({ "type": "auth-poll", "status": status });
             if let Some(s) = state {
@@ -156,9 +171,9 @@ async fn handle_auth(action: &str, arg: Option<&str>, reporter: &Reporter) -> Re
         "logout" => {
             clear_cookies();
             reporter.data(json!({ "type": "auth-logout", "state": { "isLogin": false } }));
-            reporter.success("已退出登录，本地 Cookie 已清除");
+            reporter.success(tr("已退出登录，本地 Cookie 已清除"));
         }
-        _ => return Err(anyhow!("未知 auth 操作：{action}")),
+        _ => return Err(anyhow!(trf("未知 auth 操作：{action}", &[("action", (action).to_string())]))),
     }
     Ok(())
 }
@@ -176,6 +191,10 @@ pub async fn run_with_args(
         .collect::<Vec<String>>();
     let cli = Cli::parse_from(raw_args);
 
+    // CLI 语言只支持中英：默认 auto 跟随系统，值持久化在 config.json。
+    let base_cfg = load_config()?;
+    crate::i18n::init(&base_cfg.language);
+
     if cli.serve {
         return crate::web::serve(cli.port).await;
     }
@@ -183,19 +202,21 @@ pub async fn run_with_args(
     let command = cli
         .command
         .as_ref()
-        .ok_or_else(|| anyhow!("请提供子命令，或使用 -s 启动 Web 远程服务"))?;
+        .ok_or_else(|| anyhow!(tr("请提供子命令，或使用 -s 启动 Web 远程服务")))?;
     let reporter = match sink {
         Some(s) => Reporter::with_sink(cli.json, s),
         None => Reporter::new(cli.json),
     };
-    let cfg = apply_overrides(load_config()?, &cli)?;
+    let cfg = apply_overrides(base_cfg, &cli)?;
     let api = BiliApi::new(load_cookies())?;
 
     match command {
         Commands::Config { key, values } => {
             if let Some(key) = key {
                 let updated = set_config(key, values)?;
-                reporter.success(format!("已设置 {key} = {}", value_as_text(&serde_json::to_value(&updated)?)));
+                let updated_value = serde_json::to_value(&updated)?;
+                let shown = config_value_as_text(&updated_value, key);
+                reporter.success(trf("已设置 {key} = {}", &[("key", (key).to_string()), ("__0", shown)]));
             } else {
                 reporter.info(config_json(&cfg)?);
             }
@@ -215,7 +236,7 @@ pub async fn run_with_args(
                     if cli.json {
                         reporter.emit(json!({ "type": "webauthn-list", "credentials": items }));
                     } else if items.is_empty() {
-                        reporter.info("尚未注册通行密钥");
+                        reporter.info(tr("尚未注册通行密钥"));
                     } else {
                         for c in &list {
                             reporter.info(format!("{}  {}  ({})", &c.id[..c.id.len().min(16)], c.label, c.created_at));
@@ -223,15 +244,15 @@ pub async fn run_with_args(
                     }
                 }
                 "revoke" => {
-                    let prefix = arg.as_deref().ok_or_else(|| anyhow!("用法：webauthn revoke <id前缀>"))?;
+                    let prefix = arg.as_deref().ok_or_else(|| anyhow!(tr("用法：webauthn revoke <id前缀>")))?;
                     let removed = crate::webauthn::revoke_credential(prefix)?;
                     if cli.json {
                         reporter.emit(json!({ "type": "webauthn-revoked", "id": removed.id }));
                     } else {
-                        reporter.success(format!("已撤销通行密钥：{}", removed.id));
+                        reporter.success(trf("已撤销通行密钥：{}", &[("__0", (removed.id).to_string())]));
                     }
                 }
-                _ => return Err(anyhow!("用法：webauthn list | webauthn revoke <id前缀>")),
+                _ => return Err(anyhow!(tr("用法：webauthn list | webauthn revoke <id前缀>"))),
             }
         }
         Commands::WebRemote { action } => {
@@ -242,10 +263,10 @@ pub async fn run_with_args(
                     if cli.json {
                         reporter.emit(json!({ "type": "web-remote-reset", "credentialsRemoved": removed }));
                     } else {
-                        reporter.success(format!("已重置 Web 远程账户，清除 {removed} 个通行密钥"));
+                        reporter.success(trf("已重置 Web 远程账户，清除 {removed} 个通行密钥", &[("removed", (removed).to_string())]));
                     }
                 }
-                _ => return Err(anyhow!("用法：web-remote reset")),
+                _ => return Err(anyhow!(tr("用法：web-remote reset"))),
             }
         }
         Commands::Cover { url, dest } => {
@@ -256,7 +277,7 @@ pub async fn run_with_args(
             ];
             let (_, _, bytes) = http.get_bytes(url, &crate::http::header_pairs_owned(&headers)).await?;
             if bytes.len() < 64 {
-                return Err(anyhow!("封面图过小"));
+                return Err(anyhow!(tr("封面图过小")));
             }
             if let Some(parent) = std::path::Path::new(dest).parent() {
                 std::fs::create_dir_all(parent)?;
@@ -303,14 +324,14 @@ pub async fn run_with_args(
                 _ => "series",
             };
             if targets.is_empty() {
-                return Err(anyhow!("请提供输入: {command} <目标>"));
+                return Err(anyhow!(trf("请提供输入: {command} <目标>", &[("command", (command).to_string())])));
             }
             if !cli.dry_run {
                 let _ = authenticate(&reporter, cli.guest, true).await?;
             }
             let mut refs = Vec::new();
             for input in targets {
-                reporter.info(format!("解析 {command}: {input}"));
+                reporter.info(trf("解析 {command}: {input}", &[("command", (command).to_string()), ("input", (input).to_string())]));
                 let kind = if cli.kind.is_some() {
                     cli.kind.as_deref().unwrap()
                 } else {
@@ -319,7 +340,7 @@ pub async fn run_with_args(
                 refs.extend(resolve(&api, input, cli.max_pages, kind).await?);
             }
             if refs.is_empty() {
-                return Err(anyhow!("没有解析到任何视频"));
+                return Err(anyhow!(tr("没有解析到任何视频")));
             }
             let dir = resolve_path(&cfg.download_dir);
             let outcome = run_download(
@@ -342,26 +363,19 @@ pub async fn run_with_args(
         }
         Commands::Collection { targets, assets, limit } => {
             if targets.is_empty() {
-                return Err(anyhow!("请提供输入: collection <分享链接|二维码图片|act_id:lottery_id>"));
+                return Err(anyhow!(tr("请提供输入: collection <分享链接|二维码图片|act_id:lottery_id>")));
             }
             let dir = resolve_path(&cfg.download_dir);
             let mut files = Vec::new();
             for input in targets {
-                reporter.info(format!("解析装扮收藏集: {input}"));
+                reporter.info(trf("解析装扮收藏集: {input}", &[("input", (input).to_string())]));
                 let info = crate::collection::inspect(input).await?;
-                reporter.info(format!(
-                    "收藏集「{}」：{} 个可下载资产",
-                    info.name,
-                    info.assets.len()
-                ));
+                reporter.info(trf("收藏集「{}」：{} 个可下载资产", &[("__0", (info.name).to_string()), ("__1", (info.assets.len()).to_string())]));
                 let outcome = crate::collection::download(
                     &info, assets, *limit, &cfg, &reporter, &dir, cli.force, cli.dry_run,
                 )
                 .await?;
-                reporter.info(format!(
-                    "完成：{} 个下载，{} 个跳过，{} 个失败",
-                    outcome.ok, outcome.skipped, outcome.failed
-                ));
+                reporter.info(trf("完成：{} 个下载，{} 个跳过，{} 个失败", &[("__0", (outcome.ok).to_string()), ("__1", (outcome.skipped).to_string()), ("__2", (outcome.failed).to_string())]));
                 files.extend(outcome.files);
             }
             reporter.data(json!({

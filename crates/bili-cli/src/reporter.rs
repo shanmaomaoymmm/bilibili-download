@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::types::{DownloadItemEvent, DownloadPlanItem, DownloadProgressEvent};
 use serde_json::{json, Value};
 use std::io::{self, Write};
@@ -146,7 +147,7 @@ impl Reporter {
             self.emit(json!({ "type": "ask", "question": question, "options": options }));
             return options
                 .iter()
-                .position(|o| o.contains("游客"))
+                .position(|o| o.contains(&tr("游客")))
                 .map(|i| i + 1)
                 .unwrap_or(options.len());
         }
@@ -154,7 +155,7 @@ impl Reporter {
         for (i, option) in options.iter().enumerate() {
             println!("  [{}] {option}", i + 1);
         }
-        print!("请选择: ");
+        print!("{}", tr("请选择: "));
         let _ = io::stdout().flush();
         let mut line = String::new();
         let _ = io::stdin().read_line(&mut line);

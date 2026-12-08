@@ -5,6 +5,7 @@ import { IS_WEB } from '../bridge';
 import { APP_NAME, NAV_ITEMS } from '../constants';
 import { useAppState } from '../composables/useAppState';
 import { useImageCache } from '../composables/useImageCache';
+import { tOptions } from '../i18n';
 import FluentIcon from './FluentIcon.vue';
 import FluentEmoji from './FluentEmoji.vue';
 
@@ -12,6 +13,7 @@ const { nav, activeCount, user, openUserSpace } = useAppState();
 const { imageSrc } = useImageCache();
 // 头像走本地缓存，避免 Win7 内置 WebView2 109 直接请求 B 站 CDN 时加载失败。
 const avatarSrc = computed(() => (user.value.isLogin && user.value.face ? imageSrc(user.value.face) : ''));
+const navItems = computed(() => tOptions(NAV_ITEMS));
 
 /** 仅 Web 模式传入：桌面端作为侧栏底部导航项，手机端收进顶栏图标。 */
 defineProps<{ webLogoutAction?: () => void }>();
@@ -24,18 +26,18 @@ defineProps<{ webLogoutAction?: () => void }>();
       <strong>{{ APP_NAME }}</strong>
     </div>
     <nav class="nav-pane card">
-      <button class="nav-user" :title="user.isLogin ? '打开 B 站个人主页' : '扫码登录'" @click="openUserSpace">
+      <button class="nav-user" :title="user.isLogin ? $t('打开 B 站个人主页') : $t('扫码登录')" @click="openUserSpace">
         <div class="avatar">
-          <img v-if="user.isLogin && user.face" :src="avatarSrc" alt="头像" referrerpolicy="no-referrer" />
+          <img v-if="user.isLogin && user.face" :src="avatarSrc" :alt="$t('头像')" referrerpolicy="no-referrer" />
           <FluentIcon v-else name="people" :size="22" />
         </div>
         <div class="nav-user-text">
-          <strong>{{ user.isLogin ? user.uname || '已登录' : '登录' }}</strong>
-          <span class="tiny muted">{{ user.isLogin ? '查看个人主页' : '扫码登录 B 站' }}</span>
+          <strong>{{ user.isLogin ? user.uname || $t('已登录') : $t('登录') }}</strong>
+          <span class="tiny muted">{{ user.isLogin ? $t('查看个人主页') : $t('扫码登录 B 站') }}</span>
         </div>
       </button>
       <button
-        v-for="item in NAV_ITEMS"
+        v-for="item in navItems"
         :key="item.key"
         class="nav-item"
         :class="{ active: nav === item.key }"
@@ -50,12 +52,12 @@ defineProps<{ webLogoutAction?: () => void }>();
         v-if="webLogoutAction"
         class="nav-item nav-logout"
         type="button"
-        title="退出 Web 登录（不影响 B 站登录）"
-        aria-label="退出 Web 登录"
+        :title="$t('退出 Web 登录（不影响 B 站登录）')"
+        :aria-label="$t('退出 Web 登录')"
         @click="webLogoutAction()"
       >
         <FluentEmoji name="logout" :size="22" />
-        <span class="nav-logout-label">退出登录</span>
+        <span class="nav-logout-label">{{ $t('退出登录') }}</span>
       </button>
     </nav>
   </div>

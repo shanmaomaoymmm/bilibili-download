@@ -101,25 +101,20 @@ function batchRedownload() {
   <section class="page queue-page">
     <div class="page-head">
       <div>
-        <h1>任务队列</h1>
-        <p class="section-sub">集合与多 P 视频按层级折叠展示，展开可查看每个视频及其分 P 的实时状态。</p>
+        <h1>{{ $t('任务队列') }}</h1>
+        <p class="section-sub">{{ $t('集合与多 P 视频按层级折叠展示，展开可查看每个视频及其分 P 的实时状态。') }}</p>
       </div>
       <div class="head-actions">
-        <fluent-button :disabled.prop="!canPause" title="暂停勾选视频所属的下载任务" @click="batchPause">
-          <FluentIcon slot="start" name="pause" :size="15" /> 暂停
-        </fluent-button>
-        <fluent-button :disabled.prop="!canResume" title="继续勾选视频所属的下载任务（断点续传）" @click="batchResume">
-          <FluentIcon slot="start" name="play" :size="15" /> 继续
-        </fluent-button>
-        <fluent-button :disabled.prop="!canRedownload" title="重新下载勾选视频" @click="batchRedownload">
-          <FluentIcon slot="start" name="redo" :size="15" /> 重新下载
-        </fluent-button>
-        <fluent-button :disabled.prop="!selectedVideos.length" title="删除勾选视频" @click="askDelete(selectedTaskIds, selectedVideos.length)">
-          <FluentIcon slot="start" name="delete" :size="15" /> 删除
-        </fluent-button>
-        <fluent-button title="清空已完成/失败任务" @click="clearQueue">
-          <FluentIcon slot="start" name="refresh" :size="15" /> 清空队列
-        </fluent-button>
+        <fluent-button :disabled.prop="!canPause" :title="$t('暂停勾选视频所属的下载任务')" @click="batchPause">
+          <FluentIcon slot="start" name="pause" :size="15" />{{ $t('暂停') }}</fluent-button>
+        <fluent-button :disabled.prop="!canResume" :title="$t('继续勾选视频所属的下载任务（断点续传）')" @click="batchResume">
+          <FluentIcon slot="start" name="play" :size="15" />{{ $t('继续') }}</fluent-button>
+        <fluent-button :disabled.prop="!canRedownload" :title="$t('重新下载勾选视频')" @click="batchRedownload">
+          <FluentIcon slot="start" name="redo" :size="15" />{{ $t('重新下载') }}</fluent-button>
+        <fluent-button :disabled.prop="!selectedVideos.length" :title="$t('删除勾选视频')" @click="askDelete(selectedTaskIds, selectedVideos.length)">
+          <FluentIcon slot="start" name="delete" :size="15" />{{ $t('删除') }}</fluent-button>
+        <fluent-button :title="$t('清空已完成/失败任务')" @click="clearQueue">
+          <FluentIcon slot="start" name="refresh" :size="15" />{{ $t('清空队列') }}</fluent-button>
       </div>
     </div>
 
@@ -127,9 +122,9 @@ function batchRedownload() {
       <div class="list-toolbar">
         <label class="select-all">
           <input type="checkbox" :checked="allSelected" @change="toggleAll" />
-          <span class="tiny muted">全选（{{ selectedVideos.length }}/{{ allVideos.length }} 个视频）</span>
+          <span class="tiny muted">{{ $t('全选（{selected}/{total} 个视频）', { selected: selectedVideos.length, total: allVideos.length }) }}</span>
         </label>
-        <span class="tiny muted batch-hint">暂停 / 继续作用于同一批下载任务</span>
+        <span class="tiny muted batch-hint">{{ $t('暂停 / 继续作用于同一批下载任务') }}</span>
       </div>
 
       <div class="queue-scroll">
@@ -192,7 +187,7 @@ function batchRedownload() {
           </div>
         </template>
 
-        <div v-if="!nodes.length" class="empty-state muted">队列为空，去「下载」页添加任务吧。</div>
+        <div v-if="!nodes.length" class="empty-state muted">{{ $t('队列为空，去「下载」页添加任务吧。') }}</div>
       </div>
     </div>
 

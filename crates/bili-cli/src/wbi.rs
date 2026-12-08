@@ -1,3 +1,4 @@
+use crate::i18n::trf;
 use anyhow::{anyhow, Result};
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,7 +20,7 @@ pub fn get_mixin_key(img_key: &str, sub_key: &str) -> Result<String> {
     let raw = format!("{img_key}{sub_key}");
     let chars: Vec<char> = raw.chars().collect();
     if chars.len() < 64 {
-        return Err(anyhow!("WBI key 长度不足: {} < 64", chars.len()));
+        return Err(anyhow!(trf("WBI key 长度不足: {} < 64", &[("__0", (chars.len()).to_string())])));
     }
     let key: String = MIXIN_KEY_ENC_TAB
         .iter()

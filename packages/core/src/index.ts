@@ -119,6 +119,7 @@ export async function run(
         else if (key === 'collectionDirTemplate') patch.collectionDirTemplate = value;
         else if (key === 'allPages') patch.allPages = value === 'true';
         else if (key === 'ffmpegPath') patch.ffmpegPath = value;
+        else if (key === 'language') patch.language = ['auto', 'zh-CN', 'en'].includes(value) ? value as Config['language'] : 'auto';
         else throw new Error(`未知配置项: ${key}`);
         cfg = saveConfig(patch);
         reporter.log(`已设置 ${key} = ${(cfg as any)[key]}`, 'success');

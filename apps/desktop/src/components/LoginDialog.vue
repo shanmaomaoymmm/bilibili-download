@@ -14,28 +14,28 @@ const qrInvalid = computed(() => qr.value.status === 'expired' || qr.value.statu
     <div v-if="loginDialogOpen" class="login-overlay" @click.self="closeLoginDialog">
       <div class="card login-dialog">
         <div class="dialog-head">
-          <h2 class="section-title">扫码登录 B 站</h2>
-          <fluent-button class="dialog-close" size="small" appearance="subtle" icon-only title="关闭" @click="closeLoginDialog">
+          <h2 class="section-title">{{ $t('扫码登录 B 站') }}</h2>
+          <fluent-button class="dialog-close" size="small" appearance="subtle" icon-only :title="$t('关闭')" @click="closeLoginDialog">
             <FluentIcon name="close" :size="14" />
           </fluent-button>
         </div>
 
         <div class="qr-wrap" :class="{ 'is-invalid': qrInvalid }">
-          <img v-if="qr.image" :src="qr.image" alt="登录二维码" />
+          <img v-if="qr.image" :src="qr.image" :alt="$t('登录二维码')" />
           <div v-else class="qr-placeholder"><FluentIcon name="mica" :size="46" /></div>
           <div v-if="qrInvalid" class="qr-invalid-mask">
-            <span>{{ qr.status === 'expired' ? '二维码失效' : '二维码获取失败' }}</span>
+            <span>{{ qr.status === 'expired' ? $t('二维码失效') : $t('二维码获取失败') }}</span>
           </div>
         </div>
 
         <p class="qr-message" :class="{ 'is-error': qr.status === 'failed' || qr.status === 'expired' }">
           {{ qr.message }}
         </p>
-        <p class="section-sub">使用手机 B 站 App 扫描二维码，并在手机上确认登录。</p>
+        <p class="section-sub">{{ $t('使用手机 B 站 App 扫描二维码，并在手机上确认登录。') }}</p>
 
         <div class="dialog-actions">
-          <fluent-button @click="refreshQr">刷新二维码</fluent-button>
-          <fluent-button appearance="primary" @click="closeLoginDialog">关闭</fluent-button>
+          <fluent-button @click="refreshQr">{{ $t('刷新二维码') }}</fluent-button>
+          <fluent-button appearance="primary" @click="closeLoginDialog">{{ $t('关闭') }}</fluent-button>
         </div>
       </div>
     </div>

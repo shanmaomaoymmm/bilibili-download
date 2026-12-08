@@ -1,3 +1,4 @@
+use crate::i18n::{tr, trf};
 use crate::http::{header_pairs, header_pairs_owned, Http, UA};
 use crate::quality::{token_from_qn, QualityChoice};
 use crate::types::{CookieJar, LoginState, PageInspection, VideoRef};
@@ -96,7 +97,7 @@ impl BiliApi {
         let img_url = img.and_then(|i| i.get("img_url")).and_then(Value::as_str).unwrap_or("");
         let sub_url = img.and_then(|i| i.get("sub_url")).and_then(Value::as_str).unwrap_or("");
         if img_url.is_empty() || sub_url.is_empty() {
-            return Err(anyhow!("无法获取 WBI key"));
+            return Err(anyhow!(tr("无法获取 WBI key")));
         }
         let key = get_mixin_key(&file_name_from_url(img_url), &file_name_from_url(sub_url))?;
         if let Ok(mut guard) = self.mixin.lock() {
@@ -128,9 +129,9 @@ impl BiliApi {
                 }
                 continue;
             }
-            return Err(anyhow!("B站接口错误 {base}: code={code} {}", r.get("message").and_then(Value::as_str).unwrap_or("")));
+            return Err(anyhow!(trf("B站接口错误 {base}: code={code} {}", &[("base", (base).to_string()), ("code", (code).to_string()), ("__0", (r.get("message").and_then(Value::as_str).unwrap_or("")).to_string())])));
         }
-        Err(anyhow!("B站接口风控重试失败: {base}"))
+        Err(anyhow!(trf("B站接口风控重试失败: {base}", &[("base", (base).to_string())])))
     }
 
     /// av 号（aid）换 BV 号：b23.tv 短链可能跳到 /video/av<aid>，下载链路统一用 BV。
@@ -139,11 +140,11 @@ impl BiliApi {
         let headers = self.http.auth_headers(&self.cookies, Some("https://www.bilibili.com/"));
         let r = self.http.get_json(&url, &header_pairs(&headers)).await?;
         if r.get("code").and_then(Value::as_i64) != Some(0) {
-            return Err(anyhow!("av{} 解析失败: {}", aid, r.get("message").and_then(Value::as_str).unwrap_or("")));
+            return Err(anyhow!(trf("av{} 解析失败: {}", &[("__0", (aid).to_string()), ("__1", (r.get("message").and_then(Value::as_str).unwrap_or("")).to_string())])));
         }
         r.get("data").and_then(|d| d.get("bvid")).and_then(Value::as_str)
             .map(String::from)
-            .ok_or_else(|| anyhow!("av{aid} 没有对应的 BV 号"))
+            .ok_or_else(|| anyhow!(trf("av{aid} 没有对应的 BV 号", &[("aid", (aid).to_string())])))
     }
 
     pub async fn video_info(&self, bvid: &str) -> Result<VideoInfo> {
@@ -151,9 +152,9 @@ impl BiliApi {
         let headers = self.http.auth_headers(&self.cookies, Some(&format!("https://www.bilibili.com/video/{bvid}/")));
         let r = self.http.get_json(&url, &header_pairs(&headers)).await?;
         if r.get("code").and_then(Value::as_i64) != Some(0) {
-            return Err(anyhow!("视频详情失败 {bvid}: {}", r.get("message").and_then(Value::as_str).unwrap_or("")));
+            return Err(anyhow!(trf("视频详情失败 {bvid}: {}", &[("bvid", (bvid).to_string()), ("__0", (r.get("message").and_then(Value::as_str).unwrap_or("")).to_string())])));
         }
-        let d = r.get("data").ok_or_else(|| anyhow!("视频详情为空"))?;
+        let d = r.get("data").ok_or_else(|| anyhow!(tr("视频详情为空")))?;
         let pages = d
             .get("pages")
             .and_then(Value::as_array)
@@ -172,7 +173,7 @@ impl BiliApi {
             bvid: d.get("bvid").and_then(Value::as_str).unwrap_or(bvid).to_string(),
             aid: d.get("aid").and_then(Value::as_u64).unwrap_or(0),
             title: d.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
-            owner: d.get("owner").and_then(|o| o.get("name")).and_then(Value::as_str).unwrap_or("未知作者").to_string(),
+            owner: d.get("owner").and_then(|o| o.get("name")).and_then(Value::as_str).unwrap_or(&tr("未知作者")).to_string(),
             owner_mid: d.get("owner").and_then(|o| o.get("mid")).and_then(Value::as_u64).unwrap_or(0),
             pic: d.get("pic").and_then(Value::as_str).unwrap_or("").to_string(),
             pages,
@@ -187,7 +188,7 @@ impl BiliApi {
         let headers = self.http.auth_headers(&self.cookies, Some(&format!("https://www.bilibili.com/video/{bvid}/")));
         let r = self.http.get_json(&url, &header_pairs(&headers)).await?;
         if r.get("code").and_then(Value::as_i64) != Some(0) {
-            return Err(anyhow!("分 P 探测失败 {bvid} p{}", page.page));
+            return Err(anyhow!(trf("分 P 探测失败 {bvid} p{}", &[("bvid", (bvid).to_string()), ("__0", (page.page).to_string())])));
         }
         let d = &r["data"];
         let vids: Vec<&Value> = d
@@ -259,7 +260,7 @@ impl BiliApi {
         let headers = self.http.auth_headers(&self.cookies, Some(&format!("https://www.bilibili.com/video/{bvid}/")));
         let r = self.http.get_json(&url, &header_pairs(&headers)).await?;
         if r.get("code").and_then(Value::as_i64) != Some(0) {
-            return Err(anyhow!("播放地址失败 {bvid} p{cid}"));
+            return Err(anyhow!(trf("播放地址失败 {bvid} p{cid}", &[("bvid", (bvid).to_string()), ("cid", (cid).to_string())])));
         }
         let d = &r["data"];
         let support_formats = d.get("support_formats").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -306,7 +307,7 @@ impl BiliApi {
                 best = pick_best(pool);
             }
         }
-        let b = best.ok_or_else(|| anyhow!("未获取到 DASH 视频流 {bvid} p{cid}"))?;
+        let b = best.ok_or_else(|| anyhow!(trf("未获取到 DASH 视频流 {bvid} p{cid}", &[("bvid", (bvid).to_string()), ("cid", (cid).to_string())])))?;
         let mut auds: Vec<&Value> = dash.get("audio").and_then(Value::as_array).map(|a| a.iter().collect()).unwrap_or_default();
         auds.sort_by(|a, b| {
             let aa = a.get("codecs").and_then(Value::as_str).unwrap_or("").to_lowercase().starts_with("mp4a");

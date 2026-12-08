@@ -27,7 +27,7 @@ function showLicense(doc: LicenseDoc) {
       @keydown.enter.prevent="licenseExpanded = !licenseExpanded"
       @keydown.space.prevent="licenseExpanded = !licenseExpanded"
     >
-      <strong class="section-title">开源许可</strong>
+      <strong class="section-title">{{ $t('开源许可') }}</strong>
       <span class="license-chevron" :class="{ expanded: licenseExpanded }" aria-hidden="true">
         <FluentIcon name="chevron" :size="16" />
       </span>
@@ -40,12 +40,12 @@ function showLicense(doc: LicenseDoc) {
             :key="doc.id"
             type="button"
             class="license-row"
-            :title="`查看 ${doc.title}`"
+            :title="$t('查看 {title}', { title: doc.title })"
             @click="showLicense(doc)"
           >
             <span class="license-row-text">
-              <strong>{{ doc.title }}</strong>
-              <span class="tiny muted">{{ doc.subtitle }}</span>
+              <strong>{{ $t(doc.title) }}</strong>
+              <span class="tiny muted">{{ $t(doc.subtitle) }}</span>
             </span>
             <FluentIcon name="chevron" :size="16" />
           </button>
@@ -61,7 +61,7 @@ function showLicense(doc: LicenseDoc) {
           <div class="card license-dialog" role="dialog" aria-modal="true" :aria-label="licenseDialog.title">
             <div class="dialog-head">
               <strong>{{ licenseDialog.title }}</strong>
-              <button class="dialog-close" title="关闭" @click="licenseDialog = null">
+              <button class="dialog-close" :title="$t('关闭')" @click="licenseDialog = null">
                 <FluentIcon name="close" :size="16" />
               </button>
             </div>

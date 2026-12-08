@@ -24,6 +24,7 @@ export class TauriBridge {
   /** 用户通过系统 Picker 选中的目录 URI。file:// 可直接写；datashare:// 需在下载后 copy。 */
   private downloadDirUri: string = '';
   private config: Record<string, Object> = {};
+  private guiConfig: Record<string, Object> = {};
   private running: boolean = false;
   private activeRunId: string = '';
   private cancelled: boolean = false;
@@ -234,8 +235,26 @@ export class TauriBridge {
       'webRemoteHasPassword': false,
       'allPages': false,
       'force': false,
+      'language': 'auto',
     };
     this.config = defaults;
+    const guiDefaults: Record<string, Object> = {
+      'language': 'auto',
+      'themeMode': 'system',
+      'accentMode': 'system',
+      'accentColor': '#0f6cbd',
+      'recentAccents': [],
+    };
+    this.guiConfig = guiDefaults;
+    const savedGui: string = this.prefs.getSync('guiConfig', '') as string;
+    if (savedGui.length > 0) {
+      try {
+        const obj: Record<string, Object> = JSON.parse(savedGui) as Record<string, Object>;
+        for (const key of Object.keys(obj)) this.guiConfig[key] = obj[key];
+      } catch (e) {
+        // 忽略损坏的 GUI 配置
+      }
+    }
     const saved: string = this.prefs.getSync('config', '') as string;
     if (saved.length > 0) {
       try {
@@ -386,6 +405,13 @@ export class TauriBridge {
       case 'save_config':
         this.config = (args['value'] as Record<string, Object>) ?? {};
         this.prefs.putSync('config', JSON.stringify(this.config));
+        this.prefs.flushSync();
+        return undefined;
+      case 'read_gui_config':
+        return this.guiConfig;
+      case 'save_gui_config':
+        this.guiConfig = (args['value'] as Record<string, Object>) ?? {};
+        this.prefs.putSync('guiConfig', JSON.stringify(this.guiConfig));
         this.prefs.flushSync();
         return undefined;
       case 'max_download_cache_mb':

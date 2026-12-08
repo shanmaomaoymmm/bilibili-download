@@ -3,12 +3,14 @@
 //! 启动：`bili-dl -s` 或 `bili-dl -s --port 2636`。
 //! 首次访问浏览器设置远程用户名与密码；之后使用会话 Cookie 鉴权。
 
+use crate::i18n::{tr, trf};
 use crate::api::BiliApi;
 use crate::auth::{clear_cookies, create_qr_login, get_login_state, load_cookies, poll_qr_login};
 use crate::config::{
     hash_password, has_web_credentials, load_config, reset_web_credentials, save_config,
     validate_password, verify_password, DEFAULT_WEB_PORT,
 };
+use crate::gui_config::{read_gui_config, save_gui_config};
 use crate::http::{header_pairs_owned, Http, UA};
 use crate::inspect::{inspect, inspect_items};
 use crate::paths::{data_dir, ensure_layout, project_root, resolve_path, tmp_dir, web_dir};
@@ -137,7 +139,7 @@ impl NativeRuntime {
             "web_remote_stop" => self.stop_web(),
             "web_remote_set_enabled" => {
                 let enabled = args.get("enabled").and_then(Value::as_bool)
-                    .ok_or_else(|| anyhow!("缺少参数 enabled"))?;
+                    .ok_or_else(|| anyhow!(tr("缺少参数 enabled")))?;
                 let mut cfg = load_config()?;
                 cfg.web_remote = enabled;
                 save_config(&cfg)?;
@@ -157,7 +159,7 @@ impl NativeRuntime {
 
         if let Ok(mut active) = self.state.active_run.lock() {
             if active.is_some() {
-                return Err(anyhow!("已有任务正在下载"));
+                return Err(anyhow!(tr("已有任务正在下载")));
             }
             *active = Some(run_id.clone());
         }
@@ -236,7 +238,7 @@ impl NativeRuntime {
                 let _ = shutdown_rx.await;
             };
             if let Err(e) = serve_listener(listener, state, shutdown).await {
-                eprintln!("[bili-dl] Web 远程服务退出: {e:#}");
+                eprintln!("{}", trf("[bili-dl] Web 远程服务退出: {e:#}", &[("e", (format!("{e:#}")).to_string())]));
             }
         });
         if let Ok(mut guard) = self.web.lock() {
@@ -314,7 +316,7 @@ fn authorized(state: &SharedState, headers: &HeaderMap) -> bool {
 }
 
 fn unauthorized() -> Response {
-    (StatusCode::UNAUTHORIZED, Json(json!({ "error": "请先登录 Web 远程" }))).into_response()
+    (StatusCode::UNAUTHORIZED, Json(json!({ "error": tr("请先登录 Web 远程") }))).into_response()
 }
 
 fn ok_response(token: &str) -> Response {
@@ -388,14 +390,14 @@ async fn setup_handler(
     Json(payload): Json<Value>,
 ) -> Response {
     if has_password() {
-        return (StatusCode::CONFLICT, Json(json!({ "error": "远程账户已初始化" }))).into_response();
+        return (StatusCode::CONFLICT, Json(json!({ "error": tr("远程账户已初始化") }))).into_response();
     }
     let username = payload.get("username").and_then(Value::as_str).unwrap_or("").trim();
     let password = payload.get("password").and_then(Value::as_str).unwrap_or("");
     if username.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "用户名不能为空" })),
+            Json(json!({ "error": tr("用户名不能为空") })),
         )
             .into_response();
     }
@@ -431,7 +433,7 @@ async fn login_handler(
     if cfg.web_username != username || !verify_password(password, &cfg.web_password_hash) {
         return (
             StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "用户名或密码错误" })),
+            Json(json!({ "error": tr("用户名或密码错误") })),
         )
             .into_response();
     }
@@ -497,7 +499,7 @@ async fn invoke_handler(
 fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
     args.get(key)
         .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("缺少参数 {key}"))
+        .ok_or_else(|| anyhow!(trf("缺少参数 {key}", &[("key", (key).to_string())])))
 }
 
 fn arg_strings(args: &Value, key: &str) -> Vec<String> {
@@ -518,8 +520,33 @@ fn web_remote_status_json() -> Result<Value> {
     }))
 }
 
+/// 与 Tauri ffmpeg_version 同形：供 Web「关于」卡片显示实际版本。
+fn ffmpeg_version_text() -> Result<String> {
+    let cfg = load_config()?;
+    let configured = cfg.ffmpeg_path.trim();
+    let candidate = if configured.is_empty() {
+        "ffmpeg".to_string()
+    } else {
+        let p = FsPath::new(configured);
+        if p.is_absolute() {
+            configured.to_string()
+        } else {
+            let bundled = project_root().join(configured);
+            if bundled.is_file() {
+                bundled.to_string_lossy().into_owned()
+            } else {
+                configured.to_string()
+            }
+        }
+    };
+    let output = Command::new(&candidate).arg("-version").output()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text.lines().next().unwrap_or("").trim().to_string())
+}
+
 async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value> {
     match cmd {
+        "ffmpeg_version" => Ok(json!(ffmpeg_version_text().unwrap_or_default())),
         "read_config" => {
             let cfg = load_config()?;
             let mut value = serde_json::to_value(cfg)?;
@@ -529,8 +556,14 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
             }
             Ok(value)
         }
+        "read_gui_config" => read_gui_config().map_err(|e| anyhow!("{e}")),
+        "save_gui_config" => {
+            let value = args.get("value").ok_or_else(|| anyhow!(tr("缺少配置内容")))?;
+            save_gui_config(value.clone()).map_err(|e| anyhow!("{e}"))?;
+            Ok(json!(null))
+        }
         "save_config" => {
-            let value = args.get("value").ok_or_else(|| anyhow!("缺少配置内容"))?;
+            let value = args.get("value").ok_or_else(|| anyhow!(tr("缺少配置内容")))?;
             // 合并而不是覆盖：前端读到的配置不含 webPasswordHash，直接写回会抹掉远程密码。
             let mut merged = serde_json::to_value(load_config()?)?;
             if let (Some(dst), Some(src)) = (merged.as_object_mut(), value.as_object()) {
@@ -563,7 +596,7 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
             let url = arg_str(args, "url")?.to_string();
             tokio::task::spawn_blocking(move || cache_cover(&url))
                 .await
-                .map_err(|e| anyhow!("封面缓存任务失败: {e}"))?
+                .map_err(|e| anyhow!(trf("封面缓存任务失败: {e}", &[("e", (e).to_string())])))?
         }
         "inspect_video" => {
             let target = arg_str(args, "target")?;
@@ -612,7 +645,7 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
             Ok(json!({ "credentials": items }))
         }
         "webauthn_revoke" => {
-            let id = args.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少凭据 id"))?;
+            let id = args.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!(tr("缺少凭据 id")))?;
             let removed = revoke_credential(id)?;
             Ok(json!({ "id": removed.id }))
         }
@@ -721,7 +754,7 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
             }
             Ok(json!(n))
         }
-        _ => Err(anyhow!("Web 模式不支持的命令: {cmd}")),
+        _ => Err(anyhow!(trf("Web 模式不支持的命令: {cmd}", &[("cmd", (cmd).to_string())]))),
     }
 }
 
@@ -781,7 +814,7 @@ fn run_cli(state: &SharedState, args: &Value) -> Result<Value> {
     }
 
     let mut child = cmd.spawn()?;
-    let stdout = child.stdout.take().ok_or_else(|| anyhow!("无法读取 CLI 输出"))?;
+    let stdout = child.stdout.take().ok_or_else(|| anyhow!(tr("无法读取 CLI 输出")))?;
     {
         let mut guard = state.child.lock().map_err(|e| anyhow!("{e}"))?;
         if let Some(old) = guard.as_mut() {
@@ -939,7 +972,7 @@ fn db_list_history(args: &Value) -> Result<Value> {
 }
 
 fn db_push_history(args: &Value) -> Result<Value> {
-    let entry = args.get("entry").ok_or_else(|| anyhow!("缺少历史记录"))?;
+    let entry = args.get("entry").ok_or_else(|| anyhow!(tr("缺少历史记录")))?;
     let conn = open_db()?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1020,7 +1053,7 @@ fn json_text(v: Option<&Value>, key: &str) -> String {
 }
 
 fn db_upsert_queue(args: &Value) -> Result<Value> {
-    let task = args.get("task").ok_or_else(|| anyhow!("缺少任务记录"))?;
+    let task = args.get("task").ok_or_else(|| anyhow!(tr("缺少任务记录")))?;
     let conn = open_db()?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1105,7 +1138,7 @@ async fn static_handler(uri: Uri) -> Response {
     if !file.is_file() {
         return (
             StatusCode::NOT_FOUND,
-            "Web 前端资源缺失，请先执行 pnpm --filter @bili/desktop build",
+            tr("Web 前端资源缺失，请先执行 pnpm --filter @bili/desktop build"),
         )
             .into_response();
     }
@@ -1135,7 +1168,7 @@ async fn file_handler(
             .components()
             .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
     {
-        return (StatusCode::BAD_REQUEST, "非法路径").into_response();
+        return (StatusCode::BAD_REQUEST, tr("非法路径")).into_response();
     }
     let cfg = match load_config() {
         Ok(c) => c,
@@ -1144,7 +1177,7 @@ async fn file_handler(
     let base = resolve_path(&cfg.download_dir);
     let full = base.join(rel_path);
     if !full.is_file() {
-        return (StatusCode::NOT_FOUND, "文件不存在").into_response();
+        return (StatusCode::NOT_FOUND, tr("文件不存在")).into_response();
     }
     let bytes = match std::fs::read(&full) {
         Ok(b) => b,
@@ -1200,7 +1233,7 @@ async fn webauthn_capability_handler(headers: HeaderMap) -> Json<Value> {
         "rpId": rp_id,
         "usable": usable,
         "registered": credentials,
-        "reason": if usable { "" } else { "WebAuthn 需要 localhost 或 HTTPS 域名访问，局域网 IP + HTTP 不可用" },
+        "reason": if usable { String::new() } else { tr("WebAuthn 需要 localhost 或 HTTPS 域名访问，局域网 IP + HTTP 不可用") },
     }))
 }
 
@@ -1243,14 +1276,14 @@ async fn webauthn_register_finish_handler(
         return unauthorized();
     }
     let Some(state_token) = payload.get("state").and_then(Value::as_str) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "缺少 ceremony state" }))).into_response();
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": tr("缺少 ceremony state") }))).into_response();
     };
     let reg_state = match state.reg_states.lock().ok().and_then(|mut s| s.remove(state_token)) {
         Some((value, exp)) if exp > now_secs() => match serde_json::from_value(value) {
             Ok(v) => v,
             Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
         },
-        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "注册会话已过期，请重试" }))).into_response(),
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": tr("注册会话已过期，请重试") }))).into_response(),
     };
     let webauthn = match webauthn_for_request(&headers) {
         Ok(v) => v,
@@ -1258,7 +1291,7 @@ async fn webauthn_register_finish_handler(
     };
     let credential_json = match payload.get("credential") {
         Some(v) => v.clone(),
-        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "缺少凭据数据" }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": tr("缺少凭据数据") }))).into_response(),
     };
     let credential: RegisterPublicKeyCredential = match serde_json::from_value(credential_json) {
         Ok(v) => v,
@@ -1266,9 +1299,9 @@ async fn webauthn_register_finish_handler(
     };
     let verified = match webauthn.register_credential(&credential, &reg_state, None) {
         Ok(v) => v,
-        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("凭据验证失败：{e}") }))).into_response(),
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": trf("凭据验证失败：{e}", &[("e", (e).to_string())]) }))).into_response(),
     };
-    match add_credential(verified, "通行密钥".into()) {
+    match add_credential(verified, tr("通行密钥").into()) {
         Ok(entry) => Json(json!({ "ok": true, "id": entry.id, "label": entry.label })).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
     }
@@ -1284,7 +1317,7 @@ async fn webauthn_login_begin_handler(
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
     };
     if credentials.is_empty() {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "尚未注册通行密钥" }))).into_response();
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": tr("尚未注册通行密钥") }))).into_response();
     }
     let webauthn = match webauthn_for_request(&headers) {
         Ok(v) => v,
@@ -1312,14 +1345,14 @@ async fn webauthn_login_finish_handler(
     Json(payload): Json<Value>,
 ) -> Response {
     let Some(state_token) = payload.get("state").and_then(Value::as_str) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "缺少 ceremony state" }))).into_response();
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": tr("缺少 ceremony state") }))).into_response();
     };
     let auth_state = match state.auth_states.lock().ok().and_then(|mut s| s.remove(state_token)) {
         Some((value, exp)) if exp > now_secs() => match serde_json::from_value(value) {
             Ok(v) => v,
             Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
         },
-        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "登录会话已过期，请重试" }))).into_response(),
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": tr("登录会话已过期，请重试") }))).into_response(),
     };
     let webauthn = match webauthn_for_request(&headers) {
         Ok(v) => v,
@@ -1327,7 +1360,7 @@ async fn webauthn_login_finish_handler(
     };
     let credential_json = match payload.get("credential") {
         Some(v) => v.clone(),
-        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "缺少凭据数据" }))).into_response(),
+        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": tr("缺少凭据数据") }))).into_response(),
     };
     let credential: PublicKeyCredential = match serde_json::from_value(credential_json) {
         Ok(v) => v,
@@ -1335,7 +1368,7 @@ async fn webauthn_login_finish_handler(
     };
     let result = match webauthn.authenticate_credential(&credential, &auth_state) {
         Ok(v) => v,
-        Err(e) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": format!("通行密钥验证失败：{e}") }))).into_response(),
+        Err(e) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": trf("通行密钥验证失败：{e}", &[("e", (e).to_string())]) }))).into_response(),
     };
     if let Err(e) = update_counter(
         &base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, result.cred_id()),
@@ -1367,7 +1400,7 @@ async fn webauthn_revoke_handler(
         return unauthorized();
     }
     let Some(id) = payload.get("id").and_then(Value::as_str) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "缺少凭据 id" }))).into_response();
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": tr("缺少凭据 id") }))).into_response();
     };
     match revoke_credential(id) {
         Ok(entry) => Json(json!({ "ok": true, "id": entry.id })).into_response(),
@@ -1398,7 +1431,7 @@ pub async fn bind_web_listener(port: u16) -> Result<(TcpListener, u16)> {
 pub async fn serve(port: u16) -> Result<()> {
     let state = Arc::new(WebState::new()?);
     let (listener, port) = bind_web_listener(port).await?;
-    println!("[bili-dl] Web 远程已启动：http://0.0.0.0:{port}");
+    println!("{}", trf("[bili-dl] Web 远程已启动：http://0.0.0.0:{port}", &[("port", (port).to_string())]));
     serve_listener(listener, state, std::future::pending()).await
 }
 

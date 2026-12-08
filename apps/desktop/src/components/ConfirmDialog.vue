@@ -15,22 +15,22 @@ const {
     <div v-if="confirmOpen" class="confirm-overlay" @click.self="confirmOpen = false">
       <div class="card confirm-dialog">
         <div class="dialog-head">
-          <strong>删除任务</strong>
-          <button class="dialog-close" title="关闭" @click="confirmOpen = false">
+          <strong>{{ $t('删除任务') }}</strong>
+          <button class="dialog-close" :title="$t('关闭')" @click="confirmOpen = false">
             <FluentIcon name="close" :size="15" />
           </button>
         </div>
         <p class="confirm-text">
-          确定删除选中的 {{ confirmRowCount }} 个视频（属于 {{ confirmTaskIds.length }} 个下载任务）吗？此操作不可撤销。
+          {{ $t('确定删除选中的 {videos} 个视频（属于 {tasks} 个下载任务）吗？此操作不可撤销。', { videos: confirmRowCount, tasks: confirmTaskIds.length }) }}
         </p>
         <label class="confirm-check">
           <input v-model="alsoDeleteFiles" type="checkbox" />
-          <span>同时删除已下载的文件</span>
+          <span>{{ $t('同时删除已下载的文件') }}</span>
         </label>
-        <p class="tiny muted confirm-hint">未勾选时保留已下载文件；未完成的分片文件一律清理。</p>
+        <p class="tiny muted confirm-hint">{{ $t('未勾选时保留已下载文件；未完成的分片文件一律清理。') }}</p>
         <div class="dialog-actions">
-          <fluent-button @click="confirmOpen = false">取消</fluent-button>
-          <fluent-button appearance="primary" @click="confirmDelete">删除</fluent-button>
+          <fluent-button @click="confirmOpen = false">{{ $t('取消') }}</fluent-button>
+          <fluent-button appearance="primary" @click="confirmDelete">{{ $t('删除') }}</fluent-button>
         </div>
       </div>
     </div>

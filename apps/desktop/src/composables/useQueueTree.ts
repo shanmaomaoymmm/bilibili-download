@@ -9,6 +9,7 @@
  *
  * 层级最多三层（两次折叠），旧任务（无 items）仍保留占位行。
  */
+import { t } from '../i18n';
 import type { SourceKind, Task, TaskItem, TaskStatus } from '../types';
 
 export type QueueNodeKind = 'group' | 'video' | 'part' | 'single';
@@ -57,11 +58,11 @@ export function progressOf(item: TaskItem): number {
 }
 
 export function statusLabel(node: Pick<QueueNode, 'status' | 'progress'>): string {
-  if (node.status === 'running') return `下载中 ${node.progress}%`;
-  if (node.status === 'paused') return '已暂停';
-  if (node.status === 'done') return '已下载';
-  if (node.status === 'failed') return '失败';
-  return '排队中';
+  if (node.status === 'running') return t('下载中 {progress}%', { progress: node.progress });
+  if (node.status === 'paused') return t('已暂停');
+  if (node.status === 'done') return t('已下载');
+  if (node.status === 'failed') return t('失败');
+  return t('排队中');
 }
 
 export function badgeClass(status: TaskStatus): string {
@@ -76,9 +77,9 @@ export function badgeClass(status: TaskStatus): string {
 export function sourceTag(item: Pick<TaskItem, 'source' | 'collectionName'>): string {
   const name = item.collectionName;
   switch (item.source) {
-    case 'series': return name ? `视频列表 · ${name}` : '视频列表';
-    case 'season': return name ? `合集 · ${name}` : '合集';
-    case 'collection': return name ? `装扮收藏集 · ${name}` : '装扮收藏集';
+    case 'series': return name ? t('视频列表 · {name}', { name }) : t('视频列表');
+    case 'season': return name ? t('合集 · {name}', { name }) : t('合集');
+    case 'collection': return name ? t('装扮收藏集 · {name}', { name }) : t('装扮收藏集');
     // UP 主视频的 owner 就是昵称，视频行不重复标注；集合根节点单独补「UP 主」标签。
     case 'user': return '';
     default: return '';

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { t } from '../../i18n';
 import { useAppState } from '../../composables/useAppState';
 import type { InspectItem } from '../../types';
 import FluentIcon from '../FluentIcon.vue';
@@ -30,7 +31,7 @@ const hasMultiPage = computed(() => props.item.pages.length > 1);
 const pageLabel = computed(() => {
   if (!hasMultiPage.value) return '';
   const n = selectedPagesForItem.value.size;
-  return n === props.item.pages.length ? '全部分 P' : `${n} 个分 P`;
+  return n === props.item.pages.length ? t('全部分 P') : t('{count} 个分 P', { count: n });
 });
 const qualityOpts = computed(() =>
   qualityOptionsForItem(props.item).map((q) => ({ value: q, label: qualityLabelFor(q) })),
@@ -45,14 +46,14 @@ const subText = computed(() => {
     if (props.item.sizeMB) meta.push(`${props.item.sizeMB} MB`);
     parts.push(meta.join(' · '));
   } else if (itemDetailLoading.has(props.item.bvid)) {
-    parts.push('加载中…');
+    parts.push(t('加载中…'));
   }
-  if (hasMultiPage.value) parts.push(`${props.item.pages.length} 个分 P`);
+  if (hasMultiPage.value) parts.push(t('{count} 个分 P', { count: props.item.pages.length }));
   return parts.join(' · ');
 });
 // 编码选项：首项「默认」= 跟随批量，其余为该项探测出的可下载编码。
 const codecOpts = computed(() => [
-  { value: '', label: '默认' },
+  { value: '', label: t('默认') },
   ...codecOptionsForItem(props.item).map((c) => ({ value: c, label: codecLabelFor(c) })),
 ]);
 </script>
@@ -66,7 +67,7 @@ const codecOpts = computed(() => [
         @change="toggleListItem(item.index)"
       />
       <div class="cover">
-        <img v-if="item.pic" :src="item.pic" alt="封面" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
+        <img v-if="item.pic" :src="item.pic" :alt="$t('封面')" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
         <FluentIcon v-else name="film" :size="18" />
       </div>
       <div class="item-no">{{ item.index }}</div>
@@ -96,7 +97,7 @@ const codecOpts = computed(() => [
               :checked.prop="allPicked"
               @change="toggleItemAllPages(item.index)"
             />
-            <span>选择全部</span>
+            <span>{{ $t('选择全部') }}</span>
           </label>
           <div class="page-divider"></div>
           <label
@@ -122,8 +123,7 @@ const codecOpts = computed(() => [
         :disabled.prop="!picked || (props.item.pages.length > 0 && selectedPagesForItem.size === 0)"
         @click="startItemDownload(item.index)"
       >
-        <FluentIcon slot="start" name="download" :size="14" /> 下载
-      </fluent-button>
+        <FluentIcon slot="start" name="download" :size="14" />{{ $t('下载') }}</fluent-button>
     </div>
   </div>
 </template>

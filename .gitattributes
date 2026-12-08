@@ -2,3 +2,5 @@
 crates/bili-core/src/ffmpeg_ohos_bindings.rs whitespace=cr-at-eol
 apps/desktop/src/assets/legal/ffmpeg/*.txt whitespace=cr-at-eol
 apps/harmony/entry/src/main/resources/rawfile/legal/ffmpeg/LICENSES/*.txt whitespace=cr-at-eol
+apps/desktop/src/components/QueuePage.vue whitespace=cr-at-eol
+crates/bili-cli/src/collection.rs whitespace=cr-at-eol

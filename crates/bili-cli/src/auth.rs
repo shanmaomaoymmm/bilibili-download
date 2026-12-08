@@ -1,3 +1,4 @@
+use crate::i18n::{tr, trf};
 use crate::api::BiliApi;
 use crate::http::{header_pairs_owned, Http, UA};
 use crate::paths::{cookie_file, ensure_layout};
@@ -98,13 +99,13 @@ pub async fn create_qr_login() -> Result<QrLoginTicket> {
     let url = format!("{PASSPORT}/x/passport-login/web/qrcode/generate");
     let r = http.get_json(&url, &header_pairs_owned(&headers)).await?;
     if r.get("code").and_then(Value::as_i64) != Some(0) {
-        return Err(anyhow!("二维码生成失败"));
+        return Err(anyhow!(tr("二维码生成失败")));
     }
-    let d = r.get("data").ok_or_else(|| anyhow!("二维码数据为空"))?;
+    let d = r.get("data").ok_or_else(|| anyhow!(tr("二维码数据为空")))?;
     let key = d.get("qrcode_key").and_then(Value::as_str).unwrap_or("").to_string();
     let qr_url = d.get("url").and_then(Value::as_str).unwrap_or("").to_string();
     if key.is_empty() || qr_url.is_empty() {
-        return Err(anyhow!("二维码生成失败：字段缺失"));
+        return Err(anyhow!(tr("二维码生成失败：字段缺失")));
     }
     let code = qrcode::QrCode::new(&qr_url)?;
     let svg = code
@@ -151,39 +152,39 @@ pub async fn poll_qr_login(key: &str) -> Result<(String, Option<LoginState>)> {
 }
 
 pub async fn qr_login(reporter: &Reporter) -> Result<bool> {
-    reporter.info("正在生成登录二维码…");
+    reporter.info(tr("正在生成登录二维码…"));
     let ticket = create_qr_login().await?;
     if let Ok(code) = qrcode::QrCode::new(&ticket.url) {
         let ascii = code.render::<qrcode::render::unicode::Dense1x2>().build();
         reporter.qrcode(&ascii);
     } else {
-        reporter.qrcode(&format!("请用 B 站 App 扫码: {}", ticket.url));
+        reporter.qrcode(&trf("请用 B 站 App 扫码: {}", &[("__0", (ticket.url).to_string())]));
     }
-    reporter.info("请用 B 站 App 扫码登录（在手机端确认）…");
+    reporter.info(tr("请用 B 站 App 扫码登录（在手机端确认）…"));
     for _ in 0..90 {
         tokio::time::sleep(Duration::from_secs(2)).await;
         match poll_qr_login(&ticket.key).await {
             Ok((status, state)) => match status.as_str() {
                 "success" => {
-                    reporter.success("登录成功，Cookie 已保存到本地 data/cookies.json");
+                    reporter.success(tr("登录成功，Cookie 已保存到本地 data/cookies.json"));
                     let _ = state;
                     return Ok(true);
                 }
                 "failed" => {
-                    reporter.warn("扫码成功但未获取到 Cookie，请重试");
+                    reporter.warn(tr("扫码成功但未获取到 Cookie，请重试"));
                     return Ok(false);
                 }
                 "expired" => {
-                    reporter.warn("二维码已失效，请重新执行 login");
+                    reporter.warn(tr("二维码已失效，请重新执行 login"));
                     return Ok(false);
                 }
-                "scanned" => reporter.info("已扫描，请在手机上确认…"),
+                "scanned" => reporter.info(tr("已扫描，请在手机上确认…")),
                 _ => {}
             },
-            Err(e) => reporter.warn(format!("轮询失败: {e}")),
+            Err(e) => reporter.warn(trf("轮询失败: {e}", &[("e", (e).to_string())])),
         }
     }
-    reporter.warn("登录超时");
+    reporter.warn(tr("登录超时"));
     Ok(false)
 }
 
@@ -193,20 +194,20 @@ pub async fn authenticate(reporter: &Reporter, guest: bool, auto_prompt: bool) -
         return Ok(state);
     }
     if guest {
-        reporter.warn("游客模式：最高清晰度受限，部分视频不可下载");
+        reporter.warn(tr("游客模式：最高清晰度受限，部分视频不可下载"));
         return Ok(LoginState::default());
     }
     if !auto_prompt {
         return Ok(LoginState::default());
     }
-    reporter.warn("未检测到登录态。扫码登录可解锁更高清晰度与大会员内容。");
-    reporter.warn("游客模式限制：最高约 480P，充电/大会员视频不可下载。");
+    reporter.warn(tr("未检测到登录态。扫码登录可解锁更高清晰度与大会员内容。"));
+    reporter.warn(tr("游客模式限制：最高约 480P，充电/大会员视频不可下载。"));
     let options = vec![
-        "扫码登录（推荐）".to_string(),
-        "游客模式继续".to_string(),
-        "退出".to_string(),
+        tr("扫码登录（推荐）").to_string(),
+        tr("游客模式继续").to_string(),
+        tr("退出").to_string(),
     ];
-    let choice = reporter.ask("请选择", &options);
+    let choice = reporter.ask(&tr("请选择"), &options);
     if choice == 1 {
         if qr_login(reporter).await? {
             return Ok(get_login_state().await);
@@ -216,5 +217,5 @@ pub async fn authenticate(reporter: &Reporter, guest: bool, auto_prompt: bool) -
     if choice == 2 {
         return Ok(LoginState::default());
     }
-    Err(anyhow!("用户取消"))
+    Err(anyhow!(tr("用户取消")))
 }

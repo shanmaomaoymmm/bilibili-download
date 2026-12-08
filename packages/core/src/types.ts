@@ -53,6 +53,8 @@ export interface Config {
   autoQualityFallback: boolean;
   /** 覆盖 FFmpeg 可执行文件路径（默认自动探测）。 */
   ffmpegPath: string;
+  /** CLI 输出语言：auto / zh-CN / en。GUI 的 7 语言偏好在 config.gui.json。 */
+  language: 'auto' | 'zh-CN' | 'en';
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -67,6 +69,7 @@ export const DEFAULT_CONFIG: Config = {
   allPages: false,
   autoQualityFallback: true,
   ffmpegPath: '',
+  language: 'auto',
 };
 
 export const NAMING_VARS = [

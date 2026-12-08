@@ -11,17 +11,15 @@ const { closeConfirmOpen, doShutdown, openModal, closeModal } = useAppState();
     <div v-if="closeConfirmOpen" class="close-overlay" @click.self="closeConfirmOpen = false">
       <div class="card close-dialog">
         <div class="dialog-head">
-          <strong>关闭程序</strong>
-          <button class="dialog-close" title="关闭" @click="closeConfirmOpen = false">
+          <strong>{{ $t('关闭程序') }}</strong>
+          <button class="dialog-close" :title="$t('关闭')" @click="closeConfirmOpen = false">
             <FluentIcon name="close" :size="15" />
           </button>
         </div>
-        <p class="confirm-text">
-          还有任务正在下载。关闭后下载会停止，合成到一半的文件会清理；已下载的分片会保留，下次打开可点「继续」从断点接着下。
-        </p>
+        <p class="confirm-text">{{ $t('还有任务正在下载。关闭后下载会停止，合成到一半的文件会清理；已下载的分片会保留，下次打开可点「继续」从断点接着下。') }}</p>
         <div class="dialog-actions">
-          <fluent-button @click="closeConfirmOpen = false">取消</fluent-button>
-          <fluent-button appearance="primary" @click="doShutdown">关闭并退出</fluent-button>
+          <fluent-button @click="closeConfirmOpen = false">{{ $t('取消') }}</fluent-button>
+          <fluent-button appearance="primary" @click="doShutdown">{{ $t('关闭并退出') }}</fluent-button>
         </div>
       </div>
     </div>

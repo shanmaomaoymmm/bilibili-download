@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { IS_HARMONY, IS_WEB } from '../../bridge';
+import { t } from '../../i18n';
 import { useAppState } from '../../composables/useAppState';
 import FluentIcon from '../FluentIcon.vue';
 import FluentInput from '../FluentInput.vue';
@@ -10,38 +11,38 @@ const {
   collectionAssets, toggleCollectionAsset, chooseCollectionQr,
 } = useAppState();
 
-const assetOptions = [
-  { key: 'image', label: '卡面图片' },
-  { key: 'video', label: '无水印动画' },
-  { key: 'watermark', label: '水印动画' },
-] as const;
+const assetOptions = computed(() => [
+  { key: 'image', label: t('卡面图片') },
+  { key: 'video', label: t('无水印动画') },
+  { key: 'watermark', label: t('水印动画') },
+] as const);
 
 const inputLabel = computed(() =>
   kind.value === 'user'
-    ? 'UP 主空间链接或 UID'
+    ? t('UP 主空间链接或 UID')
     : kind.value === 'season'
-      ? '合集链接或 season_id'
+      ? t('合集链接或 season_id')
       : kind.value === 'series'
-        ? '视频列表链接或 series_id'
+        ? t('视频列表链接或 series_id')
         : kind.value === 'collection'
-          ? '收藏集分享链接'
-          : '视频链接或 BV 号'
+          ? t('收藏集分享链接')
+          : t('视频链接或 BV 号')
 );
 const inputPlaceholder = computed(() =>
   kind.value === 'user'
-    ? '粘贴链接或输入 UID'
+    ? t('粘贴链接或输入 UID')
     : kind.value === 'season'
-      ? '粘贴链接或输入 season_id'
+      ? t('粘贴链接或输入 season_id')
       : kind.value === 'series'
-        ? '粘贴链接或输入 series_id'
+        ? t('粘贴链接或输入 series_id')
         : kind.value === 'collection'
-          ? '粘贴 b23.tv 分享链接，或点「选二维码」自动解析'
-          : '粘贴链接或输入 BV 号'
+          ? t('粘贴 b23.tv 分享链接，或点「选二维码」自动解析')
+          : t('粘贴链接或输入 BV 号')
 );
 
 function kindLabel(k: string): string {
-  return k === 'user' ? 'UP主' : k === 'season' ? '合集' : k === 'series' ? '视频列表'
-    : k === 'collection' ? '收藏集' : '视频';
+  return k === 'user' ? t('UP主') : k === 'season' ? t('合集') : k === 'series' ? t('视频列表')
+    : k === 'collection' ? t('收藏集') : t('视频');
 }
 function kindIcon(k: string): string {
   return k === 'user' ? 'people' : k === 'series' ? 'series' : k === 'season' ? 'collection'
@@ -63,8 +64,8 @@ function kindIcon(k: string): string {
                   class="input-clear"
                   appearance="subtle"
                   size="small"
-                  aria-label="清空输入"
-                  title="清空"
+                  :aria-label="$t('清空输入')"
+                  :title="$t('清空')"
                   @click="target = ''"
                 >
                   <FluentIcon name="close" :size="14" />
@@ -76,18 +77,17 @@ function kindIcon(k: string): string {
               class="qr-btn"
               appearance="subtle"
               :disabled.prop="inspecting"
-              title="选择收藏集分享二维码图片，自动解码链接并解析"
+              :title="$t('选择收藏集分享二维码图片，自动解码链接并解析')"
               @click="chooseCollectionQr"
             >
-              <FluentIcon slot="start" name="folder" :size="16" /> 选二维码
-            </fluent-button>
+              <FluentIcon slot="start" name="folder" :size="16" />{{ $t('选二维码') }}</fluent-button>
             <fluent-button class="parse-btn" appearance="primary" :disabled.prop="inspecting" @click="doInspect">
-              <FluentIcon slot="start" name="search" :size="16" /> {{ inspecting ? '解析中…' : '解析' }}
+              <FluentIcon slot="start" name="search" :size="16" /> {{ inspecting ? $t('解析中…') : $t('解析') }}
             </fluent-button>
           </div>
 
       <div v-if="kind === 'collection'" class="collection-options">
-        <span class="options-label">下载内容</span>
+        <span class="options-label">{{ $t('下载内容') }}</span>
         <label v-for="opt in assetOptions" :key="opt.key" class="asset-option">
           <fluent-checkbox
             :checked.prop="collectionAssets.has(opt.key)"
@@ -100,13 +100,11 @@ function kindIcon(k: string): string {
       <!-- 历史记录并入解析面板，无独立卡片 -->
       <div class="history-inline">
         <div class="history-inline-head">
-          <span>历史记录</span>
-          <span class="tiny muted">{{ history.length }} 条 · 点击条目重新解析</span>
-          <button v-if="history.length" type="button" class="history-clear" @click="clearHistory">
-            全部删除
-          </button>
+          <span>{{ $t('历史记录') }}</span>
+          <span class="tiny muted">{{ $t('{count} 条 · 点击条目重新解析', { count: history.length }) }}</span>
+          <button v-if="history.length" type="button" class="history-clear" @click="clearHistory">{{ $t('全部删除') }}</button>
         </div>
-        <div v-if="!history.length" class="empty-state tiny muted">暂无解析记录</div>
+        <div v-if="!history.length" class="empty-state tiny muted">{{ $t('暂无解析记录') }}</div>
         <div v-else class="history-list">
           <div v-for="h in history" :key="h.bvid" class="history-row">
             <button class="history-item" @click="useHistory(h)">
@@ -119,8 +117,8 @@ function kindIcon(k: string): string {
             <button
               type="button"
               class="history-delete"
-              :aria-label="`删除 ${h.title} 的历史记录`"
-              title="删除这条记录"
+              :aria-label="$t('删除 {title} 的历史记录', { title: h.title })"
+              :title="$t('删除这条记录')"
               @click="deleteHistory(h.bvid)"
             >
               <FluentIcon name="delete" :size="16" />

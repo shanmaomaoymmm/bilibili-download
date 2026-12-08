@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { icon } from '@fortawesome/fontawesome-svg-core';
-import { faBilibili, faGithub } from '@fortawesome/free-brands-svg-icons';
-import { IS_WEB, invoke } from '../bridge';
+import {
+  faAndroid, faApple, faBilibili, faChrome, faGithub, faLinux, faWindows,
+} from '@fortawesome/free-brands-svg-icons';
+import { IS_WEB, invoke, OS_PLATFORM } from '../bridge';
+import { APP_VERSION } from '../constants';
 import { useAppState } from '../composables/useAppState';
+import { t } from '../i18n';
 import qisatoLogo from '../assets/qisato-logo.svg';
 import qisatoLogoWhite from '../assets/qisato-logo-white.svg';
 
@@ -12,6 +16,35 @@ const { dark, notify } = useAppState();
 // 品牌图标走 Font Awesome Free，不再手写内联 SVG。
 const githubIconHtml = icon(faGithub, { attributes: { 'aria-hidden': 'true' } }).html[0] ?? '';
 const bilibiliIconHtml = icon(faBilibili, { attributes: { 'aria-hidden': 'true' } }).html[0] ?? '';
+
+const PLATFORM_ICONS: Record<string, any> = {
+  windows: faWindows,
+  macos: faApple,
+  linux: faLinux,
+  web: faChrome,
+  harmony: faAndroid,
+};
+const PLATFORM_LABELS: Record<string, string> = {
+  windows: 'Windows',
+  macos: 'macOS',
+  linux: 'Linux',
+  web: 'Web',
+  harmony: 'HarmonyOS',
+};
+const platformIconHtml = icon(PLATFORM_ICONS[OS_PLATFORM] ?? faLinux, {
+  attributes: { 'aria-hidden': 'true' },
+}).html[0] ?? '';
+const platformLabel = computed(() => t(PLATFORM_LABELS[OS_PLATFORM] ?? '未知'));
+const ffmpegVersion = ref('');
+
+onMounted(async () => {
+  try {
+    const raw = await invoke<string>('ffmpeg_version');
+    ffmpegVersion.value = raw.match(/\d+(?:\.\d+){1,3}/)?.[0] ?? raw.trim();
+  } catch {
+    ffmpegVersion.value = '';
+  }
+});
 
 // logo 跟随明暗主题切换。
 const copyrightLogo = computed(() => (dark.value ? qisatoLogoWhite : qisatoLogo));
@@ -25,7 +58,7 @@ async function openCopyrightLink(url: string) {
   try {
     await invoke('open_download_page', { url });
   } catch (e) {
-    notify(`打开链接失败：${e}`);
+    notify(t('打开链接失败：{error}', { error: String(e) }));
   }
 }
 </script>
@@ -33,23 +66,38 @@ async function openCopyrightLink(url: string) {
 <template>
   <!-- 本软件版权信息：三段式，简介 / 链接 / 许可与版权，用分隔线区隔。 -->
   <div class="settings-section subtle-card copyright-card">
-    <h2 class="section-title">关于</h2>
+    <h2 class="section-title">{{ $t('关于') }}</h2>
     <div class="copyright-body">
       <div class="copyright-section copyright-intro">
-        <p class="copyright-desc">多功能 B 站下载器，支持视频、合集、收藏集下载。</p>
+        <p class="copyright-desc">{{ $t('多功能 B 站下载器，支持视频、合集、收藏集下载。') }}</p>
         <img class="copyright-logo" :src="copyrightLogo" alt="Qisato" draggable="false" />
+      </div>
+      <div class="divider"></div>
+      <div class="copyright-section copyright-meta">
+        <div class="meta-row">
+          <span class="copyright-label">{{ $t('版本') }}</span>
+          <span class="meta-value">v{{ APP_VERSION }}</span>
+        </div>
+        <div class="meta-row">
+          <span class="copyright-label">{{ $t('平台') }}</span>
+          <span class="meta-value"><span class="fa-brand" v-html="platformIconHtml"></span>{{ platformLabel }}</span>
+        </div>
+        <div class="meta-row">
+          <span class="copyright-label">{{ $t('FFmpeg 版本') }}</span>
+          <span class="meta-value">{{ ffmpegVersion || $t('未知') }}</span>
+        </div>
       </div>
       <div class="divider"></div>
       <div class="copyright-section">
         <div class="copyright-link-block">
-          <span class="copyright-label">项目地址</span>
+          <span class="copyright-label">{{ $t('项目地址') }}</span>
           <a class="copyright-link" href="https://github.com/shanmaomaoymmm/bilibili-download" target="_blank" rel="noopener noreferrer" @click.prevent="openCopyrightLink('https://github.com/shanmaomaoymmm/bilibili-download')">
             <span class="fa-brand" v-html="githubIconHtml"></span>
             <span>https://github.com/shanmaomaoymmm/bilibili-download</span>
           </a>
         </div>
         <div class="copyright-link-block">
-          <span class="copyright-label">哔哩哔哩</span>
+          <span class="copyright-label">{{ $t('哔哩哔哩') }}</span>
           <a class="copyright-link" href="https://space.bilibili.com/2022345487" target="_blank" rel="noopener noreferrer" @click.prevent="openCopyrightLink('https://space.bilibili.com/2022345487')">
             <span class="fa-brand" v-html="bilibiliIconHtml"></span>
             <span>https://space.bilibili.com/2022345487</span>
@@ -58,8 +106,8 @@ async function openCopyrightLink(url: string) {
       </div>
       <div class="divider"></div>
       <div class="copyright-section">
-        <p class="copyright-license">本应用遵循 MPL-2.0 许可协议，请勿用于任何商业用途。</p>
-        <p class="copyright-owner">©2026 猫耳夏川</p>
+        <p class="copyright-license">{{ $t('本应用遵循 MPL-2.0 许可协议，请勿用于任何商业用途。') }}</p>
+        <p class="copyright-owner">{{ $t('©2026 猫耳夏川') }}</p>
       </div>
     </div>
   </div>
@@ -100,6 +148,23 @@ html:not([data-theme="dark"]) .copyright-card .section-title { color: #000; }
   display: block;
 }
 .copyright-desc { color: var(--text); }
+.copyright-meta { gap: 4px; }
+.meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+
+  .copyright-label { flex: none; width: 104px; }
+  .meta-value {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+}
 .copyright-link-block {
   display: flex;
   flex-direction: column;
@@ -144,6 +209,7 @@ html[data-theme="light"] .copyright-card {
   .copyright-body,
   .copyright-desc,
   .copyright-label,
+  .meta-value,
   .copyright-license,
   .copyright-owner { color: #000; }
 }

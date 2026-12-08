@@ -9,15 +9,15 @@ const { tasks, nav, activeCount, doneCount, overall, concurrency, cacheMB } = us
   <div class="card queue-card">
     <div class="card-head">
       <div>
-        <h2 class="section-title">下载队列</h2>
-        <p class="section-sub tiny">{{ activeCount }} 个进行中 · {{ doneCount }} 个已完成</p>
+        <h2 class="section-title">{{ $t('下载队列') }}</h2>
+        <p class="section-sub tiny">{{ $t('{active} 个进行中 · {done} 个已完成', { active: activeCount, done: doneCount }) }}</p>
       </div>
-      <fluent-button size="small" appearance="subtle" @click="nav = 'queue'">全部 <FluentIcon slot="end" name="chevron" :size="12" /></fluent-button>
+      <fluent-button size="small" appearance="subtle" @click="nav = 'queue'">{{ $t('全部') }}<FluentIcon slot="end" name="chevron" :size="12" /></fluent-button>
     </div>
     <div class="mini-stats">
-      <div class="stat"><span class="stat-num">{{ overall }}%</span><span class="tiny muted">整体进度</span></div>
-      <div class="stat"><span class="stat-num">{{ concurrency }}</span><span class="tiny muted">并发线程</span></div>
-      <div class="stat"><span class="stat-num">{{ cacheMB }}</span><span class="tiny muted">缓存 MB</span></div>
+      <div class="stat"><span class="stat-num">{{ overall }}%</span><span class="tiny muted">{{ $t('整体进度') }}</span></div>
+      <div class="stat"><span class="stat-num">{{ concurrency }}</span><span class="tiny muted">{{ $t('并发线程') }}</span></div>
+      <div class="stat"><span class="stat-num">{{ cacheMB }}</span><span class="tiny muted">{{ $t('缓存 MB') }}</span></div>
     </div>
     <div class="task-list compact">
       <div v-for="task in tasks.slice(0, 4)" :key="task.id" class="task-row">
