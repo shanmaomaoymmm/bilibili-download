@@ -10,6 +10,7 @@ import downloadSvg from '@fluentui/svg-icons/icons/arrow_download_20_regular.svg
 import queueSvg from '@fluentui/svg-icons/icons/list_20_regular.svg?raw';
 import settingsSvg from '@fluentui/svg-icons/icons/settings_20_regular.svg?raw';
 import filmSvg from '@fluentui/svg-icons/icons/filmstrip_20_regular.svg?raw';
+import imageSvg from '@fluentui/svg-icons/icons/image_20_regular.svg?raw';
 import peopleSvg from '@fluentui/svg-icons/icons/people_20_regular.svg?raw';
 import collectionSvg from '@fluentui/svg-icons/icons/stack_20_regular.svg?raw';
 import seriesSvg from '@fluentui/svg-icons/icons/video_clip_multiple_20_regular.svg?raw';
@@ -40,6 +41,7 @@ export const FLUENT_ICONS: Record<string, string> = {
   queue: queueSvg,
   settings: settingsSvg,
   film: filmSvg,
+  image: imageSvg,
   people: peopleSvg,
   collection: collectionSvg,
   series: seriesSvg,

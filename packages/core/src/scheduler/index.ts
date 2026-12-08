@@ -632,6 +632,8 @@ export async function runDownload(
         bvid: j.ref.bvid,
         page: j.page,
         title,
+        videoTitle: j.info.title,
+        part: part || '',
         pic: j.info.pic || j.ref.pic || '',
         file: path.basename(relPath),
         relPath,

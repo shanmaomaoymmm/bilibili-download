@@ -96,17 +96,21 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 |---|---|---|
 | `run_cli` | `args: string[]`, `run_id` | 启动 CLI `--json`，逐行 emit `cli-line`，结束 emit `cli-done`；一次一个子进程，多任务由前端排队（见 3.1） |
 | `cancel_cli` | — | 终止当前 CLI 子进程 |
-| `read_config` / `save_config` | `value?` | 读写 `data/config.json`；首次缺失时委托 CLI 生成默认配置，避免默认值漂移 |
+| `read_config` / `save_config` | `value?` | 读写 `data/config.json`；首次缺失时委托 CLI 生成默认配置，避免默认值漂移。默认下载目录由 Rust `dirs::download_dir()`（Windows 跟随 OneDrive 重定向）在 config 生成时一次性写入，之后前端只读配置、不再动态探测；已有配置不变 |
 | `choose_download_dir` | — | 弹出系统文件夹选择框，返回选中的目录；取消返回 null，由前端写 config |
+| `choose_image_file` | — | 弹出图片选择框，返回收藏集分享二维码路径；Web 远程模式返回 null |
+| `decode_collection_qr` | `path` | 调用 CLI `qr-decode --json`，把本地二维码图片解码成分享链接文本；GUI 拿到链接后填回输入框并直接发起解析，用户能看到真实链接。Web 远程 / 鸿蒙模式隐藏二维码按钮 |
 | `max_download_cache_mb` | — | 用 `sysinfo` 读系统物理内存的 20%，返回下载缓存可填上限（MB），供设置页数字输入校验 |
 | `cache_cover` | `url: string` | 下载封面到项目 `data/cache/covers`（FNV-1a 命名），命中直接读缓存，返回 `data:image/jpeg;base64,...`；失败返回空串由前端回退原 URL。前端 `useImageCache` 做内存级去重 |
-| `open_video_file` | `dir`, `rel` | 用系统默认程序打开已下载视频：`dir` 为下载根目录，`rel` 为相对根路径（含集合子目录）；校验文件存在 |
-| `show_in_folder` | `dir`, `rel` | 在资源管理器中打开视频所在目录并选中文件（Windows `explorer /select,`、macOS `open -R`、Linux 打开父目录） |
+| `open_video_file` | `dir`, `rel` | 用系统默认程序打开已下载视频/图片：`dir` 为下载根目录，`rel` 为相对根路径（含集合子目录）；拼路径前把 `rel` 的 `/` 规范化为平台原生分隔符，校验文件存在 |
+| `show_in_folder` | `dir`, `rel` | 在资源管理器中打开所在目录并选中文件（Windows `explorer /select,`、macOS `open -R`、Linux 打开父目录）；同样规范化 `rel` 分隔符 |
 | `system_accent_color` | — | 读取 Windows 当前强调色（Explorer `AccentColorMenu`，DWM `AccentColor` 兜底），ABGR DWORD 转 `#RRGGBB`；非 Windows 返回 null |
 | `cli_path` | — | 返回 Rust CLI 可执行文件 `bili-dl` 路径（设置页展示） |
-| `inspect_video` | `target`, `kind?` | 同步调用 `info --kind <选项卡类型> --json`，返回结构化解析结果（含封面原始 URL）；kind 为 video/user/season/series 之一，决定纯数字 ID 按 UID、season_id 还是 series_id 解释 |
+| `inspect_video` | `target`, `kind?` | 同步调用 `info --kind <选项卡类型> --json`，返回结构化解析结果（含封面原始 URL）；kind 为 video/user/season/series/collection 之一。collection 由 CLI 解析分享链接/二维码/ID 后返回 `InspectCollection` |
 | `list_inspect_history` | `limit?` | 读取解析历史（按时间倒序） |
 | `push_inspect_history` | `HistoryRecord` | 写入/更新解析历史，按 `bvid` upsert，保留最近 50 条 |
+| `delete_inspect_history` | `bvid: string` | 删除单条解析历史；前端在条目悬停时显示删除图标 |
+| `clear_inspect_history` | — | 清空解析历史，不影响下载队列；前端在历史记录标题栏右侧提供灰色「全部删除」 |
 | `list_download_queue` | — | 读取下载队列（含 args/dir/files） |
 | `upsert_download_queue` | `TaskRecord` | 按任务 id upsert 队列项 |
 | `clear_download_queue` | `keepIds: string[]` | 清空队列，保留仍在运行的任务 |
@@ -139,47 +143,47 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 |---|---|
 | `input` | 用户输入的链接 / BV / UID / 合集链接 |
 | `title` / `owner` | 标题与作者 |
-| `bvid` | 唯一标识：视频为 BVID，用户为 `uid:<mid>`，合集为 `season:<id>`，视频列表为 `series:<id>` |
+| `bvid` | 唯一标识：视频为 BVID，用户为 `uid:<mid>`，合集为 `season:<id>`，视频列表为 `series:<id>`，装扮收藏集为 `collection:<actId>:<lotteryId>` |
 | `at` | Unix 毫秒时间戳 |
-| `kind` | `video` / `user` / `season` / `series`（四类各占一个选项卡） |
+| `kind` | `video` / `user` / `season` / `series` / `collection`（五类各占一个选项卡） |
 | `result` | 完整解析结果 `InspectResult` 的 JSON，供点击历史项时秒级恢复界面 |
 
 - 按 `bvid` upsert（同一目标再次解析会更新时间并置顶），SQL 侧只保留最近 50 条，界面展示 12 条。
-- `owner` 对**所有类型**都写入 UP 主昵称：视频取 `InspectVideo.owner`，合集 / 视频列表 / UP 主取 `InspectList.owner`。历史项副标题统一显示 `目标 · UP 主`。旧版本把列表类的 `owner` 写死为空，`loadHistory()` 会从 `result` 缓存兜底恢复，无需重新解析即可补齐。
+- `owner` 对**所有类型**都写入来源标识：视频取 `InspectVideo.owner`，合集 / 视频列表 / UP 主取 `InspectList.owner`，装扮收藏集固定写 `装扮收藏集`。历史项副标题统一显示 `目标 · UP 主`。旧版本把列表类的 `owner` 写死为空，`loadHistory()` 会从 `result` 缓存兜底恢复，无需重新解析即可补齐。
 - 旧结构（缺 `result` 列）不做字段级迁移：`open_db` 用 `PRAGMA table_info` 检测后直接删表重建。旧记录没有缓存结果，留着也无法秒开，故一并清空。
 
 ### 6.2 `download_queue` —— 下载队列记录
 
 - 按任务 id upsert，与解析历史**分表**；演示任务不入库。
-- 字段：`id` / `title` / `bvid` / `quality` / `codec` / `status` / `progress` / `detail`，以及任务控制用的 `args`（CLI 启动参数 JSON）、`dir`（下载根目录）、`files`（产物相对路径 JSON）、`items`（下载计划 JSON：每个视频文件一行，含 `bvid/page/title/pic/file/relPath/owner/source/collectionName/collectionKind/index/status`，供队列逐行展示封面与标识）。旧表缺 `args/dir/files/items` 时 `open_db` 用 `PRAGMA table_info` 检测后逐列 `ALTER TABLE` 补齐。
+- 字段：`id` / `title` / `bvid` / `quality` / `codec` / `status` / `progress` / `detail`，以及任务控制用的 `args`（CLI 启动参数 JSON）、`dir`（下载根目录）、`files`（产物相对路径 JSON）、`items`（下载计划 JSON：每个视频文件一行，含 `bvid/page/title/videoTitle/part/pic/file/relPath/owner/source/collectionName/collectionKind/index/status`；`videoTitle` 是视频主标题、`part` 是分 P 标题，旧记录缺省，供队列分组时兜底）。旧表缺 `args/dir/files/items` 时 `open_db` 用 `PRAGMA table_info` 检测后逐列 `ALTER TABLE` 补齐。
 - 状态：`running` / `queued` / `paused` / `done` / `failed`。**一次只跑一个 CLI 进程**：下载页连续发起的任务标为 `queued` 排队，当前任务结束后由 `pumpQueue()` 按 FIFO 自动接上（职责边界见 3.1）。暂停的任务保留 `args`，「继续」时用原参数重启 CLI 走断点续传，「重新下载」追加 `-f` 强制覆盖；两者在忙时也排队而非拒绝。
 - 「清空队列」调用 `clear_download_queue` 并保留仍在运行的任务；单项/批量删除走 `delete_download_tasks`，弹窗二次确认，可勾选「同时删除已下载文件」（默认不勾），无论是否勾选都会调 `clean_partial_files` 清理半截分片。
 - CLI 的 `done` 事件**附加** `files` / `dir` 字段（纯附加，不改命令参数与类型判断），GUI 据此在删除任务时定位已下载成品。
-- 任务队列**扁平化为每视频一行，不再按任务分组**：一个批量任务（如 UP 主 14 个视频）直接铺成 14 个独立行，每行显示该视频封面（走 `cache_cover` 本地缓存）、标题、**UP 主 · BV 号 · Pn** 与单项状态（排队/下载中/已下载/失败/暂停）；来自**合集 / 视频列表**时额外用强调色标签标注「合集 · 名称 / 视频列表 · 名称」（单视频与 UP 主空间不重复标注，UP 主已在行内显示）。分隔符 `·` 左右留 6px 间距。旧任务 `items` 缺 owner/relPath 时按任务标题与 `task.files` 文件名兜底。封面来源统一为视频主封面——**分 P 没有单独封面，所有分 P 共用主封面**（由 CLI 的 `plan` 事件用 `info.pic` 填充）。没有 `items` 的旧任务显示一行占位。
+- 任务队列按发起的任务合并成**集合树**：多视频任务（UP 主 / 合集 / 视频列表 / 装扮收藏集）显示一个集合根节点，其下每个视频一行；单个多 P 视频以视频为根节点。集合与视频都可折叠，**点击卡片任意空白处即可展开/收起**（勾选框、暂停/删除等操作按钮不触发），层级为「集合 → 视频 → 分 P」（最多两次折叠）；展开/收起用 Fluent 2 动效：200ms `grid-template-rows: 0fr↔1fr` + 160ms 透明度 + `translateY(-4px)→0`，均走 `--curveDecelerateMid`（`cubic-bezier(0.1,0.9,0.2,1)`），箭头同曲线同时长旋转，与设置页手风琴一致；系统开启「减少动态效果」时自动关闭动画；单视频单 P 保持一行，不额外套层。集合/视频节点显示封面（走 `cache_cover` 本地缓存），**分 P 不显示封面**，只用 `Pn` 占位；所有封面/缩略图的垫底渐变统一用 `_tokens.scss` 的 `--cover-grad`（`linear-gradient(150deg, var(--accent-soft), var(--accent-ring))`），跟随当前强调色与明暗主题，不再用固定的绿（完成）/红（失败）色——完成与失败状态改由徽章与进度条表达；分 P 标题取 `plan` 的 `part`，视频主标题取 `videoTitle`（旧数据从 `title` 推断）。集合/视频节点的状态与进度按子树聚合，标题下显示 `UP 主 · N 个视频 · M 个分 P` 等汇总；合集/视频列表/装扮收藏集在视频行用强调色标签标注来源，UP 主集合根节点显示「UP 主」。分隔符 `·` 左右留 6px 间距。旧任务 `items` 缺 owner/relPath/videoTitle/part 时按任务标题与 `task.files` 文件名兜底。没有 `items` 的旧任务显示一行占位。
 - 每行标题下方有**细进度条 + 阶段/百分比文案**：core 在下载期间轮询分片 `.partN` 落盘字节，配合 CDN `Content-Range` 探测的总大小算出真实百分比（视频流 0~78%、音频流 78~96%、合成 96~99%、完成 100%），经 `progress-item` 事件逐行更新；失败行不显示进度条。进度百分比随 `items` 一起持久化到数据库，旧数据缺省为 0。不改 Rust、不改 CLI 命令逻辑，纯附加事件（终端模式静默）。
-- 已下载（`done`）行右侧额外提供「打开视频」（默认程序）与「打开视频所在目录」（资源管理器定位并选中），通过 `dir + relPath` 拼绝对路径。
-- 勾选粒度为**视频行**，批量暂停/继续/删除映射回各自所属任务（去重，一个 CLI 进程对应一个任务）；删除弹窗显示「N 个视频（属于 M 个下载任务）」。页头固定、列表区 `overflow-y:auto` 独立滚动，解决多行队列无法滚动的问题。
+- 已下载（`done`）行右侧提供「打开」与「打开所在目录」操作，通过 `dir + relPath` 拼绝对路径。**集合根节点不提供「打开视频」**（聚合多个视频，没有唯一文件），只保留「打开集合所在目录」。图片资源（装扮收藏集卡面图，按 `file` 扩展名 png/jpg/webp/gif 判定）显示图片图标、文案为「打开图片 / 打开图片所在目录」，视频显示播放图标与「打开视频 / 打开视频所在目录」，两者都用系统默认程序打开（图片走图片查看器）。`open_video_file` / `show_in_folder` 在拼路径前把 `rel` 的 `/` 规范化为平台原生分隔符，兜底早期收藏集任务用正斜杠写入的 relPath（Windows `explorer /select,` 对混合斜杠不可靠）；新下载由 CLI 直接用 `PathBuf::join` 生成原生分隔符路径。
+- 勾选粒度为**视频节点**：勾选集合等于勾选内部分 P 全部视频，分 P 不单独勾选；批量暂停/继续/删除映射回各自所属任务（去重，一个 CLI 进程对应一个任务），删除弹窗显示「N 个视频（属于 M 个下载任务）」。页头固定、列表区 `overflow-y:auto` 独立滚动，解决多行队列无法滚动的问题。页头右侧五个批量按钮（暂停/继续/重新下载/删除/清空队列）用 CSS Grid 排列、按宽度断点切换列数（>1180px 为 5 列；≤1180px 为 3 列 → 3+2；≤860px 为 2 列 → 2+2+1；≤600px 为 1 列），换行时每行数量尽量均衡，避免 flex-wrap 按内容宽度自然换行出现 4+1 或逐行单列。列宽用 `minmax(max-content, 1fr)` 且按钮 `white-space: nowrap`，任何窗口宽度下按钮文字都保持一行、不折行不截断。
 
 前端不再用 `localStorage` 存历史 / 队列；`useAppState` 通过上面的命令读写，队列变更由 deep watch 持久化。
 
 ### 6.3 历史面板交互
 
-- 四类历史在**同一个全局面板**里一起显示，不随当前选项卡切换。
-- **没有筛选按钮**；每条记录的类型徽标（视频 / UP 主 / 合集 / 视频列表）显示在时间上方，副标题带 UP 主昵称。
+- 五类历史在**同一个全局面板**里一起显示，不随当前选项卡切换。
+- **没有筛选按钮**；每条记录的类型徽标（视频 / UP 主 / 合集 / 视频列表 / 收藏集）显示在时间上方，副标题带 UP 主昵称或「装扮收藏集」。
 - 点击条目：按 `kind` 切到对应选项卡、回填输入框；先用 `result` 缓存**同步恢复**上次的解析结果与选择态（无空白等待），随后**后台静默重新解析**，数据返回后直接覆盖界面。缓存损坏或后台失败时保留缓存显示，不打断用户。快速连点由递增的 `inspectSeq` 保证只有最新请求能写入界面。
 
-## 7. 三类解析交互
+## 7. 五类解析交互
 
 ### 7.1 统一的两阶段
 
-视频 / UP 主 / 合集都走「**解析 → 选择 → 下载**」，不再有「UP 主/合集直接一键下载」：
+视频 / UP 主 / 合集 / 视频列表 / 装扮收藏集都走「**解析 → 选择 → 下载**」，不再有「UP 主/合集直接一键下载」：
 
-1. 解析前：三个选项卡共用 `BvParsePanel.vue`，切换时只改输入框标签与占位文案，并清空输入框；下方是全局历史面板。
-2. 解析后：视频进入 `BvResultView.vue`（分 P 列表）；UP 主与合集进入 `ListResultView.vue`（投稿/视频列表 + 批量操作）。列表项过多时只在 `.list-body` 内滚动，页面本身不滚动；`.page.download-page` 固定高度是这一约束的前提。卡片需要贴到内容区底边，同时阴影不能被裁切：`.page.download-page` 用 `overflow:clip` + `overflow-clip-margin:10px`（不产生滚动容器，阴影可溢出到 `.body` 的 12px 内边距里），不要用 `overflow:hidden` 或 `padding-bottom` 让卡片缩上去。右栏批量操作卡片把下载目录作为底部页脚，右栏只有一张卡片，底边与左栏列表卡片对齐；列表项选中态只由复选框表达，不再画蓝条。
+1. 解析前：五个选项卡共用 `BvParsePanel.vue`，切换时只改输入框标签与占位文案，并清空输入框；下方是全局历史面板。视频选项卡支持粘贴 b23.tv 短链：CLI 的 `resolve_bvid` 跟随跳转到 BV / av 号（av 号用 `x/web-interface/view?aid=` 换 BV），解析阶段就得到 BV 号，下载参数用解析结果而非短链本身。短链默认按视频解释，收藏集短链需显式切到第五个选项卡。
+2. 解析后：视频进入 `BvResultView.vue`（分 P 列表）；UP 主与合集进入 `ListResultView.vue`（投稿/视频列表 + 批量操作）；装扮收藏集进入 `CollectionResultView.vue`（资源清单 + 资源类型勾选）。列表项过多时只在 `.list-body` 内滚动，页面本身不滚动；`.page.download-page` 固定高度是这一约束的前提。卡片需要贴到内容区底边，同时阴影不能被裁切：`.page.download-page` 用 `overflow:clip` + `overflow-clip-margin:10px`（不产生滚动容器，阴影可溢出到 `.body` 的 12px 内边距里），不要用 `overflow:hidden` 或 `padding-bottom` 让卡片缩上去。右栏批量操作卡片把下载目录作为底部页脚，右栏只有一张卡片，底边与左栏列表卡片对齐；列表项选中态只由复选框表达，不再画蓝条。
 
 视图阶段由 `inspectStage`（`input` / `result`）显式决定，**不再用 `inspectResult` 是否为空推断**。因此「重新解析」只刷新数据：旧结果保持可见、按钮显示「解析中…」，失败也留在结果页重试；只有「返回」或切换选项卡才通过 `resetInspect()` 回到输入阶段，并递增 `inspectSeq` 作废在途请求。`resetInspect()` 同时清空输入框 `target`，避免上一次输入残留到下一种类型。
 
-解析前 ↔ 解析后由 `DownloadPage.vue` 的 `<Transition name="view" mode="out-in">` 切换：进入 180ms、退出 110ms，淡入 + 轻微上移（6px / -4px），用 Fluent 2 的 `--curveDecelerateMid` 曲线，与下拉动效共用一套语言；`mode="out-in"` 避免两个 `flex:1` 视图重叠抖动，三个分支各带 `key`，重新解析停在同一视图不触发动画。`prefers-reduced-motion` 下关闭动画。
+解析前 ↔ 解析后由 `DownloadPage.vue` 的 `<Transition name="view" mode="out-in">` 切换：进入 180ms、退出 110ms，淡入 + 轻微上移（6px / -4px），用 Fluent 2 的 `--curveDecelerateMid` 曲线，与下拉动效共用一套语言；`mode="out-in"` 避免两个 `flex:1` 视图重叠抖动，四个分支各带 `key`，重新解析停在同一视图不触发动画。`prefers-reduced-motion` 下关闭动画。
 
 `inspectSource` 保存本次实际解析目标，与输入框 `target` 解耦：重新解析复用它，不改写输入框；列表批量下载也用它组装 CLI 参数，避免下载目标随输入框内容漂移。
 
@@ -220,6 +224,14 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 设置页拖动后写入 `config.json` 的 `codec` 数组，下载页的 `codecOrder` 与它同源；旧配置 `codec: 'avc'` 会补全为 `['avc', 'hevc', 'av1']` 作为优先级顺序。列表项里的清晰度 / 编码下拉与分 P 下拉都可交互；单项覆盖只作用于该条下载，批量栏仍是批量下载的主控。
 
 界面效果见 [screenshot-fluent.png](./screenshot-fluent.png)（视频解析后的分 P 选择与批量操作面板，含官方 Fluent 按钮、复选框、下拉与开关）。
+
+### 7.5 装扮收藏集（数字收藏集）
+
+第五个选项卡复用两阶段流程：`BvParsePanel.vue` 在 `kind === 'collection'` 时显示额外资源类型勾选（卡面图片 / 无水印动画 / 水印动画），解析栏里多一个「选二维码」按钮。二维码交互是**选图 → 解码成链接 → 自动解析**：点按钮选本地二维码图片后，`choose_image_file` 返回路径，`decode_collection_qr` 在 Rust CLI 侧用 `rqrr` + `image` 解出分享链接，填回输入框并立即发起解析，用户能看到真实链接，不必自己去找二维码对应的地址。输入也支持直接粘贴 b23.tv 分享链接、数字收藏集页链接或 `act_id:lottery_id`。Web 远程与鸿蒙模式没有本地选图能力，隐藏二维码按钮，此时仍可粘贴链接解析。
+
+`inspect_video` 把 `kind=collection` 原样透传给 CLI，CLI 跟随短链跳转解析 `act_id/lottery_id`（缺 lottery_id 时用 `act_id+1` 或活动列表兜底），再调 `x/vas/dlc_act/lottery/home_detail/v2`。返回 `InspectCollection`：`kind/source` 固定为 `collection`，`items` 是卡面图与无水印/水印动画的 CDN 直链。解析结果页显示活动名、三类资源计数与清单；下载时按勾选的资源类型组装 `collection <source> --assets image,video[,watermark]`，复用同一个 `launchDownload` / 任务队列，不新增队列机制。
+
+收藏集资产不需要 B 站登录，也不走清晰度/编码选择（视频是站内已转好的 mp4 直链）。CLI 流式下载并上报 `plan` / `progress-item` / `item` / `done` 事件，队列里按「集合 → 资产」两层展示，标签为「装扮收藏集 · 活动名」。文件按活动名分目录：`img/`（PNG）、`video/`（无水印 MP4）、`watermark_video/`（水印 MP4）。同名且大小相同的文件默认跳过，`-f` 覆盖。
 
 ## 8. 样式体系（SCSS + Fluent UI Web Components）
 
@@ -288,7 +300,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 
 - **材质由 Rust 动态设置**：`tauri.conf.json` 不再静态配 `windowEffects`；`setup` 钩子按平台调用 `window-vibrancy`（Win11/Win10/macOS），Linux 与鸿蒙不调用即保持不透明。新增命令 `apply_window_material(dark)`：前端 `applyAppearance` 在明暗主题变化时调用（仅 Windows 需要，mica 换 `dark` 参数、acrylic 换蒙版色 `(32,32,32,140)` / `(243,243,243,170)`）。
 - **Win10 双层边框修复**：`decorations: false` + `shadow: true` 时 tao 会保留一圈非客户区来模拟阴影，Win10 把它画成方形灰边，叠在应用圆角表面上就成了「边框外又多一条边框」。`setup` 中 build < 22000 时先 `set_shadow(false)` 移除模拟边框，再用 `DwmExtendFrameIntoClientArea` 左/右/下各延伸 1 物理像素恢复原生投影（顶部留 0，避免原生标题栏复现）；Win11 与其它平台行为不变。
-- **自动主题色开关**：新增命令 `supports_system_accent()`——Windows / macOS 恒 true；Linux 按 `XDG_CURRENT_DESKTOP` 判定（gnome/unity/pantheon/cinnamon）；前端 `supportsAccent` 在 `init()` 最先查询（早于 `loadConfig`），`effectiveAccent` 与设置页「主题色」下拉按它分流：不支持的平台固定手动、色板常驻，与 Web 策略一致。
+- **自动主题色开关**：新增命令 `supports_system_accent()`——Windows / macOS 恒 true；Linux 按 `XDG_CURRENT_DESKTOP` 判定（gnome/unity/pantheon/cinnamon）；前端 `supportsAccent` 在 `init()` 最先查询（早于 `loadConfig`），`effectiveAccent` 与设置页「主题色」下拉按它分流：不支持的平台固定手动，与 Web 策略一致。色板在所有平台常驻（自动模式也展开，点击色块自动切到手动）。
 - **不透明底色**：`_tokens.scss` 新增 `--bg`（浅 #f2f3f5 / 深 #1d1e22），`.app-shell.opaque`（Linux/鸿蒙）与 Web 模式共用；半透明卡片 + `backdrop-filter` 在其上照常渲染。
 - **macOS 红绿灯**：`TitleBar.vue` 按 `OS_PLATFORM` 渲染——macOS 左侧 `.traffic-lights`（红 #ff5f57 关 / 黄 #febc2e 最小化 / 绿 #28c840 最大化，默认纯色圆点，悬停灯组显示符号），Windows / 鸿蒙维持右侧 Fluent 三键。
 
@@ -321,7 +333,7 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 - 设置页新增「Web 远程」分区：桌面端可开关服务、改端口、改账户密码；Web 端只改账户密码。桌面端开关通过 `web_remote_start/stop` 启停同一个 CLI 的 `-s` 子进程，退出应用时一并清理。Tauri 启动时一律默认关闭 Web 远程：不恢复上次的勾选、不自动拉起服务，并把关闭状态写回 `config.json`；账户与端口设置保留，需用时在设置页手动重新开启。
 - **WebAuthn 通行密钥（无密码登录）**：`crates/bili-cli/src/webauthn.rs` 基于 `webauthn-rs-core`，注册/认证各两步（begin 生成 challenge 并存短期 state，finish 验证）。凭据（公钥 + 计数）存 `data/webauthn.json`，CLI/Web/Tauri 三端共用，因此 `bili-dl webauthn list|revoke` 与桌面设置页、Web 设置页都能撤销令牌。登录页 `WebGate` 在浏览器支持且已注册时显示通行密钥入口。`rpId`/`origin` 从请求 Host 与 `X-Forwarded-Proto` 推导，反向代理可走 HTTPS 域名。
   - 安全上下文限制：WebAuthn 要求 `localhost` 或 HTTPS；`http://<局域网IP>:2636` 下浏览器禁用 `navigator.credentials`，`/api/webauthn/capability` 返回 `usable:false`，前端隐藏入口并保留密码登录。手机免密登录需经 HTTPS 域名访问。
-- Web 端差异：下载目录用文本输入框（远程主机路径）；外观主题保留下拉，主题色固定手动、不显示「自动 / 手动」来源下拉且色板常驻，偏好只存浏览器 localStorage（不写主机 config.json，也不读取 Windows 系统强调色）；任务队列「打开视频」改为 `/files/*` 浏览器播放（支持 Range），隐藏「打开文件夹」；`@media (max-width: 720px)` 将导航改为顶部横向条、内容与设置单列全宽。
+- Web 端差异：下载目录用文本输入框（远程主机路径）；外观主题保留下拉，主题色固定手动、不显示「自动 / 手动」来源下拉且色板常驻，偏好只存浏览器 localStorage（不写主机 config.json，也不读取 Windows 系统强调色）；任务队列「打开视频」改为 `/files/*` 浏览器播放（支持 Range），隐藏「打开文件夹」；Web 侧栏品牌置于导航卡片外并位于顶部、用户头像仍在卡片内原位，登录页徽标固定在左上角、卡片内仍保留原用户头像图标，均展示应用图标及 `APP_NAME`（与桌面标题栏同源），手机顶栏为省空间隐藏侧栏品牌，三个导航项按内容宽度靠左排列、退出登录图标固定在最右（仅隐藏文字标签，保留门形 Fluent Emoji）；退出 Web 登录从右上角文字按钮移到左侧导航底部，复用导航项外观（门形 Fluent Emoji + 文字），手机端仍收进顶部图标；`@media (max-width: 720px)` 将导航改为顶部横向条、内容与设置单列全宽；浏览器标签页图标复用 `app-icon.png`。「关于」卡片两个外链在 Web 下用 `window.open`，桌面/鸿蒙调用 `open_download_page` 走系统默认浏览器（鸿蒙端暂无浏览器能力时返回中性值）。
 - 发布包把 `apps/desktop/dist` 作为 `web/` 一起放进 runtime，因此安装版和绿色版都能直接 `-s` 启动 Web 远程，无需 Node.js。
 
 ## 10. 已知边界
@@ -329,5 +341,6 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 - 列表项清晰度只列该项分 P 实际支持的档位；编码选「跟随批量」时按批量栏顺序执行。
 - `QuickDownload.vue` 与 `startDownload` 保留但不再由 `DownloadPage` 渲染（三类统一走解析式）。
 - 合集链接若 B 站接口对游客态返回 `-404`（需登录或已失效），属既有接口行为；其封面 / 时长 / 分 P 填充逻辑与 UP 主分支共用，已通过 UP 主解析实测覆盖。
-- 解析类型以选项卡为准：`info --kind video|user|season|series`，四个选项卡与四个 CLI 子命令一一对应，不再靠链接或数字大小猜；链接只提取对应 ID，错配或没结果提示「没找到」。Tauri 侧仍只有一个 `inspect_video` 命令，kind 原样透传给 CLI。
+- 解析类型以选项卡为准：`info --kind video|user|season|series|collection`，五个选项卡与五个 CLI 子命令一一对应（收藏集下载走 `collection` 子命令），不再靠链接或数字大小猜；链接只提取对应 ID，错配或没结果提示「没找到」。Tauri 侧仍只有一个 `inspect_video` 命令，kind 原样透传给 CLI。
+- 装扮收藏集依赖 B 站公开接口 `x/vas/dlc_act/lottery/home_detail/v2`，接口字段曾在 `item_list` / `collect_list.collect_infos` / 数字键 `collect_list` 之间变动，CLI 三种结构都兼容；若活动下架或接口再次改版，解析会明确报错而不是静默下载空列表。二维码图片需在本地文件系统中，Web 远程模式不支持选择本机图片。
 - **season 与 series 不可合并**：实测 season_id 与 series_id 数值空间重合（`1701588` 同时是两个不同用户的有效合集/列表 ID），底层也是两个互不兼容的 API。core 保持 `resolveSeason()` / `resolveSeries()` 两个独立函数，CLI 保持 `season` / `series` 两个独立子命令，GUI 提供「合集」与「视频列表」两个独立选项卡；任何自动试接口或合并入口都会静默下载到错误集合。曾因裸 `/lists/<id>` 被误判为 user 导致「合集解析出来是 UP 主投稿」，现已从根上改为显式类型。Tauri 运行时调用 `bili-dl` Rust 可执行文件，改 `crates/bili-cli` / `crates/bili-core` 源码后必须重编才会生效；`pnpm dev:gui` / `tauri dev` 已自动串入 `cargo build -p bili-cli`，纯前端 `pnpm --filter @bili/desktop dev` 不会重编。

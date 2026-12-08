@@ -53,7 +53,7 @@ const showOwner = computed(() => !isUser.value && !!listInfo.value?.owner);
   flex: none;
   border-radius: 8px;
   overflow: hidden;
-  background: linear-gradient(150deg, var(--accent-soft), var(--accent-ring));
+  background: var(--cover-grad);
   display: grid;
   place-items: center;
   color: var(--accent);

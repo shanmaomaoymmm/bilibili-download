@@ -14,6 +14,9 @@
   --accent-ring: rgba(15, 108, 189, 0.20);
   --accent-on: #ffffff;
   --accent-tint: #e8f1fb;
+  // 封面 / 缩略图统一垫底渐变：跟随强调色，明暗主题与自定义 accent 自动适配。
+  // 透明 PNG 封面透出的底色即为主题色，不再用固定绿 / 红。
+  --cover-grad: linear-gradient(150deg, var(--accent-soft), var(--accent-ring));
   --card: rgba(255, 255, 255, 0.67);
   --card-strong: rgba(255, 255, 255, 0.90);
   // 浮层/弹层等需要完全遮住底层内容时使用的不透明表面色。

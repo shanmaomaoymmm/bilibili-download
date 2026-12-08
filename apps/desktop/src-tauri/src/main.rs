@@ -346,6 +346,15 @@ fn choose_download_dir() -> Result<Option<String>, String> {
         .map(|p| p.to_string_lossy().into_owned()))
 }
 
+/// 选择收藏集分享二维码图片；路径交给 CLI 解码，桌面端不引入图像库。
+#[tauri::command]
+fn choose_image_file() -> Result<Option<String>, String> {
+    Ok(rfd::FileDialog::new()
+        .add_filter("二维码图片", &["png", "jpg", "jpeg", "webp", "bmp"])
+        .pick_file()
+        .map(|p| p.to_string_lossy().into_owned()))
+}
+
 /// 下载缓存的可填上限（MB）：与 core 的 MemoryDownloadCache 一致，取系统物理内存的 20%。
 /// 前端用它给数字输入框设 max，超限即提示「数值无效」，不再静默钳制。
 #[tauri::command]
@@ -972,6 +981,47 @@ fn inspect_video(target: String, kind: Option<String>) -> Result<serde_json::Val
     })
 }
 
+/// 解码收藏集分享二维码：调用 CLI 的 qr-decode，返回图片里的链接文本。
+/// GUI 选图后先把二维码解成链接，填回输入框再发起解析，用户能看到真实链接。
+#[tauri::command]
+fn decode_collection_qr(path: String) -> Result<String, String> {
+    let root = project_root().ok_or_else(|| "找不到项目根目录，请先构建 CLI".to_string())?;
+    let mut cmd = Command::new(cli_binary(&root));
+    cmd.arg("qr-decode").arg(&path).arg("--json")
+        .current_dir(&root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("启动解码失败：{e}（请确认 Rust CLI 可执行文件完整）"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+            match v.get("type").and_then(|t| t.as_str()) {
+                Some("qr-decode") => {
+                    if let Some(text) = v.get("text").and_then(|t| t.as_str()) {
+                        return Ok(text.to_string());
+                    }
+                }
+                Some("error") => {
+                    return Err(v.get("message").and_then(|m| m.as_str())
+                        .unwrap_or("解码失败").to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+    let err = String::from_utf8_lossy(&output.stderr);
+    Err(format!("二维码解码失败：{}", err.trim()))
+}
+
 /// 列表项详情懒加载：批量调用 CLI 的 items --json，返回每项的分 P/时长/封面。
 /// GUI 在列表项滚动到视口时按 bvid 调用，避免一次性探测几万个视频。
 #[tauri::command]
@@ -1179,6 +1229,22 @@ fn push_inspect_history(entry: HistoryRecord) -> Result<(), String> {
         params![HISTORY_LIMIT],
     )
     .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_inspect_history(bvid: String) -> Result<(), String> {
+    let conn = open_db()?;
+    conn.execute("DELETE FROM inspect_history WHERE bvid = ?1", params![bvid])
+        .map_err(|e| format!("删除历史记录失败：{e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_inspect_history() -> Result<(), String> {
+    let conn = open_db()?;
+    conn.execute("DELETE FROM inspect_history", [])
+        .map_err(|e| format!("清空历史记录失败：{e}"))?;
     Ok(())
 }
 
@@ -1574,13 +1640,22 @@ fn open_user_space(mid: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// 把相对路径里的 `/` 统一为平台原生分隔符。
+/// 早期收藏集任务的 relPath 用正斜杠（如 `酣甜入梦/img/xxx.png`），
+/// Windows 的 explorer /select 对混合斜杠路径处理不可靠，这里兜底规范化。
+fn normalize_rel_path(rel: &str) -> PathBuf {
+    let sep = std::path::MAIN_SEPARATOR;
+    PathBuf::from(if sep == '/' { rel.to_string() } else { rel.replace('/', "\\") })
+}
+
 /// 用系统默认程序打开已下载的视频文件。
 /// dir 为下载根目录（绝对路径），rel 为相对根目录的文件路径。
 #[tauri::command]
 fn open_video_file(dir: String, rel: String) -> Result<(), String> {
     let base = PathBuf::from(&dir);
-    let full = if std::path::Path::new(&rel).is_absolute() {
-        PathBuf::from(&rel)
+    let rel = normalize_rel_path(&rel);
+    let full = if rel.is_absolute() {
+        rel
     } else {
         base.join(&rel)
     };
@@ -1617,8 +1692,9 @@ fn open_video_file(dir: String, rel: String) -> Result<(), String> {
 #[tauri::command]
 fn show_in_folder(dir: String, rel: String) -> Result<(), String> {
     let base = PathBuf::from(&dir);
-    let full = if std::path::Path::new(&rel).is_absolute() {
-        PathBuf::from(&rel)
+    let rel = normalize_rel_path(&rel);
+    let full = if rel.is_absolute() {
+        rel
     } else {
         base.join(&rel)
     };
@@ -1774,6 +1850,7 @@ fn main() {
             read_config,
             save_config,
             choose_download_dir,
+            choose_image_file,
             max_download_cache_mb,
             cache_cover,
             system_accent_color,
@@ -1790,9 +1867,12 @@ fn main() {
             webauthn_list,
             webauthn_revoke,
             inspect_video,
+            decode_collection_qr,
             inspect_items,
             list_inspect_history,
             push_inspect_history,
+            delete_inspect_history,
+            clear_inspect_history,
             list_download_queue,
             upsert_download_queue,
             clear_download_queue,

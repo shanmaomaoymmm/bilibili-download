@@ -66,6 +66,9 @@ export const ACCENT_PALETTE: string[] = [
   '#525E54', '#847545', '#7E735F', '#BAD80A', '#00A4EF', '#C50F1F', '#03787C', '#A4262C', '#004578',
 ];
 
+/** 桌面标题栏、Web 侧栏与 Web 登录页共用的应用名。 */
+export const APP_NAME = 'Bilibili Downloader';
+
 export const NAV_ITEMS: Array<{ key: NavKey; label: string; icon: string }> = [
   { key: 'download', label: '下载', icon: 'download' },
   { key: 'queue', label: '任务队列', icon: 'queue' },

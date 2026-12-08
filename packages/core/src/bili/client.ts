@@ -74,6 +74,22 @@ export async function request(url: string, opts: RequestOptions = {}): Promise<H
   throw lastErr;
 }
 
+/** 跟随重定向返回最终 URL：b23.tv 短链需要跳转后的地址才能提取 BV / av 号。 */
+export async function finalUrl(url: string, timeoutMs = 15000): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': UA },
+      signal: controller.signal,
+      redirect: 'follow',
+    });
+    return res.url;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface BiliResponse<T = any> {
   code: number;
   message: string;

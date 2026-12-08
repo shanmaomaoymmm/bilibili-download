@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
+import appIcon from '../assets/app-icon.png';
 import {
   webAuthnCapability, webAuthnLogin, webLogin, webSetup, type WebSession,
 } from '../bridge';
+import { APP_NAME } from '../constants';
 import FluentIcon from './FluentIcon.vue';
 
 const props = defineProps<{ session: WebSession }>();
@@ -85,6 +87,10 @@ async function loginWithPasskey() {
 
 <template>
   <div class="gate">
+    <div class="gate-brand">
+      <img class="gate-brand-icon" :src="appIcon" alt="" draggable="false" />
+      <strong>{{ APP_NAME }}</strong>
+    </div>
     <div class="gate-card card">
       <div class="gate-icon"><FluentIcon name="people" :size="28" /></div>
       <h1>{{ session.firstRun ? '设置 Web 远程账户' : '登录 Web 远程' }}</h1>
@@ -126,12 +132,31 @@ async function loginWithPasskey() {
 .gate {
   // 移动浏览器的 100vh 常把地址栏/底部工具栏算进去，导致视觉重心偏下。
   // 100dvh 是实际可见视口高度，能保证卡片真正水平垂直居中。
+  position: relative;
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
   place-items: center;
   padding: 20px;
   background: var(--bg);
+}
+.gate-brand {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+
+  strong { font-weight: 600; letter-spacing: 0.2px; }
+}
+.gate-brand-icon {
+  width: 26px;
+  height: 26px;
+  display: block;
+  border-radius: 7px;
 }
 .gate-card {
   width: min(420px, 100%);

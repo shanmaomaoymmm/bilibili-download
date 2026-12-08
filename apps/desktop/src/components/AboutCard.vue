@@ -1,0 +1,150 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { icon } from '@fortawesome/fontawesome-svg-core';
+import { faBilibili, faGithub } from '@fortawesome/free-brands-svg-icons';
+import { IS_WEB, invoke } from '../bridge';
+import { useAppState } from '../composables/useAppState';
+import qisatoLogo from '../assets/qisato-logo.svg';
+import qisatoLogoWhite from '../assets/qisato-logo-white.svg';
+
+const { dark, notify } = useAppState();
+
+// 品牌图标走 Font Awesome Free，不再手写内联 SVG。
+const githubIconHtml = icon(faGithub, { attributes: { 'aria-hidden': 'true' } }).html[0] ?? '';
+const bilibiliIconHtml = icon(faBilibili, { attributes: { 'aria-hidden': 'true' } }).html[0] ?? '';
+
+// logo 跟随明暗主题切换。
+const copyrightLogo = computed(() => (dark.value ? qisatoLogoWhite : qisatoLogo));
+
+/** 「关于」里的外链：Web 用浏览器新标签页，桌面/鸿蒙走系统默认浏览器。 */
+async function openCopyrightLink(url: string) {
+  if (IS_WEB) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  try {
+    await invoke('open_download_page', { url });
+  } catch (e) {
+    notify(`打开链接失败：${e}`);
+  }
+}
+</script>
+
+<template>
+  <!-- 本软件版权信息：三段式，简介 / 链接 / 许可与版权，用分隔线区隔。 -->
+  <div class="settings-section subtle-card copyright-card">
+    <h2 class="section-title">关于</h2>
+    <div class="copyright-body">
+      <div class="copyright-section copyright-intro">
+        <p class="copyright-desc">多功能 B 站下载器，支持视频、合集、收藏集下载。</p>
+        <img class="copyright-logo" :src="copyrightLogo" alt="Qisato" draggable="false" />
+      </div>
+      <div class="divider"></div>
+      <div class="copyright-section">
+        <div class="copyright-link-block">
+          <span class="copyright-label">项目地址</span>
+          <a class="copyright-link" href="https://github.com/shanmaomaoymmm/bilibili-download" target="_blank" rel="noopener noreferrer" @click.prevent="openCopyrightLink('https://github.com/shanmaomaoymmm/bilibili-download')">
+            <span class="fa-brand" v-html="githubIconHtml"></span>
+            <span>https://github.com/shanmaomaoymmm/bilibili-download</span>
+          </a>
+        </div>
+        <div class="copyright-link-block">
+          <span class="copyright-label">哔哩哔哩</span>
+          <a class="copyright-link" href="https://space.bilibili.com/2022345487" target="_blank" rel="noopener noreferrer" @click.prevent="openCopyrightLink('https://space.bilibili.com/2022345487')">
+            <span class="fa-brand" v-html="bilibiliIconHtml"></span>
+            <span>https://space.bilibili.com/2022345487</span>
+          </a>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="copyright-section">
+        <p class="copyright-license">本应用遵循 MPL-2.0 许可协议，请勿用于任何商业用途。</p>
+        <p class="copyright-owner">©2026 猫耳夏川</p>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped lang="scss">
+// 版权卡片：三段式（简介 / 链接 / 许可与版权），复用全局 .divider 分隔。
+.copyright-card .section-title { color: var(--text); }
+html:not([data-theme="dark"]) .copyright-card .section-title { color: #000; }
+.copyright-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.6;
+
+  p { margin: 0; }
+}
+.copyright-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.copyright-intro {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+
+  .copyright-desc { flex: 1; min-width: 0; }
+}
+.copyright-logo {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  display: block;
+}
+.copyright-desc { color: var(--text); }
+.copyright-link-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+.copyright-label { flex: none; color: var(--text-3); }
+.copyright-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+
+  &:hover { text-decoration: underline; }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+}
+.fa-brand {
+  display: inline-flex;
+  flex: none;
+  width: 15px;
+  height: 15px;
+
+  :deep(svg) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+  }
+}
+.copyright-license,
+.copyright-owner { color: var(--text-3); }
+
+// 浅色主题下「关于」卡片的标题与说明文字统一纯黑；
+// 两个链接保留 var(--accent) 主题色，Font Awesome 图标用 currentColor 跟随。
+// 深色主题仍用各自的主题文字色，避免黑底黑字。
+html[data-theme="light"] .copyright-card {
+  .section-title,
+  .copyright-body,
+  .copyright-desc,
+  .copyright-label,
+  .copyright-license,
+  .copyright-owner { color: #000; }
+}
+</style>

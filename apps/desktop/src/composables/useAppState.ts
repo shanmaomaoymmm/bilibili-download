@@ -20,8 +20,10 @@ import type {
   AccentMode,
   CliEvent,
   Codec,
+  CollectionAssetKind,
   DownloadKind,
   HistoryEntry,
+  InspectCollection,
   InspectItem,
   InspectItemDetail,
   InspectResult,
@@ -221,6 +223,8 @@ let itemDetailQueue: string[] = [];
 let itemDetailTimer: ReturnType<typeof setTimeout> | null = null;
 const batchQuality = ref('auto');
 const codecOrder = ref<Codec[]>(['avc', 'hevc', 'av1']);
+/** 装扮收藏集要下载的资源类型：默认卡面图 + 无水印动画，水印动画按需勾选。 */
+const collectionAssets = ref<Set<CollectionAssetKind>>(new Set<CollectionAssetKind>(['image', 'video']));
 const history = ref<HistoryEntry[]>([]);
 
 // ---------------------------------------------------------------------------
@@ -281,6 +285,9 @@ const videoInfo = computed(() =>
 );
 const listInfo = computed(() =>
   inspectResult.value?.kind === 'list' ? inspectResult.value : null,
+);
+const collectionInfo = computed(() =>
+  inspectResult.value?.kind === 'collection' ? (inspectResult.value as InspectCollection) : null,
 );
 /** index → item 的 O(1) 索引：isItemAllPages 等按 index 查找时，避免每行渲染都做一次 items.find()（O(n²)）。 */
 const itemByIndex = computed(() => {
@@ -390,9 +397,31 @@ async function pushHistory(e: HistoryEntry) {
   }
 }
 
+/** 删除单条解析历史；bvid 是各端持久化的唯一键。 */
+async function deleteHistory(bvid: string) {
+  try {
+    await invoke('delete_inspect_history', { bvid });
+    history.value = history.value.filter((h) => h.bvid !== bvid);
+    notify('已删除该条历史记录');
+  } catch (err) {
+    addLog('warn', `删除历史记录失败：${err}`);
+  }
+}
+
+/** 清空全部解析历史，下载队列不受影响。 */
+async function clearHistory() {
+  try {
+    await invoke('clear_inspect_history');
+    history.value = [];
+    notify('已清空历史记录');
+  } catch (err) {
+    addLog('warn', `清空历史记录失败：${err}`);
+  }
+}
+
 function useHistory(h: HistoryEntry) {
   // 历史条目按类型回填到对应选项卡；series 归属「合集」页，但解析仍要用 series 接口。
-  const next: DownloadKind = h.kind === 'user' || h.kind === 'video' || h.kind === 'series' ? h.kind : 'season';
+  const next: DownloadKind = h.kind === 'user' || h.kind === 'video' || h.kind === 'series' || h.kind === 'collection' ? h.kind : 'season';
   if (next !== kind.value) kind.value = next;
   inspectKind.value = h.kind;
   target.value = h.input;
@@ -825,6 +854,7 @@ function resetInspect() {
   itemPages.value = {};
   itemQuality.value = {};
   itemCodec.value = {};
+  collectionAssets.value = new Set<CollectionAssetKind>(['image', 'video']);
   itemDetailLoaded.value = new Set();
   itemDetailLoading.value = new Set();
   itemDetailQueue = [];
@@ -867,6 +897,9 @@ function applyInspectResult(result: InspectResult) {
       pageQuality.value[p.page] = 'auto';
       pageCodec.value[p.page] = '';
     }
+  } else if (result.kind === 'collection') {
+    // 装扮收藏集只按资源类型筛选，不走分 P / 清晰度选择。
+    collectionAssets.value = new Set<CollectionAssetKind>(['image', 'video']);
   } else {
     // 列表：默认全选所有项，每项默认全选所有分 P。
     listSelected.value = new Set(result.items.map((it) => it.index));
@@ -894,7 +927,8 @@ async function doInspect(options?: { silent?: boolean; source?: string }) {
     const label = kind.value === 'video' ? '视频链接或 BV 号'
       : kind.value === 'user' ? 'UP 主链接或 UID'
         : kind.value === 'series' ? '视频列表链接或 series_id'
-          : '合集链接或 season_id';
+          : kind.value === 'collection' ? '收藏集链接、二维码图片或 act_id:lottery_id'
+            : '合集链接或 season_id';
     return notify(`请先输入${label}`);
   }
   if (inspecting.value && !options?.silent) return;
@@ -920,8 +954,9 @@ async function doInspect(options?: { silent?: boolean; source?: string }) {
       const k: SourceKind = result.source;
       pushHistory({
         input: value, title: result.name, bvid: historyKey(k, value),
-        // 合集 / 视频列表也要带 UP 主昵称，与视频历史保持一致（旧版本这里写死为空）。
-        owner: result.owner, at: Date.now(), kind: k, result: JSON.stringify(result),
+        // 合集 / 视频列表也要带 UP 主昵称；装扮收藏集没有 UP 主，用固定标识。
+        owner: result.kind === 'collection' ? '装扮收藏集' : result.owner,
+        at: Date.now(), kind: k, result: JSON.stringify(result),
       });
     }
     addLog('success', `解析完成：${result.kind === 'video' ? result.title : result.name}`);
@@ -1055,6 +1090,50 @@ function startListBatchDownload() {
 
   const qlabel = batchQuality.value === 'auto' ? '自动最高' : batchQuality.value.toUpperCase();
   launchDownload(args, info.name, historyKey(info.source as DownloadKind, source), qlabel, codecOrderLabel.value);
+}
+
+/** 装扮收藏集：图片 / 无水印动画 / 水印动画是 CDN 直链，不需要清晰度与编码选择。 */
+function startCollectionDownload() {
+  const info = collectionInfo.value;
+  if (!info) return notify('请先解析装扮收藏集');
+  const source = inspectSource.value;
+  if (!source) return notify('请先解析装扮收藏集');
+  const assets = [...collectionAssets.value];
+  if (!assets.length) return notify('请至少选择一种资源类型');
+
+  const args: string[] = ['collection', source, '--assets', assets.join(',')];
+  args.push('--concurrency', String(concurrency.value));
+  if (force.value) args.push('-f');
+  const label = assets.map((a) => a === 'image' ? '图片' : a === 'video' ? '动画' : '水印动画').join(' + ');
+  launchDownload(
+    args,
+    info.name,
+    `collection:${info.actId}:${info.lotteryId}`,
+    '原画质',
+    label,
+  );
+}
+
+function toggleCollectionAsset(kind: CollectionAssetKind) {
+  const next = new Set(collectionAssets.value);
+  next.has(kind) ? next.delete(kind) : next.add(kind);
+  collectionAssets.value = next;
+}
+
+/** 选择本地二维码图片：先解出里面的分享链接，填回输入框并直接发起解析。 */
+async function chooseCollectionQr() {
+  try {
+    const file = await invoke<string | null>('choose_image_file');
+    if (!file) return;
+    const link = await invoke<string>('decode_collection_qr', { path: file });
+    target.value = link;
+    addLog('info', `二维码已解码：${link}`);
+    await doInspect({ source: link });
+  } catch (e) {
+    const msg = String(e);
+    notify('二维码解析失败');
+    addLog('error', `二维码解析失败：${msg}`);
+  }
 }
 
 /** 下载单个列表项：按该项选中的分 P，走单 BV 命令（序号即分 P 号）。 */
@@ -1228,7 +1307,8 @@ function handleCliLine(line: string) {
     const task = tasks.value.find((t) => t.id === activeRunId.value);
     if (task && Array.isArray(ev.items)) {
       task.items = ev.items.map((it) => ({
-        bvid: it.bvid, page: it.page, title: it.title, pic: it.pic,
+        bvid: it.bvid, page: it.page, title: it.title,
+        videoTitle: it.videoTitle || '', part: it.part || '', pic: it.pic,
         file: it.file, relPath: it.relPath || it.file,
         owner: it.owner || '', source: it.source || 'video',
         collectionName: it.collectionName || '', collectionKind: it.collectionKind || '',
@@ -1724,14 +1804,16 @@ function parseJsonItems(value: unknown): Task['items'] {
         bvid: String(x.bvid || ''),
         page: Number(x.page) || 1,
         title: String(x.title || ''),
+        videoTitle: String(x.videoTitle || ''),
+        part: String(x.part || ''),
         pic: String(x.pic || ''),
         file: String(x.file || ''),
         relPath: String(x.relPath || x.file || ''),
         owner: String(x.owner || ''),
-        source: (['video', 'user', 'season', 'series'].includes(String(x.source))
+        source: (['video', 'user', 'season', 'series', 'collection'].includes(String(x.source))
           ? x.source : 'video') as Task['items'][number]['source'],
         collectionName: String(x.collectionName || ''),
-        collectionKind: (['user', 'season', 'series'].includes(String(x.collectionKind))
+        collectionKind: (['user', 'season', 'series', 'collection'].includes(String(x.collectionKind))
           ? x.collectionKind : '') as Task['items'][number]['collectionKind'],
         index: Number(x.index) || 0,
         taskId: String(x.taskId || ''),
@@ -1879,21 +1961,22 @@ const state = {
   closeConfirmOpen, requestClose, doShutdown,
   inspecting, inspectStage, inspectResult, inspectSource, inspectKind,
   selectedPages, pageQuality, pageCodec, batchQuality,
-  listSelected, itemPages, itemQuality, itemCodec, codecOrder, history, tasks,
+  listSelected, itemPages, itemQuality, itemCodec, collectionAssets, codecOrder, history, tasks,
   itemDetailLoading, itemDetailLoaded,
   // 计算属性
-  showResult, cacheInvalid, isVideo, videoInfo, listInfo, activeCount, doneCount, overall, codecOrderLabel,
+  showResult, cacheInvalid, isVideo, videoInfo, listInfo, collectionInfo, activeCount, doneCount, overall, codecOrderLabel,
   accentColors,
   // 方法
   notify, addLog, qualityLabelFor, qualityOptionsFor, qualityOptionsForItem,
   codecLabelFor, codecOptionsFor, codecOptionsForItem, fmtDuration, formatTime,
-  loadHistory, pushHistory, useHistory,
+  loadHistory, pushHistory, deleteHistory, clearHistory, useHistory,
   refreshLoginState, checkExpiredCredentials, openUserSpace, logout, openVideoFile, showInFolder, openLoginDialog, closeLoginDialog, refreshQr,
   togglePage, isAllPagesSelected, toggleAllPages, effectiveSelected,
   toggleListItem, isAllListItemsSelected, toggleAllListItems, isItemAllPages, toggleItemAllPages, toggleItemPage, listSelectionSpec,
   loadItemDetail, observeItemDetail, unobserveItemDetail,
   switchKind, resetInspect, reparseCurrent, doInspect, historyKey,
   launchDownload, startBatchDownload, startPageDownload, startListBatchDownload, startItemDownload,
+  startCollectionDownload, toggleCollectionAsset, chooseCollectionQr,
   pauseTask, resumeTask, redownloadTask, deleteTasks,
   markTask, handleCliLine, loadConfig, changeDownloadDir,
   setThemeMode, setAccentMode, chooseAccent, refreshSystemAccent, refreshMaxCache, windowAction,

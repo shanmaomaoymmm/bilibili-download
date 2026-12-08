@@ -45,7 +45,7 @@ pub struct Cli {
     guest: bool,
     #[arg(long, global = true)]
     max_pages: Option<usize>,
-    #[arg(long, global = true, value_parser = ["video", "user", "season", "series"])]
+    #[arg(long, global = true, value_parser = ["video", "user", "season", "series", "collection"])]
     kind: Option<String>,
     /// 启动 Web 远程服务（可复用桌面端界面，手机同局域网访问）。
     #[arg(short = 's', long, global = true)]
@@ -63,6 +63,16 @@ enum Commands {
     User { targets: Vec<String> },
     Season { targets: Vec<String> },
     Series { targets: Vec<String> },
+    /// 下载 B 站数字收藏集（装扮收藏集）的图片与动画。
+    /// 目标可以是分享链接、二维码图片路径或 act_id:lottery_id。
+    Collection {
+        targets: Vec<String>,
+        #[arg(long, default_value = "image,video")]
+        assets: String,
+        /// 只下载前 N 个资产，便于预览/测试。
+        #[arg(long)]
+        limit: Option<usize>,
+    },
     Info { target: String },
     Items { bvids: Vec<String> },
     Login,
@@ -74,6 +84,8 @@ enum Commands {
     WebRemote { action: String },
     /// 内部命令：给 Tauri 下载封面图到本地缓存。
     Cover { url: String, dest: String },
+    /// 内部命令：解码本地二维码图片，输出其中的链接供 GUI 直接发起解析。
+    QrDecode { path: String },
 }
 
 fn apply_overrides(mut cfg: Config, cli: &Cli) -> Result<Config> {
@@ -254,18 +266,27 @@ pub async fn run_with_args(
         Commands::Login => {
             authenticate(&reporter, cli.guest, true).await?;
         }
+        Commands::QrDecode { path } => {
+            let text = crate::collection::decode_qr(std::path::Path::new(path))?;
+            reporter.data(json!({ "type": "qr-decode", "text": text }));
+        }
         Commands::Info { target } => {
             let kind = cli.kind.as_deref();
-            let mut result = inspect(target, &api, cli.max_pages, kind).await?;
-            if !cli.json {
-                if let Some(obj) = result.as_object_mut() {
-                    if let Some(pic) = obj.get("pic").and_then(Value::as_str) {
-                        let display = cover_display(pic);
-                        obj.insert("pic".into(), Value::String(display));
+            if kind == Some("collection") {
+                let info = crate::collection::inspect(target).await?;
+                reporter.data(json!({ "type": "info", "result": serde_json::to_value(info)? }));
+            } else {
+                let mut result = inspect(target, &api, cli.max_pages, kind).await?;
+                if !cli.json {
+                    if let Some(obj) = result.as_object_mut() {
+                        if let Some(pic) = obj.get("pic").and_then(Value::as_str) {
+                            let display = cover_display(pic);
+                            obj.insert("pic".into(), Value::String(display));
+                        }
                     }
                 }
+                reporter.data(json!({ "type": "info", "result": result }));
             }
-            reporter.data(json!({ "type": "info", "result": result }));
         }
         Commands::Items { bvids } => {
             let items = inspect_items(&api, bvids.clone()).await;
@@ -317,6 +338,37 @@ pub async fn run_with_args(
                 "command": command,
                 "files": outcome.files,
                 "dir": outcome.dir,
+            }));
+        }
+        Commands::Collection { targets, assets, limit } => {
+            if targets.is_empty() {
+                return Err(anyhow!("请提供输入: collection <分享链接|二维码图片|act_id:lottery_id>"));
+            }
+            let dir = resolve_path(&cfg.download_dir);
+            let mut files = Vec::new();
+            for input in targets {
+                reporter.info(format!("解析装扮收藏集: {input}"));
+                let info = crate::collection::inspect(input).await?;
+                reporter.info(format!(
+                    "收藏集「{}」：{} 个可下载资产",
+                    info.name,
+                    info.assets.len()
+                ));
+                let outcome = crate::collection::download(
+                    &info, assets, *limit, &cfg, &reporter, &dir, cli.force, cli.dry_run,
+                )
+                .await?;
+                reporter.info(format!(
+                    "完成：{} 个下载，{} 个跳过，{} 个失败",
+                    outcome.ok, outcome.skipped, outcome.failed
+                ));
+                files.extend(outcome.files);
+            }
+            reporter.data(json!({
+                "type": "done",
+                "command": "collection",
+                "files": files,
+                "dir": dir.to_string_lossy(),
             }));
         }
     }

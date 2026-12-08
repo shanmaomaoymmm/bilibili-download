@@ -133,6 +133,19 @@ impl BiliApi {
         Err(anyhow!("B站接口风控重试失败: {base}"))
     }
 
+    /// av 号（aid）换 BV 号：b23.tv 短链可能跳到 /video/av<aid>，下载链路统一用 BV。
+    pub async fn bvid_from_aid(&self, aid: u64) -> Result<String> {
+        let url = format!("https://api.bilibili.com/x/web-interface/view?aid={aid}");
+        let headers = self.http.auth_headers(&self.cookies, Some("https://www.bilibili.com/"));
+        let r = self.http.get_json(&url, &header_pairs(&headers)).await?;
+        if r.get("code").and_then(Value::as_i64) != Some(0) {
+            return Err(anyhow!("av{} 解析失败: {}", aid, r.get("message").and_then(Value::as_str).unwrap_or("")));
+        }
+        r.get("data").and_then(|d| d.get("bvid")).and_then(Value::as_str)
+            .map(String::from)
+            .ok_or_else(|| anyhow!("av{aid} 没有对应的 BV 号"))
+    }
+
     pub async fn video_info(&self, bvid: &str) -> Result<VideoInfo> {
         let url = format!("https://api.bilibili.com/x/web-interface/view?bvid={bvid}");
         let headers = self.http.auth_headers(&self.cookies, Some(&format!("https://www.bilibili.com/video/{bvid}/")));

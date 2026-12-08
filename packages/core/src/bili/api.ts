@@ -158,6 +158,16 @@ export class BiliApi {
   }
 
   /** 视频详情（无需签名）。 */
+  /** av 号（aid）换 BV 号：b23.tv 短链可能跳到 /video/av<aid>。 */
+  async bvidFromAid(aid: number): Promise<string> {
+    const r = await getJson(
+      `https://api.bilibili.com/x/web-interface/view?aid=${aid}`,
+      { headers: this.authHeaders('https://www.bilibili.com/') },
+    );
+    if (r.code !== 0 || !r.data?.bvid) throw new Error(`av${aid} 解析失败: ${r.code} ${r.message}`);
+    return r.data.bvid as string;
+  }
+
   async videoInfo(bvid: string): Promise<VideoInfo> {
     const r = await getJson(
       `https://api.bilibili.com/x/web-interface/view?bvid=${encodeURIComponent(bvid)}`,

@@ -38,11 +38,12 @@ Web 界面复用桌面端界面，但有三点差异：下载目录用文本输�
 
 | 命令 | 用途 |
 |---|---|
-| `video <BV号或链接...>` | 下载单个/多个视频 |
+| `video <BV号或链接...>` | 下载单个/多个视频；支持 b23.tv 短链（跟随跳转到 BV / av 号） |
 | `user <空间链接或UID...>` | 下载 UP 主全部投稿 |
 | `season <合集链接或season_id...>` | 下载合集（与 series 的 ID 会重合，必须显式选） |
 | `series <列表链接或series_id...>` | 下载视频列表（与 season 的 ID 会重合，必须显式选） |
-| `info <目标>` | 只解析信息，不下载 |
+| `collection <分享链接\|二维码图片\|act_id:lottery_id...>` | 下载 B 站数字收藏集（装扮收藏集）的卡面图与动画，无需登录 |
+| `info <目标>` | 只解析信息，不下载；加 `--kind collection` 解析装扮收藏集 |
 | `items <BV号...>` | 批量查询分 P / 时长 / 大小 / 封面 |
 | `login` | 扫码登录并保存 Cookie |
 | `auth status` | 查看登录状态 |
@@ -61,7 +62,9 @@ Web 界面复用桌面端界面，但有三点差异：下载目录用文本输�
 | `-dc, --codec <编码...>` | 编码优先级，如 `-dc av1 hevc avc` |
 | `-p, --pages <范围>` | 选择项：合集按视频序号，单 BV 按分 P 号，如 `4-6`、`4,5(2)` |
 | `--all-pages` | 下载多 P 视频的全部分 P |
-| `-d, --dir <路径>` | 下载目录（默认 `./download`） |
+| `--assets <类型>` | 仅 `collection` 使用：`image,video,watermark` 或 `all`，逗号分隔，默认 `image,video` |
+| `--limit <n>` | 仅 `collection` 使用：只下载前 N 个资产，便于预览/测试 |
+| `-d, --dir <路径>` | 下载目录（默认取系统下载目录，在 config 首次生成时写入；已有配置不变） |
 | `--concurrency <n>` | 并发数 |
 | `--guest` | 跳过登录提示，以游客模式下载（最高约 480P） |
 | `--dry-run` | 只解析，不下载 |
@@ -76,12 +79,21 @@ Web 界面复用桌面端界面，但有三点差异：下载目录用文本输�
 bili-dl.exe login
 bili-dl.exe video BV17AKg6CEYH -q 1080
 bili-dl.exe video BV1VV4y1U7Kn -p 4-6
+bili-dl.exe video "https://b23.tv/yRRXVZP"      :: b23.tv 短链自动解析为 BV 号
 bili-dl.exe user https://space.bilibili.com/23441875
 bili-dl.exe season "https://space.bilibili.com/96575424/lists/1701588?type=season"
 bili-dl.exe series "https://space.bilibili.com/96575424/lists/1591574?type=series"
+bili-dl.exe info "https://b23.tv/SNCyKl8" --kind collection
+bili-dl.exe collection "https://b23.tv/SNCyKl8" --assets image,video
+bili-dl.exe collection "C:\path\to\qrcode.png" --assets all --limit 5
+bili-dl.exe collection 100858:100859 -d .\download
 bili-dl.exe config
 bili-dl.exe config concurrency 4
 bili-dl.exe auth logout
 ```
+
+装扮收藏集下载不需要登录：`collection` 直接读取公开的收藏集详情接口，视频/图片是 CDN 直链，因此 `-q` / `-dc` 对它无效。分享二维码图片由 CLI 本地解码成链接（内部命令 `qr-decode <图片路径> --json` 只解码不下载，GUI 用它先解出链接再发起解析）；若链接只带 `act_id`，会尝试 `act_id+1` 或活动列表反查 `lottery_id`。下载按活动名分目录：卡面图在 `img/`，无水印动画在 `video/`，水印动画在 `watermark_video/`；同名同大小的文件默认跳过，`-f` 覆盖。
+
+视频链接支持 b23.tv 短链：`video` / `info` 会跟随跳转到 `www.bilibili.com/video/BV…` 或 `av<aid>`，后者由 `x/web-interface/view?aid=` 换成 BV 号；解析阶段就把短链转成 BV 号，下载时不再依赖短链是否仍有效。短链看不出资源类型，默认按视频解释；收藏集短链必须显式加 `--kind collection`（GUI 里选「装扮收藏集」选项卡即如此）。
 
 游客模式无需登录，但清晰度受限，充电/大会员内容不可下载。GUI 与 CLI 共用同一份 `data\`，登录一次两边都可用。

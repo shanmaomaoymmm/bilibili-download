@@ -630,10 +630,11 @@ pub async fn run_download(
         .iter()
         .map(|j| {
             let part = j.info.pages.iter().find(|p| p.page == j.page).map(|p| p.part.clone()).unwrap_or_default();
-            let title = if j.info.pages.len() > 1 && !part.is_empty() && part != j.info.title {
-                format!("{} · {}", j.info.title, part)
+            let video_title = j.info.title.clone();
+            let title = if j.info.pages.len() > 1 && !part.is_empty() && part != video_title {
+                format!("{video_title} · {part}")
             } else {
-                j.info.title.clone()
+                video_title.clone()
             };
             let file = render_name(cfg, &j.info, j.page);
             let rel = path_relative(downdir, &j.target_dir.join(&file));
@@ -641,6 +642,8 @@ pub async fn run_download(
                 bvid: j.bvid.clone(),
                 page: j.page,
                 title,
+                video_title,
+                part,
                 pic: if j.info.pic.is_empty() {
                     j.reference.pic.clone().unwrap_or_default()
                 } else {

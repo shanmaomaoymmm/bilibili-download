@@ -155,7 +155,7 @@ const codecOpts = computed(() => [
   flex: none;
   border-radius: 5px;
   overflow: hidden;
-  background: linear-gradient(150deg, var(--accent-soft), var(--accent-ring));
+  background: var(--cover-grad);
   display: grid;
   place-items: center;
   color: var(--accent);

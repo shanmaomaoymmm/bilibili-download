@@ -51,6 +51,17 @@
 
 ---
 
+## 3. Font Awesome Free（界面品牌图标）
+
+设置页「关于」卡片使用 `@fortawesome/fontawesome-svg-core` 与 `@fortawesome/free-brands-svg-icons`（7.3.1）渲染 GitHub 与 Bilibili 品牌图标，图标随前端产物一起分发。
+
+- 图标：CC BY 4.0；字体：SIL OFL 1.1；代码：MIT
+- 作者：Fonticons, Inc.
+- 主页：<https://fontawesome.com/>
+- 许可全文：<https://fontawesome.com/license/free>
+
+---
+
 ## 说明
 
 - 本文件提供第三方组件的「显著声明」。各组件许可证全文随对应平台的分发产物提供。

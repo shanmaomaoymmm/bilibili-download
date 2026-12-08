@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import appIcon from '../assets/app-icon.png';
 import { invoke, IS_HARMONY, OS_PLATFORM } from '../bridge';
+import { APP_NAME } from '../constants';
 import { useAppState } from '../composables/useAppState';
 import FluentIcon from './FluentIcon.vue';
 
@@ -24,7 +25,7 @@ function onTitlePointerDown(e: PointerEvent) {
     </div>
     <div class="brand" data-tauri-drag-region>
       <img class="brand-icon" :src="appIcon" alt="" draggable="false" />
-      <span class="brand-name" data-tauri-drag-region>Bilibili Downloader</span>
+      <span class="brand-name" data-tauri-drag-region>{{ APP_NAME }}</span>
     </div>
     <div v-if="OS_PLATFORM !== 'macos'" class="window-actions">
       <button class="chrome-btn" title="最小化" @click="windowAction('min')">

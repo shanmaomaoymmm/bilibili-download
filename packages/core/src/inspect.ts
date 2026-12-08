@@ -1,6 +1,6 @@
 /** 视频解析（不下载）：输出可供 GUI 渲染的元信息与分 P 探测结果。 */
 import { BiliApi, type PageInspection } from './bili/api';
-import { detectKind, extractBvid, resolve, fetchUserProfile, type InputKind } from './resolver';
+import { detectKind, resolve, resolveBvid, fetchUserProfile, type InputKind } from './resolver';
 import type { CollectionMeta } from './types';
 
 export interface InspectVideo {
@@ -62,7 +62,28 @@ export interface InspectList {
  * 因此几万投稿也能秒开，不会因为探测上限被截断。
  */
 
-export type InspectResult = InspectVideo | InspectList;
+/** 装扮收藏集里的单张卡面图或无水印/水印动画。 */
+export interface InspectCollectionItem {
+  id: string;
+  name: string;
+  kind: 'image' | 'video' | 'watermark';
+  url: string;
+  pic: string;
+  duration: number;
+}
+
+/** 数字收藏集（装扮收藏集）解析结果，由 Rust CLI 的 info --kind collection 返回。 */
+export interface InspectCollection {
+  kind: 'collection';
+  source: 'collection';
+  name: string;
+  cover: string;
+  actId: number;
+  lotteryId: number;
+  items: InspectCollectionItem[];
+}
+
+export type InspectResult = InspectVideo | InspectList | InspectCollection;
 
 /** 封面在文本终端下的展示：文件名 + 短哈希，不打印 URL/图片。 */
 export function coverDisplay(pic: string): string {
@@ -101,8 +122,7 @@ export async function inspect(
   const kind = forcedKind || detectKind(input);
 
   if (kind === 'video') {
-    const bvid = extractBvid(input);
-    if (!bvid) throw new Error('没找到');
+    const bvid = await resolveBvid(api, input);
     const info = await api.videoInfo(bvid);
     const pages = await mapLimit(info.pages, 4, async (p) => {
       try {

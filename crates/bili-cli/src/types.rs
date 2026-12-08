@@ -27,10 +27,18 @@ pub struct Config {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
+/// 系统默认下载目录：Windows 跟随 OneDrive 重定向，拿不到时回退相对目录。
+pub fn default_download_dir() -> String {
+    dirs::download_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "./download".into())
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
-            download_dir: "./download".into(),
+            download_dir: default_download_dir(),
             naming_template: "{title}_{bvid}_{owner}_{page}.mp4".into(),
             multi_page_dir_template: "{title}_{bvid}_{owner}".into(),
             collection_dir_template: "{name}_{id}".into(),
@@ -186,6 +194,10 @@ pub struct DownloadPlanItem {
     pub bvid: String,
     pub page: u32,
     pub title: String,
+    /// 视频主标题（多 P 时 title 为「主标题 · 分 P 标题」），供 GUI 按视频折叠。
+    pub video_title: String,
+    /// 分 P 标题（单 P 为空或与主标题相同），供 GUI 折叠内展示。
+    pub part: String,
     pub pic: String,
     pub file: String,
     pub rel_path: String,

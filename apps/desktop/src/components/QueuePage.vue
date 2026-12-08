@@ -1,133 +1,89 @@
 <script setup lang="ts">
-import { IS_WEB } from '../bridge';
 import { computed, ref, watch } from 'vue';
 import { useAppState } from '../composables/useAppState';
-import { useImageCache } from '../composables/useImageCache';
-import type { Task, TaskItem } from '../types';
+import {
+  allNodeKeys, buildQueueTree, videoNodes, type QueueNode,
+} from '../composables/useQueueTree';
+import QueueNodeRow from './QueueNodeRow.vue';
 import FluentIcon from './FluentIcon.vue';
 
-const { coverSrc } = useImageCache();
-
 const {
-  tasks, clearQueue, pauseTask, resumeTask, redownloadTask,
-  openVideoFile, showInFolder, askDelete,
+  tasks, clearQueue, pauseTask, resumeTask, redownloadTask, askDelete,
 } = useAppState();
 
-/** 扁平化后的队列行：每个实际下载的视频（分 P）独立一行。 */
-interface QueueRow {
-  key: string;
-  task: Task;
-  item: TaskItem;
-}
-
-const rows = computed<QueueRow[]>(() => {
-  const out: QueueRow[] = [];
-  for (const task of tasks.value) {
-    if (!task.items.length) {
-      // 旧任务/未收到 plan：保留一行占位，避免任务凭空消失。
-      out.push({
-        key: `${task.id}-legacy`, task,
-        item: {
-          bvid: task.bvid, page: 1, title: task.title, pic: '', file: '',
-          owner: '', source: 'video', collectionName: '', collectionKind: '',
-          index: 0, taskId: task.id, status: task.status,
-        },
-      });
-      continue;
-    }
-    for (const item of task.items) {
-      out.push({ key: `${task.id}-${item.bvid}-${item.page}-${item.file}`, task, item });
-    }
-  }
-  return out;
-});
-
+/** 集合 → 视频 → 分 P；两个层级可折叠，单视频单 P 不套层。 */
+const nodes = computed<QueueNode[]>(() => buildQueueTree(tasks.value));
+const expanded = ref<Set<string>>(new Set());
+/** 勾选粒度是「视频」：勾集合 = 勾内部分 P 全部视频，分 P 不单独勾选。 */
 const selected = ref<Set<string>>(new Set());
 
-function rowStatusLabel(item: TaskItem): string {
-  if (item.status === 'running') return `下载中 ${progressOf(item)}%`;
-  if (item.status === 'paused') return '已暂停';
-  if (item.status === 'done') return '已下载';
-  if (item.status === 'failed') return '失败';
-  return '排队中';
-}
+const nodeByKey = computed(() => {
+  const map = new Map<string, QueueNode>();
+  const walk = (list: QueueNode[]) => {
+    for (const node of list) {
+      map.set(node.key, node);
+      walk(node.children);
+    }
+  };
+  walk(nodes.value);
+  return map;
+});
 
-function badgeClass(status: string): string {
-  if (status === 'done') return 'success';
-  if (status === 'failed') return 'warn';
-  if (status === 'paused') return 'paused';
-  if (status === 'running') return 'running';
-  return '';
-}
+/** 所有可选视频（集合展开为其下视频），用于「全选 N/M 个视频」。 */
+const allVideos = computed(() => videoNodes(nodes.value));
 
-/** 进度条数值：已完成 100、失败/排队 0、其余取上报的字节百分比。 */
-function progressOf(item: TaskItem): number {
-  if (item.status === 'done') return 100;
-  if (item.status === 'queued' || item.status === 'failed') return 0;
-  return item.progress ?? 0;
-}
-
-/** 是否显示进度条：进行中、暂停、完成的行都显示（排队显示空槽）。 */
-function showProgress(item: TaskItem): boolean {
-  return item.status !== 'failed';
-}
-
-/** 来源标注：仅合集/视频列表需要额外标注；单视频与 UP 主空间由 owner 字段体现。 */
-function sourceTag(item: TaskItem): string {
-  const name = item.collectionName;
-  if (item.source === 'series') return name ? `视频列表 · ${name}` : '视频列表';
-  if (item.source === 'season') return name ? `合集 · ${name}` : '合集';
-  return '';
-}
-
-/** 标题兜底：plan 未带标题时用任务标题 + 分 P 号。 */
-function itemTitle(item: TaskItem, task: Task): string {
-  return item.title || `${task.title} · P${item.page}`;
-}
-
-/** UP 主兜底：旧任务 items 无 owner，按任务标题推断（user 来源标题即 UP 主名）。 */
-function ownerOf(row: QueueRow): string {
-  if (row.item.owner) return row.item.owner;
-  // 单视频任务的标题就是视频标题，无法推断 UP 主；合集/列表用任务名做兜底。
-  if (row.item.collectionName) return row.item.collectionName.split(' · ')[0];
-  if (row.item.source === 'user' || row.item.source === 'season' || row.item.source === 'series') {
-    return row.task.title || '';
+/** 选中集合时按其下全部视频计入勾选。 */
+const selectedVideos = computed(() => {
+  const out = new Map<string, QueueNode>();
+  for (const key of selected.value) {
+    const node = nodeByKey.value.get(key);
+    if (!node) continue;
+    if (node.kind === 'group') {
+      for (const video of node.children) out.set(video.key, video);
+    } else if (node.kind === 'video' || node.kind === 'single') {
+      out.set(node.key, node);
+    }
   }
-  return '';
-}
+  return [...out.values()];
+});
+const selectedVideoKeys = computed(() => new Set(selectedVideos.value.map((v) => v.key)));
 
-/** 相对路径兜底：旧任务无 relPath 时从 task.files 按文件名匹配。 */
-function relPathOf(row: QueueRow): string {
-  if (row.item.relPath) return row.item.relPath;
-  if (!row.task.dir) return '';
-  const hit = row.task.files.find((f) => f.split(/[\\/]/).pop() === row.item.file);
-  return hit || row.item.file;
-}
+const allSelected = computed(() => allVideos.value.length > 0 && selectedVideos.value.length === allVideos.value.length);
+/** 批量操作映射到所属任务：一个下载进程 = 一个任务，去重后执行。 */
+const selectedTaskIds = computed(() => [...new Set(selectedVideos.value.map((v) => v.task.id))]);
+const canPause = computed(() => selectedVideos.value.some((v) => v.status === 'running' || v.status === 'queued'));
+const canResume = computed(() => selectedVideos.value.some((v) => v.status === 'paused'));
+const canRedownload = computed(() => selectedVideos.value.some((v) => v.status !== 'running'));
 
-// 细粒度更新：ref 包裹的 Set 是响应式的，原地增删只触发相关行的 patch，
-// 避免整表替换导致所有行重渲染（队列很大时这是主要卡顿来源之一）。
+/** 细粒度更新：原地增删响应式 Set 只触发相关行，避免整表替换。 */
 function toggle(key: string) {
   selected.value.has(key) ? selected.value.delete(key) : selected.value.add(key);
 }
 
-function toggleAll() {
-  const all = rows.value.map((r) => r.key);
-  const shouldSelect = !all.every((k) => selected.value.has(k));
-  for (const k of all) shouldSelect ? selected.value.add(k) : selected.value.delete(k);
+function toggleExpand(key: string) {
+  expanded.value.has(key) ? expanded.value.delete(key) : expanded.value.add(key);
 }
 
-const allSelected = computed(() => rows.value.length > 0 && rows.value.every((r) => selected.value.has(r.key)));
-const selectedRows = computed(() => rows.value.filter((r) => selected.value.has(r.key)));
-/** 批量操作映射到所属任务：一个下载进程 = 一个任务，去重后执行。 */
-const selectedTaskIds = computed(() => [...new Set(selectedRows.value.map((r) => r.task.id))]);
-const canPause = computed(() => selectedRows.value.some((r) => r.item.status === 'running' || r.item.status === 'queued'));
-const canResume = computed(() => selectedRows.value.some((r) => r.item.status === 'paused'));
-const canRedownload = computed(() => selectedRows.value.some((r) => r.item.status !== 'running'));
+function toggleAll() {
+  if (allSelected.value) {
+    selected.value.clear();
+    return;
+  }
+  for (const node of nodes.value) selected.value.add(node.key);
+}
 
-// 任务被删除后清掉对应的勾选，避免出现「全选 (0/1)」里残留的幽灵选中。
-watch(rows, (list) => {
-  const keys = new Set(list.map((r) => r.key));
-  for (const k of [...selected.value]) if (!keys.has(k)) selected.value.delete(k);
+/** 集合半选态：自身未勾选但内部有视频被勾选。 */
+function indeterminateOf(node: QueueNode): boolean {
+  if (node.kind !== 'group' || selected.value.has(node.key)) return false;
+  const picked = node.children.filter((v) => selectedVideoKeys.value.has(v.key)).length;
+  return picked > 0 && picked < node.children.length;
+}
+
+// 任务被删除/重建后清掉对应的勾选与展开状态，避免残留的幽灵行。
+watch(nodes, (list) => {
+  const keys = allNodeKeys(list);
+  for (const key of [...selected.value]) if (!keys.has(key)) selected.value.delete(key);
+  for (const key of [...expanded.value]) if (!keys.has(key)) expanded.value.delete(key);
 });
 
 function batchPause() {
@@ -146,7 +102,7 @@ function batchRedownload() {
     <div class="page-head">
       <div>
         <h1>任务队列</h1>
-        <p class="section-sub">每个视频独立一行，实时查看分 P 下载与合成状态，支持暂停续传与批量操作。</p>
+        <p class="section-sub">集合与多 P 视频按层级折叠展示，展开可查看每个视频及其分 P 的实时状态。</p>
       </div>
       <div class="head-actions">
         <fluent-button :disabled.prop="!canPause" title="暂停勾选视频所属的下载任务" @click="batchPause">
@@ -158,7 +114,7 @@ function batchRedownload() {
         <fluent-button :disabled.prop="!canRedownload" title="重新下载勾选视频" @click="batchRedownload">
           <FluentIcon slot="start" name="redo" :size="15" /> 重新下载
         </fluent-button>
-        <fluent-button :disabled.prop="!selectedRows.length" appearance="steer" title="删除勾选视频" @click="askDelete(selectedTaskIds, selectedRows.length)">
+        <fluent-button :disabled.prop="!selectedVideos.length" title="删除勾选视频" @click="askDelete(selectedTaskIds, selectedVideos.length)">
           <FluentIcon slot="start" name="delete" :size="15" /> 删除
         </fluent-button>
         <fluent-button title="清空已完成/失败任务" @click="clearQueue">
@@ -171,80 +127,72 @@ function batchRedownload() {
       <div class="list-toolbar">
         <label class="select-all">
           <input type="checkbox" :checked="allSelected" @change="toggleAll" />
-          <span class="tiny muted">全选（{{ selectedRows.length }}/{{ rows.length }}）</span>
+          <span class="tiny muted">全选（{{ selectedVideos.length }}/{{ allVideos.length }} 个视频）</span>
         </label>
         <span class="tiny muted batch-hint">暂停 / 继续作用于同一批下载任务</span>
       </div>
 
       <div class="queue-scroll">
-        <div
-          v-for="row in rows"
-          :key="row.key"
-          class="video-row"
-          :class="{ selected: selected.has(row.key), legacy: !row.item.file }"
-        >
-          <input class="row-check" type="checkbox" :checked="selected.has(row.key)" @change="toggle(row.key)" />
+        <template v-for="(node, index) in nodes" :key="node.key">
+          <div class="queue-root">
+            <QueueNodeRow
+              :node="node"
+              :level="0"
+              :first="index === 0"
+              :selected="selected.has(node.key)"
+              :expanded="expanded.has(node.key)"
+              :indeterminate="indeterminateOf(node)"
+              @toggle-select="toggle"
+              @toggle-expand="toggleExpand"
+            />
 
-          <div class="video-cover" :class="row.item.status">
-            <img v-if="row.item.pic" :src="coverSrc(row.item.pic)" alt="封面" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
-            <FluentIcon v-else name="film" :size="20" />
+            <!-- 集合下：视频 → 分 P；单个多 P 视频：直接展开分 P。最多两层折叠。 -->
+            <Transition name="collapse">
+              <div v-if="expanded.has(node.key)" class="collapse-panel">
+                <div class="collapse-inner">
+                  <template v-if="node.kind === 'group'">
+                    <template v-for="video in node.children" :key="video.key">
+                      <QueueNodeRow
+                        :node="video"
+                        :level="1"
+                        :selected="selected.has(video.key)"
+                        :expanded="expanded.has(video.key)"
+                        @toggle-select="toggle"
+                        @toggle-expand="toggleExpand"
+                      />
+                      <Transition name="collapse">
+                        <div v-if="expanded.has(video.key)" class="collapse-panel">
+                          <div class="collapse-inner">
+                            <QueueNodeRow
+                              v-for="part in video.children"
+                              :key="part.key"
+                              :node="part"
+                              :level="2"
+                              :selected="false"
+                              :expanded="false"
+                            />
+                          </div>
+                        </div>
+                      </Transition>
+                    </template>
+                  </template>
+                  <template v-else>
+                    <QueueNodeRow
+                      v-for="part in node.children"
+                      :key="part.key"
+                      :node="part"
+                      :level="1"
+                      :selected="false"
+                      :expanded="false"
+                    />
+                  </template>
+                </div>
+              </div>
+            </Transition>
           </div>
+        </template>
 
-          <div class="video-info">
-            <div class="video-title">{{ itemTitle(row.item, row.task) }}</div>
-            <div class="video-meta tiny muted">
-              <template v-if="ownerOf(row)">
-                <span class="video-owner">{{ ownerOf(row) }}</span>
-                <span class="dot">·</span>
-              </template>
-              <span>{{ row.item.bvid }}</span>
-              <span class="dot">·</span>
-              <span>P{{ row.item.page }}</span>
-              <template v-if="sourceTag(row.item)">
-                <span class="dot">·</span>
-                <span class="source-tag">{{ sourceTag(row.item) }}</span>
-              </template>
-            </div>
-          </div>
-
-          <span class="badge" :class="badgeClass(row.item.status)">{{ rowStatusLabel(row.item) }}</span>
-
-          <div class="row-actions">
-            <template v-if="row.item.status === 'done'">
-              <button class="action-btn" title="打开视频" @click="openVideoFile(row.task.dir || '', relPathOf(row))">
-                <FluentIcon name="play" :size="16" />
-              </button>
-              <button v-if="!IS_WEB" class="action-btn" title="打开视频所在目录" @click="showInFolder(row.task.dir || '', relPathOf(row))">
-                <FluentIcon name="folder" :size="16" />
-              </button>
-            </template>
-            <button v-if="row.item.status === 'running' || row.item.status === 'queued'" class="action-btn" title="暂停所属下载任务" @click="pauseTask(row.task.id)">
-              <FluentIcon name="pause" :size="16" />
-            </button>
-            <button v-if="row.item.status === 'paused'" class="action-btn" title="继续（断点续传）" @click="resumeTask(row.task.id)">
-              <FluentIcon name="play" :size="16" />
-            </button>
-            <button v-if="row.item.status !== 'running'" class="action-btn" title="重新下载" @click="redownloadTask(row.task.id)">
-              <FluentIcon name="redo" :size="16" />
-            </button>
-            <button class="action-btn danger" title="删除" @click="askDelete([row.task.id], 1)">
-              <FluentIcon name="delete" :size="16" />
-            </button>
-          </div>
-
-          <!-- 进度条独占一行，位于视频信息与操作按钮下方；百分比已并入「下载中」标签。 -->
-          <div v-if="showProgress(row.item)" class="progress-row">
-            <div class="mini-progress">
-              <div
-                class="mini-progress-fill"
-                :class="{ done: row.item.status === 'done', paused: row.item.status === 'paused' }"
-                :style="{ width: progressOf(row.item) + '%' }"
-              ></div>
-            </div>
-          </div>
-        </div>
-
-        <div v-if="!rows.length" class="empty-state muted">队列为空，去「下载」页添加任务吧。</div>
+        <div v-if="!nodes.length" class="empty-state muted">队列为空，去「下载」页添加任务吧。</div>
       </div>
     </div>
 
@@ -264,7 +212,27 @@ function batchRedownload() {
   .page-head { flex: none; }
 }
 
-.head-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+// 五个批量按钮：用 Grid 按固定列数排列，换行时每行数量尽量均衡（3+2 或 2+2+1），
+// 避免 flex-wrap 按内容宽度自然换行出现 4+1 或每个按钮独占一行。
+// 列宽 minmax(max-content, 1fr)：永远不会压缩到比按钮文字更窄，任何窗口宽度下文字都保持一行。
+.head-actions {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(max-content, 1fr));
+  gap: 6px;
+  flex: none;
+
+  fluent-button { white-space: nowrap; }
+}
+// 按钮区放不下 5 个时降为 3 列（5 个 → 3+2，两行差 1 最均衡）；再窄降为 2 列（2+2+1）。
+@media (max-width: 1180px) {
+  .head-actions { grid-template-columns: repeat(3, minmax(max-content, 1fr)); }
+}
+@media (max-width: 860px) {
+  .head-actions { grid-template-columns: repeat(2, minmax(max-content, 1fr)); }
+}
+@media (max-width: 600px) {
+  .head-actions { grid-template-columns: minmax(max-content, 1fr); }
+}
 .queue-page-card {
   flex: 1;
   min-height: 0;
@@ -297,133 +265,30 @@ function batchRedownload() {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
+// 每个根节点 = 一次发起的下载（集合 / 多 P 视频 / 单视频）。
+.queue-root + .queue-root { border-top: 1px solid var(--stroke); }
 
-/* 每个视频一行：勾选框 / 封面（跨两行）/ 信息与状态 / 操作，进度条独占第二行且从封面右侧开始。 */
-.video-row {
+// Fluent 2 折叠动效：DecelerateMid 曲线 + 200ms，高度/透明度/位移同步，与设置页手风琴一致。
+// grid 行 0fr→1fr 得到真实高度过渡，内层 overflow 裁掉溢出内容。
+.collapse-panel {
   display: grid;
-  // 第一列 16→20px：让行选框（16px）右侧多留 4px，与封面的间距 +4px。
-  grid-template-columns: 20px 76px minmax(0, 1fr) auto auto;
-  grid-template-rows: auto auto;
-  column-gap: 11px;
-  row-gap: 6px;
-  align-items: center;
-  min-height: 58px;
-  padding: 7px 8px;
-  // 选中/悬停高亮要整行铺满、不带圆角矩形：行本身不设 border-radius，
-  // 否则选中的 accent-soft 背景会呈现四角圆润的色块，与列表分隔线割裂。
-  // 视口外行跳过渲染：队列无 absolute 浮层（操作都是普通按钮），可安全使用，
-  // 几千行时显著降低首屏与滚动开销；contain-intrinsic-size 提供占位高度防跳动。
-  content-visibility: auto;
-  contain-intrinsic-size: auto 58px;
+  grid-template-rows: 1fr;
+  transform-origin: top;
+}
+.collapse-inner { min-height: 0; overflow: hidden; }
+.collapse-enter-active,
+.collapse-leave-active {
+  transition: grid-template-rows 200ms var(--curveDecelerateMid, cubic-bezier(0.1, 0.9, 0.2, 1)),
+    opacity 160ms ease,
+    transform 200ms var(--curveDecelerateMid, cubic-bezier(0.1, 0.9, 0.2, 1));
+}
+.collapse-enter-from,
+.collapse-leave-to { grid-template-rows: 0fr; opacity: 0; transform: translateY(-4px); }
+.collapse-enter-to,
+.collapse-leave-from { grid-template-rows: 1fr; opacity: 1; transform: translateY(0); }
 
-  & + .video-row { border-top: 1px solid var(--stroke); }
-  &:hover { background: var(--hover); }
-  &.selected { background: var(--accent-soft); }
-}
-.row-check {
-  grid-column: 1;
-  grid-row: 1 / span 2; // 跨两行并垂直居中，与封面（也跨两行）视觉对齐
-  align-self: center;
-  width: 16px;
-  height: 16px;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-.badge { grid-column: 4; grid-row: 1; justify-self: end; }
-.row-actions { grid-column: 5; grid-row: 1; display: flex; gap: 2px; }
-
-.video-cover {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  // 封面统一 16:10：仍占合并的两行网格区（进度条从封面右侧开始），
-  // 但用确定宽高代替 stretch，否则 stretch 会覆盖 aspect-ratio。
-  align-self: center;
-  width: 76px;
-  aspect-ratio: 16 / 10;
-  border-radius: 6px;
-  overflow: hidden;
-  background: var(--accent-soft);
-  display: grid;
-  place-items: center;
-  color: var(--accent);
-
-  img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  &.done { background: linear-gradient(150deg, #d9f7e2, #93d8a8); }
-  &.failed { background: linear-gradient(150deg, #ffe0e4, #f4a3ad); }
-}
-.video-info { grid-column: 3; grid-row: 1; min-width: 0; }
-.video-title { @include ellipsis; font-size: 12.5px; font-weight: 600; }
-.video-meta {
-  margin-top: 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  display: flex;
-  align-items: center;
-}
-.video-owner { color: var(--text); font-weight: 500; }
-.dot { opacity: 0.5; margin: 0 6px; flex: none; }
-
-/* 进度条独占第二行：从第 3 列（封面右侧）铺到第 5 列（操作按钮下方），不再显示文字提示。 */
-.progress-row {
-  grid-column: 3 / span 3;
-  grid-row: 2;
-  display: flex;
-  align-items: center;
-}
-.mini-progress {
-  flex: 1;
-  min-width: 0;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--subtle, var(--hover));
-  overflow: hidden;
-}
-.mini-progress-fill {
-  height: 100%;
-  border-radius: 2px;
-  background: var(--accent);
-  transition: width 0.3s ease;
-
-  &.done { background: #2d9d5c; }
-  &.paused { background: var(--text-2); }
-}
-.source-tag {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-radius: 4px;
-  padding: 0 5px;
-  line-height: 15px;
-}
-.badge {
-  flex: none;
-  padding: 2px 8px;
-  border-radius: 10px;
-  font-size: 11px;
-  color: var(--text-2);
-  background: var(--subtle, var(--hover));
-  font-variant-numeric: tabular-nums;
-
-  &.success, &.done { color: #176c35; background: rgba(33, 155, 76, 0.14); }
-  &.warn, &.failed { color: #a02032; background: rgba(196, 43, 59, 0.14); }
-  &.running { color: var(--accent); background: var(--accent-soft); }
-  &.paused { color: var(--text-2); background: var(--subtle); }
-}
-.action-btn {
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-2);
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-
-  &:hover { background: var(--hover); color: var(--text); }
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  &.danger:hover { background: rgba(196, 43, 59, 0.12); color: #c42b3b; }
+@media (prefers-reduced-motion: reduce) {
+  .collapse-enter-active, .collapse-leave-active { transition: none; }
 }
 
 @media (max-width: 720px) {
@@ -432,26 +297,5 @@ function batchRedownload() {
   .queue-page-card { overflow: visible; padding: 8px; }
   .queue-scroll { overflow: visible; }
   .list-toolbar { flex-wrap: wrap; }
-  .video-row {
-    grid-template-columns: 20px 56px minmax(0, 1fr) auto;
-    // 第三行专放操作按钮：PC 端仍与状态标签同排，移动端移到进度条下方。
-    grid-template-rows: auto auto auto;
-    column-gap: 8px;
-    padding: 8px;
-  }
-  // 勾选框与封面贯穿三行，随卡片整体高度垂直居中。
-  .row-check, .video-cover { grid-row: 1 / span 3; }
-  .video-cover { width: 56px; }
-  .badge { grid-column: 4; grid-row: 1; }
-  .progress-row { grid-column: 3 / -1; grid-row: 2; }
-  .row-actions {
-    grid-column: 3 / -1;
-    grid-row: 3;
-    justify-self: end;
-    margin-top: 2px;
-  }
-  // 失败行不显示进度条：按钮上移到第二行，避免留出空槽。
-  .video-row:not(:has(.progress-row)) .row-actions { grid-row: 2; }
 }
-
 </style>

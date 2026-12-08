@@ -1,5 +1,5 @@
 use crate::api::BiliApi;
-use crate::resolver::{detect_kind, extract_bvid, resolve, user_profile};
+use crate::resolver::{detect_kind, resolve, resolve_bvid, user_profile};
 use crate::types::{InspectItem, InspectItemDetail, InspectList, InspectVideo, PageInspection};
 use anyhow::{anyhow, Result};
 use futures::stream::{self, StreamExt};
@@ -48,7 +48,7 @@ fn empty_page(page: &crate::api::VideoPage) -> PageInspection {
 pub async fn inspect(input: &str, api: &BiliApi, max_pages: Option<usize>, kind: Option<&str>) -> Result<Value> {
     let kind = kind.map(str::to_string).unwrap_or_else(|| detect_kind(input).to_string());
     if kind == "video" {
-        let bvid = extract_bvid(input).ok_or_else(|| anyhow!("没找到"))?;
+        let bvid = resolve_bvid(api, input).await?;
         let info = api.video_info(&bvid).await?;
         let bvid2 = bvid.clone();
         let api2 = api.clone();

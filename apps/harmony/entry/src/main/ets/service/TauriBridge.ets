@@ -457,6 +457,18 @@ export class TauriBridge {
         }
         return undefined;
       }
+      case 'delete_inspect_history': {
+        const bvid: string = String(args['bvid'] ?? '');
+        const filtered: Array<Object> = this.readArray('history').filter((item: Object) => {
+          const rec = item as Record<string, Object>;
+          return rec['bvid'] !== bvid;
+        });
+        this.writeArray('history', filtered);
+        return undefined;
+      }
+      case 'clear_inspect_history':
+        this.writeArray('history', []);
+        return undefined;
 
       // ---- 下载队列 ----
       case 'list_download_queue':
@@ -487,6 +499,7 @@ export class TauriBridge {
         return '';
       case 'open_video_file':
       case 'open_user_space':
+      case 'open_download_page':
       case 'show_in_folder':
         return undefined;
       case 'shutdown_app':
@@ -586,6 +599,7 @@ export class TauriBridge {
         const fileName: string = `${safeTitle}_p${p}.mp4`;
         const item: Record<string, Object> = {
           'bvid': bvid, 'page': p, 'title': pageInfo ? pageInfo.part : info.title,
+          'videoTitle': info.title, 'part': pageInfo ? pageInfo.part : '',
           'pic': info.pic, 'file': fileName, 'relPath': fileName,
           'owner': info.owner.name, 'source': 'video', 'collectionName': '',
           'collectionKind': '', 'index': 0,

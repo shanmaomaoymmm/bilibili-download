@@ -555,6 +555,8 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
         "max_download_cache_mb" => Ok(json!(2048)),
         "system_accent_color" => Ok(json!(null)),
         "cli_path" => Ok(json!(std::env::current_exe()?.to_string_lossy())),
+        // Web 远程模式无法访问本机文件；桌面端的二维码选择按钮在 IS_WEB 下隐藏。
+        "choose_image_file" => Ok(json!(null)),
         "cache_cover" => {
             // 封面下载是同步网络 IO，必须放到阻塞线程池，避免占满 tokio
             // async 工作线程（手机端会并发请求大量封面，曾导致整个服务卡死）。
@@ -566,6 +568,9 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
         "inspect_video" => {
             let target = arg_str(args, "target")?;
             let kind = args.get("kind").and_then(Value::as_str);
+            if kind == Some("collection") {
+                return Ok(serde_json::to_value(crate::collection::inspect(target).await?)?);
+            }
             let api = BiliApi::new(load_cookies())?;
             Ok(inspect(target, &api, None, kind).await?)
         }
@@ -678,6 +683,8 @@ async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value>
         }
         "list_inspect_history" => db_list_history(args),
         "push_inspect_history" => db_push_history(args),
+        "delete_inspect_history" => db_delete_history(args),
+        "clear_inspect_history" => db_clear_history(),
         "list_download_queue" => db_list_queue(),
         "upsert_download_queue" => db_upsert_queue(args),
         "clear_download_queue" => {
@@ -954,6 +961,22 @@ fn db_push_history(args: &Value) -> Result<Value> {
         [],
     )?;
     Ok(json!(null))
+}
+
+fn db_delete_history(args: &Value) -> Result<Value> {
+    let bvid = s(args, "bvid");
+    if bvid.is_empty() {
+        return Ok(json!(0));
+    }
+    let conn = open_db()?;
+    let n = conn.execute("DELETE FROM inspect_history WHERE bvid = ?1", params![bvid])?;
+    Ok(json!(n))
+}
+
+fn db_clear_history() -> Result<Value> {
+    let conn = open_db()?;
+    let n = conn.execute("DELETE FROM inspect_history", [])?;
+    Ok(json!(n))
 }
 
 fn db_list_queue() -> Result<Value> {

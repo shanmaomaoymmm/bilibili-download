@@ -13,19 +13,20 @@ import {
 } from '../constants';
 import { useAppState } from '../composables/useAppState';
 import { useImageCache } from '../composables/useImageCache';
-import { projectLicense, thirdPartyDocs, type LicenseDoc } from '../licenses';
 import type { AccentMode, ThemeMode } from '../types';
+import AboutCard from './AboutCard.vue';
 import CodecSort from './CodecSort.vue';
 import FluentIcon from './FluentIcon.vue';
 import FluentInput from './FluentInput.vue';
 import FluentSelect from './FluentSelect.vue';
+import LicenseCard from './LicenseCard.vue';
 
 const {
   downloadDir, namingTemplate, multiPageDirTemplate, collectionDirTemplate,
   quality, codecOrder, concurrency, cacheMB, maxCacheMB, cacheInvalid,
   themeMode, accentMode, customAccent, recentAccents, effectiveAccent, supportsAccent,
   user, openUserSpace, logout, openLoginDialog,
-  changeDownloadDir, notify, openModal, closeModal,
+  changeDownloadDir, openModal, closeModal,
   setThemeMode, setAccentMode, chooseAccent,
   webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemotePasswordConfirm, webRemoteHasPassword,
   saveWebRemote, resetWebRemote, toggleWebRemote,
@@ -169,15 +170,6 @@ function isAccentSelected(hex: string) {
 /** 「查看颜色」用浏览器原生取色器，选完即时应用并保存（Web 存本地，桌面端写盘）。 */
 function openColorPicker() { colorPicker.value?.click(); }
 function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).value); }
-
-// ---- 开源许可查看器 ----
-// 整块默认折叠；展开后点击任意项目在独立弹窗里查看全文。
-const licenseExpanded = ref(false);
-const licenseDocs: LicenseDoc[] = [projectLicense, ...thirdPartyDocs];
-const licenseDialog = ref<LicenseDoc | null>(null);
-function showLicense(doc: LicenseDoc) {
-  licenseDialog.value = doc;
-}
 </script>
 
 <template>
@@ -192,7 +184,7 @@ function showLicense(doc: LicenseDoc) {
     <!-- 整页一个大卡片，滚动发生在卡片内部；卡片自身阴影不受滚动容器裁切。 -->
     <div class="card settings-shell">
       <div class="settings-scroll">
-        <!-- 两列独立排布：右侧主题色面板展开只撑高右列，不会把左下的「文件名格式」分区一起往下推。 -->
+        <!-- 两列独立排布：右侧主题色面板展开只撑高右列，不会把左下的「Web 远程」分区一起往下推。 -->
         <div class="settings-columns">
           <div class="settings-column">
             <!-- 用户卡片：展示当前 B 站登录态，提供查看个人空间 / 退出登录。 -->
@@ -272,98 +264,7 @@ function showLicense(doc: LicenseDoc) {
                 <span class="tiny muted">留空将恢复默认。文件名无需手写 .mp4；非法字符会被自动替换，过长自动截断。修改后自动保存，仅对新下载生效。</span>
               </div>
             </div>
-          </div>
 
-          <div class="settings-column">
-            <div class="settings-section subtle-card">
-              <h2 class="section-title">性能与外观</h2>
-              <div class="setting-row">
-                <div><strong>内存下载缓存</strong></div>
-                <div class="setting-field short">
-                  <FluentInput v-model="cacheMB" type="number" :min="0" :max="maxCacheMB" />
-                  <div v-if="cacheInvalid" class="invalid-text">数值无效</div>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div><strong>外观主题</strong></div>
-                <div class="setting-field">
-                  <FluentSelect :model-value="themeMode" :options="THEME_OPTIONS" @update:model-value="onThemeMode" />
-                </div>
-              </div>
-
-              <div v-if="accentFixedManual" class="setting-row accent-row">
-                <div>
-                  <strong>主题色</strong>
-                  <div class="tiny muted">
-                    {{ IS_WEB
-                      ? '从下方色板选择，或用「查看颜色」自定义；仅保存在当前浏览器'
-                      : '当前平台无法读取系统主题色，从下方色板选择或用「查看颜色」自定义' }}
-                  </div>
-                </div>
-                <div class="setting-field current-accent">
-                  <span class="accent-dot" :style="{ background: effectiveAccent }"></span>
-                  {{ effectiveAccent.toUpperCase() }}
-                </div>
-              </div>
-              <div v-else-if="!accentFixedManual" class="setting-row accent-row" :class="{ collapsed: accentMode !== 'custom' }">
-                <div><strong>主题色</strong></div>
-                <div class="setting-field">
-                  <FluentSelect :model-value="accentMode" :options="accentOptions" @update:model-value="onAccentMode" />
-                </div>
-              </div>
-
-              <!-- 固定手动平台（Web/鸿蒙/非 GNOME Linux）色板常驻；支持的平台仅在选「手动」时展开。 -->
-              <Transition name="accent-collapse">
-                <div v-if="accentFixedManual || accentMode === 'custom'" class="accent-picker">
-                  <div class="accent-picker-inner">
-                    <div class="accent-picker-content">
-                      <div v-if="recentAccents.length" class="color-group">
-                        <div class="group-label">最近使用的颜色</div>
-                        <div class="color-grid recent">
-                          <button
-                            v-for="c in recentAccents"
-                            :key="c"
-                            class="color-swatch"
-                            :class="{ selected: isAccentSelected(c), 'dark-check': isLight(c) }"
-                            :style="{ background: c }"
-                            :title="c"
-                            @click="chooseAccent(c)"
-                          >
-                            <FluentIcon v-if="isAccentSelected(c)" name="check" :size="14" />
-                          </button>
-                        </div>
-                      </div>
-                      <div class="color-group">
-                        <div class="color-grid">
-                          <button
-                            v-for="c in ACCENT_PALETTE"
-                            :key="c"
-                            class="color-swatch"
-                            :class="{ selected: isAccentSelected(c), 'dark-check': isLight(c) }"
-                            :style="{ background: c }"
-                            :title="c"
-                            @click="chooseAccent(c)"
-                          >
-                            <FluentIcon v-if="isAccentSelected(c)" name="check" :size="14" />
-                          </button>
-                        </div>
-                      </div>
-                      <div class="custom-row">
-                        <div><strong>自定义颜色</strong><div class="tiny muted">当前 {{ effectiveAccent.toUpperCase() }}</div></div>
-                        <fluent-button class="color-button" appearance="outline" @click="openColorPicker">查看颜色</fluent-button>
-                        <input ref="colorPicker" class="native-color" type="color" :value="customAccent" @input="onColorInput" />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </Transition>
-
-              <div class="divider"></div>
-              <div class="tip subtle-card">
-                <FluentIcon name="info" :size="18" />
-                <span class="tiny muted">缓存只在进程内复用相同 CDN 流；写盘采用双缓冲流式写入，不会等缓存占满才落盘。</span>
-              </div>
-            </div>
             <div class="settings-section subtle-card">
               <h2 class="section-title">Web 远程</h2>
               <div v-if="!IS_WEB" class="setting-row remote-toggle-row">
@@ -462,44 +363,98 @@ function showLicense(doc: LicenseDoc) {
                 </Transition>
               </div>
             </div>
+          </div>
 
-            <!-- 开源许可：整块默认折叠，与通行密钥一致；点击标题展开列表。 -->
-            <div class="settings-section subtle-card license-card">
-              <div
-                class="license-head"
-                role="button"
-                tabindex="0"
-                :aria-expanded="licenseExpanded"
-                @click="licenseExpanded = !licenseExpanded"
-                @keydown.enter.prevent="licenseExpanded = !licenseExpanded"
-                @keydown.space.prevent="licenseExpanded = !licenseExpanded"
-              >
-                <strong class="section-title">开源许可</strong>
-                <span class="license-chevron" :class="{ expanded: licenseExpanded }" aria-hidden="true">
-                  <FluentIcon name="chevron" :size="16" />
-                </span>
+          <div class="settings-column">
+            <div class="settings-section subtle-card">
+              <h2 class="section-title">性能与外观</h2>
+              <div class="setting-row">
+                <div><strong>内存下载缓存</strong></div>
+                <div class="setting-field short">
+                  <FluentInput v-model="cacheMB" type="number" :min="0" :max="maxCacheMB" />
+                  <div v-if="cacheInvalid" class="invalid-text">数值无效</div>
+                </div>
               </div>
-              <Transition name="accent-collapse">
-                <div v-if="licenseExpanded" class="license-details">
-                  <div class="license-list">
-                    <button
-                      v-for="doc in licenseDocs"
-                      :key="doc.id"
-                      type="button"
-                      class="license-row"
-                      :title="`查看 ${doc.title}`"
-                      @click="showLicense(doc)"
-                    >
-                      <span class="license-row-text">
-                        <strong>{{ doc.title }}</strong>
-                        <span class="tiny muted">{{ doc.subtitle }}</span>
-                      </span>
-                      <FluentIcon name="chevron" :size="16" />
-                    </button>
+              <div class="setting-row">
+                <div><strong>外观主题</strong></div>
+                <div class="setting-field">
+                  <FluentSelect :model-value="themeMode" :options="THEME_OPTIONS" @update:model-value="onThemeMode" />
+                </div>
+              </div>
+
+              <div v-if="accentFixedManual" class="setting-row accent-row">
+                <div>
+                  <strong>主题色</strong>
+                  <div class="tiny muted">
+                    {{ IS_WEB
+                      ? '从下方色板选择，或用「查看颜色」自定义；仅保存在当前浏览器'
+                      : '当前平台无法读取系统主题色，从下方色板选择或用「查看颜色」自定义' }}
                   </div>
                 </div>
-              </Transition>
+                <div class="setting-field current-accent">
+                  <span class="accent-dot" :style="{ background: effectiveAccent }"></span>
+                  {{ effectiveAccent.toUpperCase() }}
+                </div>
+              </div>
+              <div v-else-if="!accentFixedManual" class="setting-row accent-row">
+                <div><strong>主题色</strong></div>
+                <div class="setting-field">
+                  <FluentSelect :model-value="accentMode" :options="accentOptions" @update:model-value="onAccentMode" />
+                </div>
+              </div>
+
+              <!-- 色板常驻：自动/手动都显示，点击色块会自动切到手动。 -->
+              <div class="accent-picker">
+                  <div class="accent-picker-inner">
+                    <div class="accent-picker-content">
+                      <div v-if="recentAccents.length" class="color-group">
+                        <div class="group-label">最近使用的颜色</div>
+                        <div class="color-grid recent">
+                          <button
+                            v-for="c in recentAccents"
+                            :key="c"
+                            class="color-swatch"
+                            :class="{ selected: isAccentSelected(c), 'dark-check': isLight(c) }"
+                            :style="{ background: c }"
+                            :title="c"
+                            @click="chooseAccent(c)"
+                          >
+                            <FluentIcon v-if="isAccentSelected(c)" name="check" :size="14" />
+                          </button>
+                        </div>
+                      </div>
+                      <div class="color-group">
+                        <div class="color-grid">
+                          <button
+                            v-for="c in ACCENT_PALETTE"
+                            :key="c"
+                            class="color-swatch"
+                            :class="{ selected: isAccentSelected(c), 'dark-check': isLight(c) }"
+                            :style="{ background: c }"
+                            :title="c"
+                            @click="chooseAccent(c)"
+                          >
+                            <FluentIcon v-if="isAccentSelected(c)" name="check" :size="14" />
+                          </button>
+                        </div>
+                      </div>
+                      <div class="custom-row">
+                        <div><strong>自定义颜色</strong><div class="tiny muted">当前 {{ effectiveAccent.toUpperCase() }}</div></div>
+                        <fluent-button class="color-button" appearance="outline" @click="openColorPicker">选择颜色</fluent-button>
+                        <input ref="colorPicker" class="native-color" type="color" :value="customAccent" @input="onColorInput" />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+              <div class="divider"></div>
+              <div class="tip subtle-card">
+                <FluentIcon name="info" :size="18" />
+                <span class="tiny muted">缓存只在进程内复用相同 CDN 流；写盘采用双缓冲流式写入，不会等缓存占满才落盘。</span>
+              </div>
             </div>
+            <LicenseCard />
+            <AboutCard />
 
           </div>
         </div>
@@ -536,24 +491,6 @@ function showLicense(doc: LicenseDoc) {
       </div>
     </transition>
 
-    <!-- 开源许可全文：与二维码登录弹窗一样 Teleport 到 body，
-         避免被 .body 的 modal-open blur 一起糊掉。 -->
-    <Teleport to="body">
-      <transition name="login-fade" @before-enter="openModal" @leave="closeModal">
-        <div v-if="licenseDialog" class="license-overlay" @click.self="licenseDialog = null">
-          <div class="card license-dialog" role="dialog" aria-modal="true" :aria-label="licenseDialog.title">
-            <div class="dialog-head">
-              <strong>{{ licenseDialog.title }}</strong>
-              <button class="dialog-close" title="关闭" @click="licenseDialog = null">
-                <FluentIcon name="close" :size="16" />
-              </button>
-            </div>
-            <div class="tiny muted license-dialog-sub">{{ licenseDialog.subtitle }}</div>
-            <pre class="license-text">{{ licenseDialog.text }}</pre>
-          </div>
-        </div>
-      </transition>
-    </Teleport>
   </section>
 </template>
 
@@ -584,7 +521,7 @@ function showLicense(doc: LicenseDoc) {
   padding: 20px 24px 32px;
 }
 
-// 两列独立 flex：右列展开不影响左列高度，避免「文件名格式」分区被下压。
+// 两列独立 flex：右列展开不影响左列高度，避免「Web 远程」分区被下压。
 .settings-columns {
   display: flex;
   align-items: flex-start;
@@ -795,7 +732,6 @@ function showLicense(doc: LicenseDoc) {
   padding-bottom: 6px;
   transition: padding-bottom 200ms var(--curveDecelerateMid, cubic-bezier(0.1, 0.9, 0.2, 1));
 }
-.accent-row.collapsed { padding-bottom: 9px; }
 .current-accent {
   display: flex;
   align-items: center;
@@ -982,98 +918,4 @@ function showLicense(doc: LicenseDoc) {
 .reset-fade-enter-from,
 .reset-fade-leave-to { opacity: 0; }
 
-// ---- 开源许可 ----
-// 整块折叠：与通行密钥一致，标题区可点击/键盘操作，箭头展开时旋转 90°。
-.license-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  cursor: pointer;
-  border-radius: 8px;
-  outline: none;
-
-  .section-title { margin: 0; }
-  &:hover .section-title { color: var(--accent); }
-  &:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
-}
-.license-chevron {
-  flex: none;
-  display: inline-flex;
-  color: var(--text-2);
-  transition: transform 160ms var(--curveDecelerateMid, cubic-bezier(0.1, 0.9, 0.2, 1));
-
-  &.expanded { transform: rotate(90deg); }
-}
-.license-details {
-  display: grid;
-  grid-template-rows: 1fr;
-  overflow: hidden;
-}
-.license-list {
-  margin-top: 8px;
-  border-top: 1px solid var(--stroke);
-}
-.license-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 6px;
-  border-bottom: 1px solid var(--stroke);
-  border-radius: 6px;
-  text-align: left;
-  color: var(--text);
-
-  &:last-child { border-bottom: none; }
-  &:hover { background: var(--hover); }
-  > svg { flex: none; color: var(--text-2); }
-}
-.license-row-text {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-// 与二维码登录弹窗一致：遮罩本身不做 backdrop-filter，
-// 背景模糊由 App.vue 给 .body 加 filter 实现；弹窗 Teleport 到 body 后不受影响。
-.license-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: grid;
-  place-items: center;
-  background: rgba(0, 0, 0, 0.42);
-}
-.login-fade-enter-active,
-.login-fade-leave-active { transition: opacity 0.18s ease; }
-.login-fade-enter-from,
-.login-fade-leave-to { opacity: 0; }
-
-.license-dialog {
-  width: min(760px, 100%);
-  max-height: calc(100vh - 80px);
-  padding: 18px 20px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: var(--card-strong);
-}
-.license-dialog-sub { margin: -4px 0 0; }
-.license-text {
-  flex: 1;
-  min-height: 0;
-  margin: 0;
-  padding: 14px;
-  overflow: auto;
-  border: 1px solid var(--stroke);
-  border-radius: 8px;
-  background: var(--card-weak);
-  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
-  user-select: text;
-}
 </style>

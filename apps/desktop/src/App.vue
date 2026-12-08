@@ -92,11 +92,6 @@ onBeforeUnmount(() => {
     class="app-shell"
     :class="{ 'modal-open': modalOpen, 'web-mode': IS_WEB, 'opaque': PLATFORM_OPAQUE }"
   >
-    <div v-if="IS_WEB" class="web-logout-wrap">
-      <fluent-button class="web-logout" appearance="outline" title="退出 Web 登录（不影响 B 站登录）" @click="logoutWeb">
-        退出登录
-      </fluent-button>
-    </div>
     <TitleBar v-if="!IS_WEB" />
     <div class="body">
       <NavPane :web-logout-action="IS_WEB ? logoutWeb : undefined" />
@@ -137,25 +132,12 @@ onBeforeUnmount(() => {
 // 弹窗打开时直接模糊主体内容（而不是只靠遮罩的 backdrop-filter），
 // 避免 WebView 对部分合成图层不生效、出现「页头清晰、卡片模糊」的割裂感。
 .app-shell > .titlebar,
-.app-shell > .body,
-.app-shell > .web-logout-wrap {
+.app-shell > .body {
   transition: filter 0.18s ease;
 }
 .app-shell.modal-open > .titlebar,
-.app-shell.modal-open > .body,
-.app-shell.modal-open > .web-logout-wrap {
+.app-shell.modal-open > .body {
   filter: blur(4px);
-}
-
-// Web 没有原生标题栏，右上角常驻一个「退出 Web 登录」按钮。仅清远程会话 Cookie，
-// 与设置页里的「退出登录 B 站账号」完全不同。
-.web-logout-wrap {
-  position: absolute;
-  top: 8px;
-  right: 18px;
-  z-index: 5;
-
-  fluent-button { --borderRadiusMedium: 8px; }
 }
 
 .body {
@@ -178,8 +160,6 @@ onBeforeUnmount(() => {
 
 // 手机：导航移到顶部横向排列，内容全宽，取消桌面端的最小高度约束。
 @media (max-width: 720px) {
-  // 手机端退出登录改为顶栏里的 Fluent 图标（见 NavPane）。
-  .web-logout-wrap { display: none; }
   .app-shell.web-mode .body {
     flex-direction: column;
     gap: 8px;

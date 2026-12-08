@@ -8,12 +8,14 @@
 import downArrowSvg from 'fluentui-emoji/icons/modern/down-arrow.svg?raw';
 import clipboardSvg from 'fluentui-emoji/icons/modern/clipboard.svg?raw';
 import gearSvg from 'fluentui-emoji/icons/modern/gear.svg?raw';
+import doorSvg from 'fluentui-emoji/icons/modern/door.svg?raw';
 
 /** 项目内图标名 → Fluent Emoji SVG 字符串。 */
 export const FLUENT_EMOJI: Record<string, string> = {
   download: downArrowSvg,
   queue: clipboardSvg,
   settings: gearSvg,
+  logout: doorSvg,
 };
 
 /** 取 Fluent Emoji SVG；未知名回退到 download，避免空白。 */

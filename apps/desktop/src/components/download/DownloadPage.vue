@@ -4,6 +4,7 @@ import FluentIcon from '../FluentIcon.vue';
 import BvParsePanel from './BvParsePanel.vue';
 import BvResultView from './BvResultView.vue';
 import ListResultView from './ListResultView.vue';
+import CollectionResultView from './CollectionResultView.vue';
 
 const { kind, inspectResult, showResult, switchKind, resetInspect } = useAppState();
 </script>
@@ -24,10 +25,11 @@ const { kind, inspectResult, showResult, switchKind, resetInspect } = useAppStat
       </button>
     </div>
     <fluent-tablist v-else class="mode-tabs" :activeid="kind" @change="switchKind(($event.target as any).activetab?.id ?? kind)">
-      <fluent-tab id="video"><FluentIcon slot="start" name="film" :size="16" /> 视频（BV 号）</fluent-tab>
+      <fluent-tab id="video"><FluentIcon slot="start" name="film" :size="16" /> 视频</fluent-tab>
       <fluent-tab id="user"><FluentIcon slot="start" name="people" :size="16" /> UP 主</fluent-tab>
       <fluent-tab id="season"><FluentIcon slot="start" name="collection" :size="16" /> 合集</fluent-tab>
       <fluent-tab id="series"><FluentIcon slot="start" name="series" :size="16" /> 视频列表</fluent-tab>
+      <fluent-tab id="collection"><FluentIcon slot="start" name="collection" :size="16" /> 装扮收藏集</fluent-tab>
     </fluent-tablist>
 
     <!-- 形态一（输入）↔ 形态二（结果）：Fluent 2 淡入 + 轻微上移切换。
@@ -37,6 +39,7 @@ const { kind, inspectResult, showResult, switchKind, resetInspect } = useAppStat
       <div v-if="!showResult" key="parse" class="workspace single entry">
         <div class="col"><BvParsePanel /></div>
       </div>
+      <CollectionResultView v-else-if="inspectResult?.kind === 'collection'" key="collection" />
       <BvResultView v-else-if="inspectResult?.kind === 'video'" key="video" />
       <ListResultView v-else key="list" />
     </Transition>
@@ -48,8 +51,13 @@ const { kind, inspectResult, showResult, switchKind, resetInspect } = useAppStat
   display: block;
   margin-bottom: 12px;
 
+  // 选中下划线的左右内缩：默认等于 tab 的左右 padding（正好贴住内容），
+  // 这里减去 8px，让下划线比内容（图标 + 文字）左右各宽出 8px。
+  --tabIndicatorInsetInline: calc(var(--tabPaddingInline, 10px) - 8px);
+
+  // tab 宽度按内容自适应：不设 min-width，短标签（视频/合集）不会被撑到与长标签同宽。
   fluent-tab {
-    min-width: 96px;
+    min-width: 0;
   }
 }
 .back-bar {

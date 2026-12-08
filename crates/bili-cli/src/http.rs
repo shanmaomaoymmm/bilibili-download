@@ -127,6 +127,12 @@ impl Http {
         self.request(url, headers, 2).await
     }
 
+    /// 跟随重定向，返回最终 URL。b23.tv 短链要拿跳转后的地址才能提取 BV / av 号。
+    pub async fn final_url(&self, url: &str) -> Result<String> {
+        let resp = self.client.get(url).send().await?;
+        Ok(resp.url().to_string())
+    }
+
     pub fn auth_headers(&self, cookies: &CookieJar, referer: Option<&str>) -> Vec<(String, String)> {
         let mut all = self.jar.lock().map(|j| j.clone()).unwrap_or_default();
         for (k, v) in cookies {

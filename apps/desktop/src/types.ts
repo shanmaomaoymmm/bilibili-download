@@ -7,10 +7,12 @@ export type ThemeMode = 'system' | 'dark' | 'light';
 export type AccentMode = 'system' | 'custom';
 export type TaskStatus = 'running' | 'queued' | 'paused' | 'done' | 'failed';
 export type Codec = 'avc' | 'hevc' | 'av1';
-/** 选项卡类型：四类输入各占一个选项卡。 */
-export type DownloadKind = 'video' | 'user' | 'season' | 'series';
-/** 解析来源的真实类型：series 与 season 是两个不同接口。 */
-export type SourceKind = 'video' | 'user' | 'season' | 'series';
+/** 选项卡类型：视频 / UP 主 / 合集 / 视频列表 / 装扮收藏集。 */
+export type DownloadKind = 'video' | 'user' | 'season' | 'series' | 'collection';
+/** 解析来源的真实类型：series 与 season 是两个不同接口；collection 是数字收藏集。 */
+export type SourceKind = 'video' | 'user' | 'season' | 'series' | 'collection';
+/** 装扮收藏集可下载的资源类型。 */
+export type CollectionAssetKind = 'image' | 'video' | 'watermark';
 
 export interface PageInspection {
   page: number;
@@ -72,7 +74,28 @@ export interface InspectList {
   items: InspectItem[];
 }
 
-export type InspectResult = InspectVideo | InspectList;
+/** 装扮收藏集单张卡面图 / 无水印动画 / 水印动画。 */
+export interface InspectCollectionItem {
+  id: string;
+  name: string;
+  kind: CollectionAssetKind;
+  url: string;
+  pic: string;
+  duration: number;
+}
+
+/** 装扮收藏集解析结果，CLI info --kind collection 直接返回该结构。 */
+export interface InspectCollection {
+  kind: 'collection';
+  source: 'collection';
+  name: string;
+  cover: string;
+  actId: number;
+  lotteryId: number;
+  items: InspectCollectionItem[];
+}
+
+export type InspectResult = InspectVideo | InspectList | InspectCollection;
 
 /** 当前登录用户（来自 B 站 nav 接口）。 */
 export interface LoginProfile {
@@ -110,6 +133,10 @@ export interface TaskItem {
   bvid: string;
   page: number;
   title: string;
+  /** 视频主标题（旧任务缺省，按 title 兜底）。 */
+  videoTitle?: string;
+  /** 分 P 标题（旧任务缺省，按 title 兜底）。 */
+  part?: string;
   /** 视频主封面 URL（分 P 共用），经本地缓存后显示。 */
   pic: string;
   /** 落盘文件名，用于把 CLI 的完成事件对应到具体行。 */
@@ -122,7 +149,7 @@ export interface TaskItem {
   source: SourceKind;
   /** 集合名称（UP 主/合集/视频列表），单视频为空。 */
   collectionName: string;
-  collectionKind: 'user' | 'season' | 'series' | '';
+  collectionKind: 'user' | 'season' | 'series' | 'collection' | '';
   /** 集合内序号（1-based），单视频为 0。 */
   index: number;
   /** 所属任务的 id，供扁平化后单项操作映射回 CLI 进程。 */
@@ -167,9 +194,10 @@ export interface CliEvent {
   dir?: string;
   /** plan 事件附加：下载计划（每个视频文件一行）。 */
   items?: Array<{
-    bvid: string; page: number; title: string; pic: string; file: string; relPath: string;
+    bvid: string; page: number; title: string; videoTitle?: string; part?: string;
+    pic: string; file: string; relPath: string;
     owner: string; source: SourceKind; collectionName: string;
-    collectionKind: 'user' | 'season' | 'series' | ''; index: number;
+    collectionKind: 'user' | 'season' | 'series' | 'collection' | ''; index: number;
   }>;
   /** item 事件附加：单个文件完成情况。 */
   status?: 'done' | 'failed' | 'skipped';

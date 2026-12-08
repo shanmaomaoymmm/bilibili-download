@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { NAV_ITEMS } from '../constants';
+import appIcon from '../assets/app-icon.png';
+import { IS_WEB } from '../bridge';
+import { APP_NAME, NAV_ITEMS } from '../constants';
 import { useAppState } from '../composables/useAppState';
 import { useImageCache } from '../composables/useImageCache';
 import FluentIcon from './FluentIcon.vue';
@@ -11,49 +13,86 @@ const { imageSrc } = useImageCache();
 // 头像走本地缓存，避免 Win7 内置 WebView2 109 直接请求 B 站 CDN 时加载失败。
 const avatarSrc = computed(() => (user.value.isLogin && user.value.face ? imageSrc(user.value.face) : ''));
 
-/** 仅 Web 模式传入：手机端作为顶栏图标退出远程会话，桌面端不显示。 */
+/** 仅 Web 模式传入：桌面端作为侧栏底部导航项，手机端收进顶栏图标。 */
 defineProps<{ webLogoutAction?: () => void }>();
 </script>
 
 <template>
-  <nav class="nav-pane card">
-    <button class="nav-user" :title="user.isLogin ? '打开 B 站个人主页' : '扫码登录'" @click="openUserSpace">
-      <div class="avatar">
-        <img v-if="user.isLogin && user.face" :src="avatarSrc" alt="头像" referrerpolicy="no-referrer" />
-        <FluentIcon v-else name="people" :size="22" />
-      </div>
-      <div class="nav-user-text">
-        <strong>{{ user.isLogin ? user.uname || '已登录' : '登录' }}</strong>
-        <span class="tiny muted">{{ user.isLogin ? '查看个人主页' : '扫码登录 B 站' }}</span>
-      </div>
-    </button>
-    <button
-      v-for="item in NAV_ITEMS"
-      :key="item.key"
-      class="nav-item"
-      :class="{ active: nav === item.key }"
-      @click="nav = item.key"
-    >
-      <FluentEmoji :name="item.icon" :size="22" />
-      <span>{{ item.label }}</span>
-      <span v-if="item.key === 'queue' && activeCount" class="nav-count">{{ activeCount }}</span>
-    </button>
-    <div class="nav-spacer"></div>
-    <button
-      v-if="webLogoutAction"
-      class="nav-logout"
-      type="button"
-      title="退出 Web 登录（不影响 B 站登录）"
-      aria-label="退出 Web 登录"
-      @click="webLogoutAction()"
-    >
-      <FluentIcon name="signout" :size="18" />
-    </button>
-  </nav>
+  <div class="nav-sidebar">
+    <div v-if="IS_WEB" class="nav-brand">
+      <img class="nav-brand-icon" :src="appIcon" alt="" draggable="false" />
+      <strong>{{ APP_NAME }}</strong>
+    </div>
+    <nav class="nav-pane card">
+      <button class="nav-user" :title="user.isLogin ? '打开 B 站个人主页' : '扫码登录'" @click="openUserSpace">
+        <div class="avatar">
+          <img v-if="user.isLogin && user.face" :src="avatarSrc" alt="头像" referrerpolicy="no-referrer" />
+          <FluentIcon v-else name="people" :size="22" />
+        </div>
+        <div class="nav-user-text">
+          <strong>{{ user.isLogin ? user.uname || '已登录' : '登录' }}</strong>
+          <span class="tiny muted">{{ user.isLogin ? '查看个人主页' : '扫码登录 B 站' }}</span>
+        </div>
+      </button>
+      <button
+        v-for="item in NAV_ITEMS"
+        :key="item.key"
+        class="nav-item"
+        :class="{ active: nav === item.key }"
+        @click="nav = item.key"
+      >
+        <FluentEmoji :name="item.icon" :size="22" />
+        <span>{{ item.label }}</span>
+        <span v-if="item.key === 'queue' && activeCount" class="nav-count">{{ activeCount }}</span>
+      </button>
+      <div class="nav-spacer"></div>
+      <button
+        v-if="webLogoutAction"
+        class="nav-item nav-logout"
+        type="button"
+        title="退出 Web 登录（不影响 B 站登录）"
+        aria-label="退出 Web 登录"
+        @click="webLogoutAction()"
+      >
+        <FluentEmoji name="logout" :size="22" />
+        <span class="nav-logout-label">退出登录</span>
+      </button>
+    </nav>
+  </div>
 </template>
 
 <style scoped lang="scss">
-.nav-pane { width: 216px; flex: none; padding: 16px 10px 12px; display: flex; flex-direction: column; }
+.nav-sidebar {
+  width: 216px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.nav-pane {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  padding: 16px 10px 12px;
+  display: flex;
+  flex-direction: column;
+}
+.nav-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 8px;
+  font-size: 13px;
+
+  strong { font-weight: 600; letter-spacing: 0.2px; }
+}
+.nav-brand-icon {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: block;
+  border-radius: 7px;
+}
 .nav-user {
   display: flex;
   align-items: center;
@@ -107,15 +146,22 @@ defineProps<{ webLogoutAction?: () => void }>();
   font-variant-numeric: tabular-nums;
 }
 .nav-spacer { flex: 1; }
-// Web 退出登录在桌面端仍是 App.vue 右上角的文字按钮；这里仅为手机顶栏准备。
-.nav-logout { display: none; }
+// Web 退出登录复用导航项外观，固定在侧栏底部；悬停时用错误色提示这是会话退出。
+.nav-logout {
+  color: var(--text-2);
+
+  &:hover { background: var(--hover); color: var(--error); }
+}
 
 @media (max-width: 720px) {
+  .nav-sidebar { width: 100%; }
+
   .nav-pane {
     width: 100%;
     flex: none;
     flex-direction: row;
     align-items: center;
+    justify-content: flex-start;
     gap: 4px;
     padding: 8px;
     overflow: visible;
@@ -125,11 +171,11 @@ defineProps<{ webLogoutAction?: () => void }>();
     box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
   }
 
-  // 手机顶栏不展示头像/账户，腾出空间给导航与退出图标。
-  .nav-user { display: none; }
+  // 手机顶栏不展示品牌与账户，腾出空间给导航与退出图标。
+  .nav-user, .nav-brand { display: none; }
 
   .nav-item {
-    flex: none;
+    flex: 0 0 auto;
     height: 36px;
     margin: 0;
     padding: 0 8px;
@@ -139,15 +185,17 @@ defineProps<{ webLogoutAction?: () => void }>();
 
   .nav-logout {
     display: inline-flex;
-    flex: none;
+    flex: 0 0 36px;
     align-items: center;
     justify-content: center;
+    gap: 0;
     width: 36px;
     height: 36px;
     margin-left: auto;
     border-radius: 8px;
     color: var(--text-2);
 
+    .nav-logout-label { display: none; }
     &:hover { background: var(--hover); color: var(--accent); }
   }
 

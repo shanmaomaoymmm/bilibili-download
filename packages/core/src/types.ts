@@ -1,4 +1,12 @@
+import * as os from 'node:os';
+import * as path from 'node:path';
 import type { Codec } from './codec';
+
+/**
+ * 系统默认下载目录：与 Rust CLI 的 dirs::download_dir() 对齐（Windows 上为 %USERPROFILE%\Downloads）。
+ * 仅作为新用户的默认值；已有 data/config.json 会覆盖它。
+ */
+export const DEFAULT_DOWNLOAD_DIR = path.join(os.homedir(), 'Downloads');
 
 /** 统一的日志/交互通道。CLI 打到终端，Tauri 转发到前端。 */
 export interface Reporter {
@@ -48,7 +56,7 @@ export interface Config {
 }
 
 export const DEFAULT_CONFIG: Config = {
-  downloadDir: './download',
+  downloadDir: DEFAULT_DOWNLOAD_DIR,
   namingTemplate: '{title}_{bvid}_{owner}_{page}.mp4',
   multiPageDirTemplate: '{title}_{bvid}_{owner}',
   collectionDirTemplate: '{name}_{id}',
@@ -67,7 +75,7 @@ export const NAMING_VARS = [
 
 /** 合集/用户/系列的归属信息，用于生成 {名称}_{id} 目录。 */
 export interface CollectionMeta {
-  kind: 'user' | 'season' | 'series';
+  kind: 'user' | 'season' | 'series' | 'collection';
   /** 集合名称（用户昵称、合集名、系列名）。 */
   name: string;
   /** 集合 ID（mid / season_id / series_id）。 */
@@ -89,7 +97,7 @@ export interface VideoRef {
   /** 视频总时长（秒），来自列表接口。 */
   duration?: number;
   /** 来源类型，用于日志与命名回退。 */
-  source?: 'video' | 'user' | 'season' | 'series';
+  source?: 'video' | 'user' | 'season' | 'series' | 'collection';
   /** 集合归属：来自 user/season/series 时填充，用于分组目录。 */
   collection?: CollectionMeta;
   /** 在集合中的序号（1-based）；单 BV 为 1。用于 -p 按序号筛选。 */
@@ -103,6 +111,10 @@ export interface DownloadPlanItem {
   title: string;
   /** 视频主封面 URL（分 P 共用主封面）。 */
   pic: string;
+  /** 视频主标题（多 P 时 title 带「· 分 P」后缀，这里保留纯主标题）。可选：旧 CLI 不发送。 */
+  videoTitle?: string;
+  /** 分 P 标题，单 P 为空。可选：旧 CLI 不发送。 */
+  part?: string;
   /** 最终落盘文件名。 */
   file: string;
   /** 相对下载根目录的完整路径（含集合子目录），供 GUI 打开视频/所在目录。 */
@@ -110,11 +122,11 @@ export interface DownloadPlanItem {
   /** UP 主昵称，供队列逐行标识。 */
   owner: string;
   /** 本次下载入口类型：单视频 / UP 主 / 合集 / 视频列表。 */
-  source: 'video' | 'user' | 'season' | 'series';
-  /** 集合名称（UP 主昵称 / 合集名 / 视频列表名）；单视频为空。 */
+  source: 'video' | 'user' | 'season' | 'series' | 'collection';
+  /** 集合名称（UP 主昵称 / 合集名 / 视频列表名 / 装扮收藏集名）；单视频为空。 */
   collectionName: string;
   /** 集合类型，与 collectionName 对应；单视频为空。 */
-  collectionKind: 'user' | 'season' | 'series' | '';
+  collectionKind: 'user' | 'season' | 'series' | 'collection' | '';
   /** 在集合中的序号（1-based）；单视频为 0。 */
   index: number;
 }

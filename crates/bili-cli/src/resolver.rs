@@ -11,6 +11,34 @@ pub fn extract_bvid(input: &str) -> Option<String> {
     re.find(input).map(|m| m.as_str().to_string())
 }
 
+/// 把视频输入解析成 BV 号：直接 BV / b23.tv 等短链跟随跳转 / av 号换 BV。
+/// 下载阶段统一传解析后的 BV 号，避免短链过期后再次下载失效。
+pub async fn resolve_bvid(api: &BiliApi, input: &str) -> Result<String> {
+    let s = input.trim();
+    if let Some(bvid) = extract_bvid(s) {
+        return Ok(bvid);
+    }
+    // av 号（av170001 / aid=170001 / /video/av170001）用详情接口换成 BV。
+    let av_re = Regex::new(r"(?i)(?:^|[/=?&]|\b)av(\d+)").unwrap();
+    if let Some(c) = av_re.captures(s) {
+        if let Ok(aid) = c.get(1).unwrap().as_str().parse::<u64>() {
+            return api.bvid_from_aid(aid).await;
+        }
+    }
+    if s.starts_with("http://") || s.starts_with("https://") {
+        let final_url = api.http.final_url(s).await?;
+        if let Some(bvid) = extract_bvid(&final_url) {
+            return Ok(bvid);
+        }
+        if let Some(c) = av_re.captures(&final_url) {
+            if let Ok(aid) = c.get(1).unwrap().as_str().parse::<u64>() {
+                return api.bvid_from_aid(aid).await;
+            }
+        }
+    }
+    Err(anyhow!("没找到"))
+}
+
 fn extract_num(input: &str, pattern: &str) -> Option<u64> {
     let re = Regex::new(pattern).ok()?;
     re.captures(input).and_then(|c| c.get(1)).and_then(|m| m.as_str().parse().ok())
@@ -40,6 +68,14 @@ pub fn detect_kind(input: &str) -> &'static str {
         return "video";
     }
     let lower = s.to_lowercase();
+    // 短链本身看不出类型，交给 resolve_bvid 跟随跳转；默认按视频解释。
+    // 收藏集短链需显式 --kind collection（GUI 第五个选项卡即如此）。
+    if lower.contains("b23.tv") || lower.contains("bili2233.cn") {
+        return "video";
+    }
+    if Regex::new(r"(?i)(?:^|[/=?&])av\d+").unwrap().is_match(s) {
+        return "video";
+    }
     if lower.contains("/lists/") {
         return if lower.contains("type=series") { "series" } else { "season" };
     }
@@ -81,7 +117,7 @@ fn wbi_base() -> WbiParams {
 pub async fn resolve(api: &BiliApi, input: &str, max_pages: Option<usize>, kind: &str) -> Result<Vec<VideoRef>> {
     match kind {
         "video" => {
-            let bvid = extract_bvid(input).ok_or_else(|| anyhow!("没找到"))?;
+            let bvid = resolve_bvid(api, input).await?;
             let mut r = VideoRef {
                 bvid,
                 source: Some("video".into()),

@@ -1,11 +1,34 @@
 import { BiliApi } from '../bili/api';
-import { getJson } from '../bili/client';
+import { finalUrl, getJson } from '../bili/client';
 import type { VideoRef } from '../types';
 
 /** 从任意输入中提取 BV 号。 */
 export function extractBvid(input: string): string | null {
   const m = input.match(/BV[0-9A-Za-z]{10}/);
   return m ? m[0] : null;
+}
+
+/** av 号（av170001 / aid=170001 / /video/av170001）。 */
+function extractAid(input: string): number | null {
+  const m = input.match(/(?:^|[/=?&]|\b)av(\d+)/i);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+/** 把视频输入解析成 BV 号：直接 BV / b23.tv 短链跟随跳转 / av 号换 BV。 */
+export async function resolveBvid(api: BiliApi, input: string): Promise<string> {
+  const s = input.trim();
+  const direct = extractBvid(s);
+  if (direct) return direct;
+  const aid = extractAid(s);
+  if (aid !== null) return api.bvidFromAid(aid);
+  if (/^https?:\/\//i.test(s)) {
+    const url = await finalUrl(s);
+    const bvid = extractBvid(url);
+    if (bvid) return bvid;
+    const redirectedAid = extractAid(url);
+    if (redirectedAid !== null) return api.bvidFromAid(redirectedAid);
+  }
+  throw new Error('没找到');
 }
 
 /** 从 URL 提取指定路径段的数字 ID。 */
@@ -44,7 +67,7 @@ export function parseDuration(value: unknown): number {
   return parts.reduce((acc, n) => acc * 60 + n, 0);
 }
 
-export type InputKind = 'video' | 'user' | 'season' | 'series' | 'unknown';
+export type InputKind = 'video' | 'user' | 'season' | 'series' | 'collection' | 'unknown';
 
 /**
  * 自动识别输入类型（仅供未显式指定类型的兼容场景使用）。
@@ -53,6 +76,8 @@ export type InputKind = 'video' | 'user' | 'season' | 'series' | 'unknown';
 export function detectKind(input: string): InputKind {
   const s = input.trim();
   if (extractBvid(s)) return 'video';
+  // 短链看不出类型，默认按视频解释；收藏集需显式传入 'collection'。
+  if (/b23\.tv|bili2233\.cn/i.test(s) || extractAid(s) !== null) return 'video';
 
   // 合集（season）与系列（series）共用 space.bilibili.com/<mid>/lists/<id> 路径，
   // 靠 ?type= 区分。必须先于下面的 space/<mid> → user 规则判断，否则不带 type
@@ -261,8 +286,7 @@ export async function resolve(
   const kind = forcedKind || detectKind(input);
   switch (kind) {
     case 'video': {
-      const bvid = extractBvid(input);
-      if (!bvid) throw new Error('没找到');
+      const bvid = await resolveBvid(api, input);
       // 支持 ?p=N 指定分 P
       const pMatch = input.match(/[?&]p=(\d+)/);
       const ref: VideoRef = { bvid, source: 'video' };

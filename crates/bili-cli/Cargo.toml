@@ -18,7 +18,10 @@ anyhow = "1"
 axum = "0.8"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
+dirs = "7"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 md5 = "0.7"
+rqrr = "0.11"
 qrcode = { version = "0.14", features = ["svg"] }
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
