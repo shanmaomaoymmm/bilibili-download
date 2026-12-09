@@ -223,7 +223,7 @@ html:not([data-theme="dark"]) .copyright-card .section-title { color: #000; }
   gap: 2px;
   min-width: 0;
 }
-.copyright-label { flex: none; color: var(--text-3); }
+.copyright-label { flex: none; color: var(--text); }
 .copyright-link {
   display: inline-flex;
   align-items: center;
@@ -250,7 +250,7 @@ html:not([data-theme="dark"]) .copyright-card .section-title { color: #000; }
   }
 }
 .copyright-license,
-.copyright-owner { color: var(--text-3); }
+.copyright-owner { color: var(--text); }
 
 // 浅色主题下「关于」卡片的标题与说明文字统一纯黑；
 // 两个链接保留 var(--accent) 主题色，Font Awesome 图标用 currentColor 跟随。
