@@ -1,7 +1,7 @@
 /**
  * 直连 HTTP 客户端。
  * 关键：
- * 1. 使用 Node 内置 fetch(undici) —— 原生 https.request 的 TLS 指纹会被 B站风控返回 412。
+ * 1. 使用 Node 内置 fetch(undici) —— 原生 https.request 的 TLS 指纹会被B站风控返回 412。
  * 2. 不读取 HTTP_PROXY/HTTPS_PROXY 环境变量（B站走代理会被风控）。
  */
 
@@ -85,7 +85,7 @@ export interface BiliResponse<T = any> {
 /** B站风控码：遇到时值得退避重试。 */
 const RISK_CODES = new Set([-412, -352, -403, -509]);
 
-/** 请求 JSON 并解析 B站响应包。风控码自动退避重试。 */
+/** 请求 JSON 并解析B站响应包。风控码自动退避重试。 */
 export async function getJson<T = any>(url: string, opts: RequestOptions = {}): Promise<BiliResponse<T>> {
   const retries = opts.retries ?? 3;
   let last: BiliResponse<T> | null = null;

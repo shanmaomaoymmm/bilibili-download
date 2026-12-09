@@ -17,7 +17,7 @@ import WebGate from './components/WebGate.vue';
 import './styles/fluent.scss';
 import './styles/layout.scss';
 
-const { nav, modalOpen, init, dispose } = useAppState();
+const { nav, modalOpen, uiFrozen, init, dispose } = useAppState();
 
 // 顶栏切换页面时把内容区滚回顶部；桌面端各页面自带滚动容器，这里
 // 只影响手机端唯一的 .content 滚动容器（对不滚动的容器赋值无副作用）。
@@ -59,7 +59,7 @@ async function checkSession() {
   }
 }
 
-/** 退出 Web 会话（只清远程登录 Cookie，不影响 B站账号的登录态）。 */
+/** 退出 Web 会话（只清远程登录 Cookie，不影响B站账号的登录态）。 */
 async function logoutWeb() {
   await webLogout();
   session.value = await getWebSession();
@@ -91,7 +91,7 @@ onBeforeUnmount(() => {
   <div
     v-else-if="ready"
     class="app-shell"
-    :class="{ 'modal-open': modalOpen, 'web-mode': IS_WEB, 'opaque': PLATFORM_OPAQUE }"
+    :class="{ 'modal-open': modalOpen, 'frozen': uiFrozen, 'web-mode': IS_WEB, 'opaque': PLATFORM_OPAQUE }"
   >
     <TitleBar v-if="!IS_WEB" />
     <div class="body">
@@ -140,6 +140,11 @@ onBeforeUnmount(() => {
 .app-shell.modal-open > .titlebar,
 .app-shell.modal-open > .body {
   filter: blur(4px);
+}
+
+// 原生系统对话框（如文件夹选择器）弹出期间冻结交互：只禁用指针事件，不改任何视觉。
+.app-shell.frozen {
+  pointer-events: none;
 }
 
 .body {

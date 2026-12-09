@@ -111,7 +111,7 @@ impl Http {
         Err(anyhow!(trf("请求失败: {last}", &[("last", (last).to_string())])))
     }
 
-    /// 返回 B站 JSON 包，风控码自动退避重试。
+    /// 返回B站 JSON 包，风控码自动退避重试。
     pub async fn get_json(&self, url: &str, headers: &[(&str, &str)]) -> Result<serde_json::Value> {
         let mut last = serde_json::Value::Null;
         for attempt in 0..=3u32 {

@@ -247,7 +247,7 @@ impl BiliApi {
     pub async fn play_url(&self, bvid: &str, cid: u64, choice: &QualityChoice, codecs: &[String]) -> Result<PlayUrlInfo> {
         let wanted = crate::quality::candidates(choice);
         let req_qn = if wanted.is_empty() { 127 } else { wanted.iter().copied().max().unwrap_or(120).max(120) };
-        // BILI_FORCE_MERGED_MP4=1 时强制走 B站合流 MP4（fnval=0 只返回 durl，
+        // BILI_FORCE_MERGED_MP4=1 时强制走B站合流 MP4（fnval=0 只返回 durl，
         // 不返回 dash）；默认走 DASH + 本地合流。鸿蒙端现已随包 FFmpeg，
         // packages/native 的 set_data_dir 将其设为 0，走 DASH + 进程内 remux。
         let force_merged = std::env::var("BILI_FORCE_MERGED_MP4")

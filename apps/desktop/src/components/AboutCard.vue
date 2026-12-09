@@ -144,7 +144,7 @@ async function openCopyrightLink(url: string) {
           </a>
         </div>
         <div class="copyright-link-block">
-          <span class="copyright-label">{{ $t('哔哩哔哩') }}</span>
+          <span class="copyright-label">{{ $t('猫耳夏川的哔哩哔哩空间') }}</span>
           <a class="copyright-link" href="https://space.bilibili.com/2022345487" target="_blank" rel="noopener noreferrer" @click.prevent="openCopyrightLink('https://space.bilibili.com/2022345487')">
             <span class="fa-brand" v-html="bilibiliIconHtml"></span>
             <span>https://space.bilibili.com/2022345487</span>

@@ -42,7 +42,7 @@ Web 界面复用桌面端界面，但有三点差异：下载目录用文本输�
 | `user <空间链接或UID...>` | 下载 UP 主全部投稿 |
 | `season <合集链接或season_id...>` | 下载合集（与 series 的 ID 会重合，必须显式选） |
 | `series <列表链接或series_id...>` | 下载视频列表（与 season 的 ID 会重合，必须显式选） |
-| `collection <分享链接\|二维码图片\|act_id:lottery_id...>` | 下载 B站数字收藏集（装扮收藏集）的卡面图与动画，无需登录 |
+| `collection <分享链接\|二维码图片\|act_id:lottery_id...>` | 下载B站数字收藏集（装扮收藏集）的卡面图与动画，无需登录 |
 | `info <目标>` | 只解析信息，不下载；加 `--kind collection` 解析装扮收藏集 |
 | `items <BV号...>` | 批量查询分 P / 时长 / 大小 / 封面 |
 | `login` | 扫码登录并保存 Cookie |

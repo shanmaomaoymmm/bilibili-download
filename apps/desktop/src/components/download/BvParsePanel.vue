@@ -26,7 +26,7 @@ const inputLabel = computed(() =>
 );
 const inputPlaceholder = computed(() =>
   kind.value === 'auto'
-    ? t('粘贴 B站链接，自动识别类型')
+    ? t('粘贴Bilibili链接，自动识别类型')
     : kind.value === 'user'
     ? t('粘贴链接或输入 UID')
     : kind.value === 'season'

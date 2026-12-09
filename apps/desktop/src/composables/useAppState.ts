@@ -166,6 +166,11 @@ const modalOpen = computed(() => modalCount.value > 0);
 function openModal() { modalCount.value += 1; }
 function closeModal() { modalCount.value = Math.max(0, modalCount.value - 1); }
 
+// 原生文件夹选择器弹出期间冻结界面交互（视觉不变）：系统对话框期间禁止点击应用主体，
+// 用独立计数支持嵌套调用，避免与 modalOpen 的背景模糊混淆。
+const uiFrozenCount = ref(0);
+const uiFrozen = computed(() => uiFrozenCount.value > 0);
+
 // 删除确认弹窗：状态放在全局，由 App.vue 根层的 ConfirmDialog 渲染。
 // 不嵌在 QueuePage 内部，避免被 .body 的模糊连弹窗一起糊掉，遮罩也能相对整个窗口铺满。
 const confirmOpen = ref(false);
@@ -553,7 +558,7 @@ async function startQrLogin() {
     qr.value = {
       image: ticket.qrDataUrl,
       url: ticket.url,
-      message: t('请用 B站 App 扫码，并在手机上确认'),
+      message: t('请用Bilibili App 扫码，并在手机上确认'),
       status: 'pending',
     };
     qrDeadline = Date.now() + 180_000;
@@ -1800,6 +1805,7 @@ watch(
  * 取消选择不改动任何状态；浏览器预览（无 Tauri 命令）时给出明确提示。
  */
 async function changeDownloadDir() {
+  uiFrozenCount.value += 1;
   try {
     const picked = await invoke<string | null>('choose_download_dir');
     if (!picked) return; // 用户取消
@@ -1808,6 +1814,8 @@ async function changeDownloadDir() {
   } catch (e) {
     notify('当前环境无法选择文件夹');
     addLog('warn', t('选择下载目录失败：{error}', { error: String(e) }));
+  } finally {
+    uiFrozenCount.value = Math.max(0, uiFrozenCount.value - 1);
   }
 }
 
@@ -2150,7 +2158,7 @@ const state = {
   force, allPages, downloadDir, namingTemplate, multiPageDirTemplate, collectionDirTemplate,
   running, logs, toast, activeRunId, configRaw, guiConfigRaw, localePreference,
   webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemotePasswordConfirm, webRemoteHasPassword,
-  user, loginDialogOpen, qr, modalOpen, openModal, closeModal,
+  user, loginDialogOpen, qr, modalOpen, openModal, closeModal, uiFrozen,
   confirmOpen, confirmTaskIds, confirmRowCount, alsoDeleteFiles, askDelete, confirmDelete,
   closeConfirmOpen, requestClose, doShutdown,
   inspecting, inspectStage, inspectResult, inspectSource, inspectKind,

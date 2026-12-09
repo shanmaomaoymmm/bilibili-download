@@ -1,4 +1,4 @@
-/** 视频编码选择。与 B站 playurl 返回流的 codecid 对应：7=AVC、12=HEVC、13=AV1。 */
+/** 视频编码选择。与B站 playurl 返回流的 codecid 对应：7=AVC、12=HEVC、13=AV1。 */
 export type Codec = 'avc' | 'hevc' | 'av1';
 
 export const CODEC_VALUES: readonly Codec[] = ['avc', 'hevc', 'av1'];

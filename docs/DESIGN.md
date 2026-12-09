@@ -8,7 +8,7 @@
 
 - CLI 优先，Tauri + Vue 图形界面已实现（见 [GUI-DESIGN.md](./GUI-DESIGN.md)）
 - 所有状态落在项目目录 `data/`，不读写 `%APPDATA%` 等系统环境
-- 访问 B站一律直连，不走代理
+- 访问B站一律直连，不走代理
 - 整个项目目录拷走即可用（FFmpeg 除外，需系统可用或配置指定）
 
 ## 2. 技术栈
@@ -93,10 +93,10 @@ GUI ─┘         ├─ resolver  四类输入解析
 
 | 问题 | 原因 | 解决 |
 |---|---|---|
-| 原生 `https.request` 全部 412 | TLS 指纹被 B站识别 | 改用 Node 内置 `fetch`(undici) |
+| 原生 `https.request` 全部 412 | TLS 指纹被B站识别 | 改用 Node 内置 `fetch`(undici) |
 | 带 `Origin` 头更易 412 | 风控策略 | 空间接口只带 `Referer` |
 | 签名 w_rid 不匹配 | `encodeURIComponent` 与 `urlencode` 编码差异 | 用 `URLSearchParams` |
-| 高频请求 IP 临时封禁 | B站按出口 IP 限流 | 退避重试；实测等待后恢复 |
+| 高频请求 IP 临时封禁 |B站按出口 IP 限流 | 退避重试；实测等待后恢复 |
 | 游客部分视频 CDN 403 | 主 CDN 节点拒绝 | 使用 `backupUrl` 轮换 |
 | `ffmpeg-next` 无法链接 | 本机 gyan FFmpeg 无开发库 | Rust 层封装 FFmpeg 可执行文件调用 |
 | 成品只有 360P（state 却记录 120） | `dash.video` 按清晰度降序排列，代码取 `vids[len-1]` 命中最低档；`d.quality` 只是请求值 | 按流 `id` 选不超过目标档位的最高档，同档优先 AVC；`state.quality` 记录真实流 id |

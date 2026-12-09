@@ -129,7 +129,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 - **core 抽出三个函数**：`getLoginState`、`createQrLogin`、`pollQrLogin`，与终端 `login` 命令共用同一套扫码流程（生成 → 2 秒轮询 → Cookie 落 `data/cookies.json`）。`LoginState` 增加 `face` 字段供头像展示。
 - **CLI 子命令**：`auth status` / `auth qr-start` / `auth qr-poll <key>`，以 NDJSON 输出 `auth-status` / `auth-qr`（含 `qrDataUrl`）/ `auth-poll` 事件。GUI 的扫码登录没有另写 HTTP 流程。
 - **导航用户区**（`NavPane.vue`）：已登录显示当前用户头像（`face`）与昵称（`uname`），未登录昵称显示「登录」；移除了旧的「N 个已完成」字样。
-  - 已登录点击 → `open_user_space(mid)`，用系统默认浏览器打开该用户 B站主页。
+  - 已登录点击 → `open_user_space(mid)`，用系统默认浏览器打开该用户B站主页。
   - 未登录点击 → 弹出 `LoginDialog.vue`：展示二维码图片，2 秒轮询扫码状态，3 分钟过期后可刷新；扫码成功自动刷新登录态并关闭弹窗。
 - **凭据失效检测**：`LoginState` / `LoginProfile` 带 `hasCredentials`（本地是否存有 SESSDATA/bili_jct 等）。登录态一律以 `nav` 接口实测为准，不依赖 Cookie 本地过期时间（服务端可提前踢下线）。`isLogin=false && hasCredentials=true` 即「凭据已失效」，应用启动时（`init()` 末尾、外观应用后）自动弹出登录提醒并打开扫码弹窗；主动退出登录（Cookie 已删、`hasCredentials=false`）不打扰。CDP 探测结论见 [CDP-AUTH-REPORT.md](./CDP-AUTH-REPORT.md)：B站网页端可用 `ac_time_value`（refresh_token）经 5 步静默续期，但本项目二维码登录拿不到该令牌，故选择「失效提醒重登」而非自动续期。
 - **设置页账号卡片**：展示当前头像/昵称与登录状态；已登录提供「查看个人空间」（`open_user_space`）、「退出登录」（`auth_logout`，只清 Cookie，不动成品与队列）；未登录/失效提供「扫码登录 / 重新登录」。
@@ -232,7 +232,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 
 `inspect_video` 把 `kind=collection` 原样透传给 CLI，CLI 跟随短链跳转解析 `act_id/lottery_id`（缺 lottery_id 时用 `act_id+1` 或活动列表兜底），再调 `x/vas/dlc_act/lottery/home_detail/v2`。返回 `InspectCollection`：`kind/source` 固定为 `collection`，`items` 是卡面图与无水印/水印动画的 CDN 直链。解析结果页显示活动名、三类资源计数与清单；下载时按勾选的资源类型组装 `collection <source> --assets image,video[,watermark]`，复用同一个 `launchDownload` / 任务队列，不新增队列机制。
 
-收藏集资产不需要 B站登录，也不走清晰度/编码选择（视频是站内已转好的 mp4 直链）。CLI 流式下载并上报 `plan` / `progress-item` / `item` / `done` 事件，队列里按「集合 → 资产」两层展示，标签为「装扮收藏集 · 活动名」。文件按活动名分目录：`img/`（PNG）、`video/`（无水印 MP4）、`watermark_video/`（水印 MP4）。同名且大小相同的文件默认跳过，`-f` 覆盖。
+收藏集资产不需要B站登录，也不走清晰度/编码选择（视频是站内已转好的 mp4 直链）。CLI 流式下载并上报 `plan` / `progress-item` / `item` / `done` 事件，队列里按「集合 → 资产」两层展示，标签为「装扮收藏集 · 活动名」。文件按活动名分目录：`img/`（PNG）、`video/`（无水印 MP4）、`watermark_video/`（水印 MP4）。同名且大小相同的文件默认跳过，`-f` 覆盖。
 
 ## 8. 样式体系（SCSS + Fluent UI Web Components）
 
@@ -342,9 +342,9 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 
 - 列表项清晰度只列该项分 P 实际支持的档位；编码选「跟随批量」时按批量栏顺序执行。
 - `QuickDownload.vue` 与 `startDownload` 保留但不再由 `DownloadPage` 渲染（三类统一走解析式）。
-- 合集链接若 B站接口对游客态返回 `-404`（需登录或已失效），属既有接口行为；其封面 / 时长 / 分 P 填充逻辑与 UP 主分支共用，已通过 UP 主解析实测覆盖。
+- 合集链接若B站接口对游客态返回 `-404`（需登录或已失效），属既有接口行为；其封面 / 时长 / 分 P 填充逻辑与 UP 主分支共用，已通过 UP 主解析实测覆盖。
 - 解析类型以选项卡为准：`info --kind video|user|season|series|collection`，五个具体选项卡与五个 CLI 子命令一一对应（收藏集下载走 `collection` 子命令）；最左侧「自动」页签是显式入口，按链接格式识别后透传对应 kind，纯数字 ID 不猜。手动页签检测到格式明显不符时弹窗让用户决定是否切换，不自动改类型；链接只提取对应 ID，提取不到就是「没找到」。Tauri 侧由 `inspect_video` 异步命令透传 kind，并配套 `cancel_inspect` 取消当前解析进程。
-- 装扮收藏集依赖 B站公开接口 `x/vas/dlc_act/lottery/home_detail/v2`，接口字段曾在 `item_list` / `collect_list.collect_infos` / 数字键 `collect_list` 之间变动，CLI 三种结构都兼容；若活动下架或接口再次改版，解析会明确报错而不是静默下载空列表。二维码图片需在本地文件系统中，Web 远程模式不支持选择本机图片。
+- 装扮收藏集依赖B站公开接口 `x/vas/dlc_act/lottery/home_detail/v2`，接口字段曾在 `item_list` / `collect_list.collect_infos` / 数字键 `collect_list` 之间变动，CLI 三种结构都兼容；若活动下架或接口再次改版，解析会明确报错而不是静默下载空列表。二维码图片需在本地文件系统中，Web 远程模式不支持选择本机图片。
 - **season 与 series 不可合并**：实测 season_id 与 series_id 数值空间重合（`1701588` 同时是两个不同用户的有效合集/列表 ID），底层也是两个互不兼容的 API。core 保持 `resolveSeason()` / `resolveSeries()` 两个独立函数，CLI 保持 `season` / `series` 两个独立子命令，GUI 提供「合集」与「视频列表」两个独立选项卡；任何自动试接口或合并入口都会静默下载到错误集合。曾因裸 `/lists/<id>` 被误判为 user 导致「合集解析出来是 UP 主投稿」，现已从根上改为显式类型。Tauri 运行时调用 `bili-dl` Rust 可执行文件，改 `crates/bili-cli` / `crates/bili-core` 源码后必须重编才会生效；`pnpm dev:gui` / `tauri dev` 已自动串入 `cargo build -p bili-cli`，纯前端 `pnpm --filter @bili/desktop dev` 不会重编。
 
 

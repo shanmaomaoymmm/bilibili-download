@@ -97,7 +97,7 @@ export interface InspectCollection {
 
 export type InspectResult = InspectVideo | InspectList | InspectCollection;
 
-/** 当前登录用户（来自 B站 nav 接口）。 */
+/** 当前登录用户（来自B站 nav 接口）。 */
 export interface LoginProfile {
   isLogin: boolean;
   uname?: string;

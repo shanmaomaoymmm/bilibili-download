@@ -1780,7 +1780,7 @@ fn open_download_page(url: String) -> Result<(), String> {
     Ok(())
 }
 
-/// 用系统默认浏览器打开 B站个人主页。
+/// 用系统默认浏览器打开B站个人主页。
 #[tauri::command]
 fn open_user_space(mid: u64) -> Result<(), String> {
     if mid == 0 {

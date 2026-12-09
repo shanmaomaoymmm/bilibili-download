@@ -1,4 +1,4 @@
-//! B站「数字收藏集 / 装扮收藏集」下载。
+//!B站「数字收藏集 / 装扮收藏集」下载。
 //!
 //! 参考父目录 BilibiliCollectionsDownloader 的流程，但去掉 Selenium：
 //! - 分享短链（b23.tv / bilibili.com/h5/mall/digital-card/home）跳转后的 URL 直接带 act_id/lottery_id；

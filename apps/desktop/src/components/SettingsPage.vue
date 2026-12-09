@@ -33,7 +33,7 @@ const {
   saveWebRemote, resetWebRemote, toggleWebRemote,
 } = useAppState();
 
-// 头像走本地缓存，避免 Win7 内置 WebView2 109 直接请求 B站 CDN 时加载失败。
+// 头像走本地缓存，避免 Win7 内置 WebView2 109 直接请求B站 CDN 时加载失败。
 const { imageSrc } = useImageCache();
 const avatarSrc = computed(() => (user.value.isLogin && user.value.face ? imageSrc(user.value.face) : ''));
 
@@ -191,7 +191,7 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
         <!-- 两列独立排布：右侧主题色面板展开只撑高右列，不会把左下的「Web 远程」分区一起往下推。 -->
         <div class="settings-columns">
           <div class="settings-column">
-            <!-- 用户卡片：展示当前 B站登录态，提供查看个人空间 / 退出登录。 -->
+            <!-- 用户卡片：展示当前B站登录态，提供查看个人空间 / 退出登录。 -->
             <div class="settings-section subtle-card user-card">
               <h2 class="section-title">{{ $t('账号') }}</h2>
               <div class="user-profile">
@@ -201,7 +201,7 @@ function onColorInput(e: Event) { chooseAccent((e.target as HTMLInputElement).va
                 </div>
                 <div class="user-text">
                   <strong>{{ user.isLogin ? (user.uname || $t('已登录')) : (user.hasCredentials ? $t('登录已失效') : $t('未登录')) }}</strong>
-                  <div class="tiny muted">{{ user.isLogin ? $t('已登录 B站，可下载高清与会员内容') : (user.hasCredentials ? $t('凭据已过期或被踢下线，请重新扫码登录') : $t('扫码登录可解锁高清与会员内容')) }}</div>
+                  <div class="tiny muted">{{ user.isLogin ? $t('已登录Bilibili，可下载高清与会员内容') : (user.hasCredentials ? $t('凭据已过期或被踢下线，请重新扫码登录') : $t('扫码登录可解锁高清与会员内容')) }}</div>
                 </div>
               </div>
               <div class="user-actions">

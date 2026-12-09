@@ -158,9 +158,9 @@ pub async fn qr_login(reporter: &Reporter) -> Result<bool> {
         let ascii = code.render::<qrcode::render::unicode::Dense1x2>().build();
         reporter.qrcode(&ascii);
     } else {
-        reporter.qrcode(&trf("请用 B站 App 扫码: {}", &[("__0", (ticket.url).to_string())]));
+        reporter.qrcode(&trf("请用B站 App 扫码: {}", &[("__0", (ticket.url).to_string())]));
     }
-    reporter.info(tr("请用 B站 App 扫码登录（在手机端确认）…"));
+    reporter.info(tr("请用B站 App 扫码登录（在手机端确认）…"));
     for _ in 0..90 {
         tokio::time::sleep(Duration::from_secs(2)).await;
         match poll_qr_login(&ticket.key).await {

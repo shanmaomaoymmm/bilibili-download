@@ -39,7 +39,7 @@
 网页端把长效令牌 `refresh_token` 存在 `localStorage.ac_time_value`，用动态 iframe 静默续期。完整流程（5 步）：
 
 1. `GET https://passport.bilibili.com/x/passport-login/web/cookie/info?csrf=<bili_jct>` → `data.refresh` 判定是否需要刷新；
-2. 需要刷新时，取当前毫秒时间戳 `t`，拼 `refresh_{t}` 用 B站 RSA 公钥做 **RSA-OAEP** 加密 → 转小写 hex = `CorrespondPath`；
+2. 需要刷新时，取当前毫秒时间戳 `t`，拼 `refresh_{t}` 用B站 RSA 公钥做 **RSA-OAEP** 加密 → 转小写 hex = `CorrespondPath`；
 3. `GET https://www.bilibili.com/correspond/<CorrespondPath>` → HTML 里 `#1-name` 节点取 `refresh_csrf`；
 4. `POST https://passport.bilibili.com/x/passport-login/web/cookie/refresh`，参数 `csrf=<当前bili_jct> & refresh_csrf=<上步> & source=main_web & refresh_token=<ac_time_value>` → 下发**新 Cookie**（浏览器自动写入）并返回一个**新 refresh_token**；
 5. `POST https://passport.bilibili.com/x/passport-login/web/confirm/refresh`，参数 `csrf=<新bili_jct> & refresh_token=<旧refresh_token>` → 确认并使旧令牌失效。

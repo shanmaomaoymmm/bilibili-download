@@ -64,7 +64,7 @@ enum Commands {
     User { targets: Vec<String> },
     Season { targets: Vec<String> },
     Series { targets: Vec<String> },
-    /// 下载 B站数字收藏集（装扮收藏集）的图片与动画。
+    /// 下载B站数字收藏集（装扮收藏集）的图片与动画。
     /// 目标可以是分享链接、二维码图片路径或 act_id:lottery_id。
     Collection {
         targets: Vec<String>,
