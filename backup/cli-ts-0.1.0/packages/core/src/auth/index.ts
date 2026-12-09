@@ -95,9 +95,9 @@ export async function qrLogin(reporter: Reporter, timeoutSec = 180): Promise<boo
     const ascii = await QRCode.toString(ticket.url, { type: 'terminal', small: true });
     reporter.qrcode(ascii);
   } catch {
-    reporter.qrcode(`请用 B 站 App 扫码: ${ticket.url}`);
+    reporter.qrcode(`请用 B站 App 扫码: ${ticket.url}`);
   }
-  reporter.log('请用 B 站 App 扫码登录（在手机端确认）…', 'info');
+  reporter.log('请用 B站 App 扫码登录（在手机端确认）…', 'info');
 
   const deadline = Date.now() + timeoutSec * 1000;
   while (Date.now() < deadline) {

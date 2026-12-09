@@ -14,7 +14,7 @@ use crate::auth::{authenticate, clear_cookies, create_qr_login, get_login_state,
 use crate::codec::{codecs_from_value, parse_codecs};
 use crate::config::{config_json, load_config, reset_web_credentials, set_config};
 use crate::download::run_download;
-use crate::inspect::{cover_display, inspect, inspect_items};
+use crate::inspect::{cover_display, inspect_items};
 use crate::paths::{resolve_path, tmp_dir};
 use crate::quality::parse_quality;
 use crate::reporter::Reporter;
@@ -64,7 +64,7 @@ enum Commands {
     User { targets: Vec<String> },
     Season { targets: Vec<String> },
     Series { targets: Vec<String> },
-    /// 下载 B 站数字收藏集（装扮收藏集）的图片与动画。
+    /// 下载 B站数字收藏集（装扮收藏集）的图片与动画。
     /// 目标可以是分享链接、二维码图片路径或 act_id:lottery_id。
     Collection {
         targets: Vec<String>,
@@ -297,7 +297,9 @@ pub async fn run_with_args(
                 let info = crate::collection::inspect(target).await?;
                 reporter.data(json!({ "type": "info", "result": serde_json::to_value(info)? }));
             } else {
-                let mut result = inspect(target, &api, cli.max_pages, kind).await?;
+                let mut result = crate::inspect::inspect_with_reporter(
+                    target, &api, cli.max_pages, kind, Some(&reporter),
+                ).await?;
                 if !cli.json {
                     if let Some(obj) = result.as_object_mut() {
                         if let Some(pic) = obj.get("pic").and_then(Value::as_str) {

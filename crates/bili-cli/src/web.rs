@@ -547,6 +547,7 @@ fn ffmpeg_version_text() -> Result<String> {
 async fn dispatch(state: &SharedState, cmd: &str, args: &Value) -> Result<Value> {
     match cmd {
         "ffmpeg_version" => Ok(json!(ffmpeg_version_text().unwrap_or_default())),
+        "app_platform" => Ok(serde_json::to_value(crate::platform::detect())?),
         "read_config" => {
             let cfg = load_config()?;
             let mut value = serde_json::to_value(cfg)?;

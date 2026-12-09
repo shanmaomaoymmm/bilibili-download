@@ -1,7 +1,7 @@
 /**
- * B 站 CDN 图片缓存（模块级单例）。
+ * B站 CDN 图片缓存（模块级单例）。
  *
- * 队列封面和用户头像都来自 B 站 CDN：有防盗链，且 Win7 自带的旧版 WebView2
+ * 队列封面和用户头像都来自 B站 CDN：有防盗链，且 Win7 自带的旧版 WebView2
  * 对 CDN 的 TLS/图片解码不稳定。统一走 Rust 的 cache_cover 命令下载到项目
  * data/cache/covers，返回 data URL 供 <img> 直接渲染；缓存命中时零子进程开销。
  *
@@ -15,7 +15,7 @@ import { invoke } from '../bridge';
 const images = ref<Record<string, string>>({});
 const pending = new Set<string>();
 
-/** 取 B 站图片的可渲染 src；未就绪时先返回原 URL，缓存完成后响应式更新。 */
+/** 取 B站图片的可渲染 src；未就绪时先返回原 URL，缓存完成后响应式更新。 */
 function imageSrc(url: string): string {
   if (!url) return '';
   const hit = images.value[url];

@@ -50,6 +50,11 @@ export { CODEC_OPTIONS, QUALITY_OPTIONS };
 
 const win = appWindow;
 
+/** 解析活动超时：大于 CLI 单次请求超时（25s），只防进程卡死，不按总耗时误判大合集。 */
+const INSPECT_INACTIVITY_MS = 45_000;
+
+type InspectLineEvent = { request_id: string; line: string };
+
 // ---------------------------------------------------------------------------
 // 响应式状态
 // ---------------------------------------------------------------------------
@@ -119,7 +124,7 @@ if (IS_WEB) applyLocalAppearance(readLocalAppearance());
 
 const maximized = ref(false);
 const target = ref('');
-const kind = ref<DownloadKind>('video');
+const kind = ref<DownloadKind>('auto');
 const quality = ref('auto');
 const concurrency = ref(2);
 const cacheMB = ref(256);
@@ -214,6 +219,8 @@ const inspectSource = ref('');
  * - 历史/重新解析：用上次结果里的 source（可能是 series），避免被「合集」选项卡压回 season
  */
 const inspectKind = ref<SourceKind | null>(null);
+/** 链接格式与当前页签不符时的待确认请求：由用户决定是否切换，不自动解析。 */
+const kindMismatch = ref<{ from: SourceKind; to: SourceKind; source: string } | null>(null);
 /** 递增序号：新一轮解析/重置会让在途请求失效，避免旧结果覆盖新界面。 */
 let inspectSeq = 0;
 const selectedPages = ref<Set<number>>(new Set());
@@ -431,9 +438,7 @@ async function clearHistory() {
 }
 
 function useHistory(h: HistoryEntry) {
-  // 历史条目按类型回填到对应选项卡；series 归属「合集」页，但解析仍要用 series 接口。
-  const next: DownloadKind = h.kind === 'user' || h.kind === 'video' || h.kind === 'series' || h.kind === 'collection' ? h.kind : 'season';
-  if (next !== kind.value) kind.value = next;
+  // 历史项只是临时查看结果：解析类型取记录本身，不改动用户当前选中的选项卡。
   inspectKind.value = h.kind;
   target.value = h.input;
   inspectSource.value = h.input;
@@ -442,7 +447,7 @@ function useHistory(h: HistoryEntry) {
   let restored = false;
   if (h.result) {
     try {
-      applyInspectResult(JSON.parse(h.result) as InspectResult);
+      applyInspectResult(JSON.parse(h.result) as InspectResult, true);
       restored = true;
       addLog('info', '已从本地缓存恢复，正在后台更新…');
     } catch {
@@ -451,7 +456,7 @@ function useHistory(h: HistoryEntry) {
   }
 
   // 无论是否命中缓存都走一次网络解析刷新数据；命中缓存时静默进行，数据到了再覆盖界面。
-  void doInspect({ silent: restored });
+  void doInspect({ silent: restored, kind: h.kind, preserveKind: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -548,7 +553,7 @@ async function startQrLogin() {
     qr.value = {
       image: ticket.qrDataUrl,
       url: ticket.url,
-      message: t('请用 B 站 App 扫码，并在手机上确认'),
+      message: t('请用 B站 App 扫码，并在手机上确认'),
       status: 'pending',
     };
     qrDeadline = Date.now() + 180_000;
@@ -586,7 +591,7 @@ async function pollQrOnce() {
       closeLoginDialog();
       await refreshLoginState();
       notify('登录成功');
-      addLog('success', 'B 站扫码登录成功');
+      addLog('success', 'B站扫码登录成功');
     } else if (result.status === 'scanned') {
       qr.value = { ...qr.value, message: t('已扫描，请在手机上确认…'), status: 'scanned' };
     } else if (result.status === 'expired') {
@@ -858,6 +863,7 @@ function resetInspect() {
   inspectResult.value = null;
   inspectSource.value = '';
   inspectKind.value = null;
+  kindMismatch.value = null;
   selectedPages.value = new Set();
   pageQuality.value = {};
   pageCodec.value = {};
@@ -875,7 +881,12 @@ function resetInspect() {
 /** 重新解析当前内容：复用已解析目标，不改写输入框，也不切换界面阶段。 */
 function reparseCurrent() {
   if (!inspectResult.value || !inspectSource.value) return;
-  void doInspect({ source: inspectSource.value });
+  // 重新解析沿用已有结果的真实类型，不重新猜链接、也不改当前页签。
+  void doInspect({
+    source: inspectSource.value,
+    kind: inspectKind.value ?? undefined,
+    preserveKind: true,
+  });
 }
 
 /** 历史标识：视频=BV 号，UP 主=uid:mid，合集=season:index。 */
@@ -885,10 +896,13 @@ function historyKey(k: DownloadKind, value: string): string {
 }
 
 /** 把一份解析结果写入界面与各选择态，供首次解析和历史缓存恢复共用。 */
-function applyInspectResult(result: InspectResult) {
+function applyInspectResult(result: InspectResult, preserveKind = false) {
   inspectStage.value = 'result';
   inspectResult.value = result;
-  inspectKind.value = result.kind === 'video' ? 'video' : result.source;
+  // 自动页签正常解析成功后落到对应的具体页签；历史查看和重新解析保持原页签。
+  const sourceKind = (result.kind === 'video' ? 'video' : result.source) as SourceKind;
+  if (!preserveKind && kind.value === 'auto') kind.value = sourceKind as DownloadKind;
+  inspectKind.value = sourceKind;
   selectedPages.value = new Set();
   pageQuality.value = {};
   pageCodec.value = {};
@@ -928,14 +942,123 @@ function applyInspectResult(result: InspectResult) {
   }
 }
 
+/**
+ * 从链接格式推断类型：只在格式无歧义时返回结果。
+ * 纯数字 ID 不猜（UID / season_id / series_id 数值空间重合）；
+ * b23.tv 短链在 CLI 侧按兼容逻辑落到视频，这里同样按视频处理。
+ */
+function detectExpectedKind(input: string): SourceKind | null {
+  const s = input.trim();
+  if (/^BV[0-9A-Za-z]{10}$/i.test(s) || /^av\d+$/i.test(s)) return 'video';
+  if (/^https?:\/\/(?:www\.|m\.)?b23\.tv\//i.test(s)) return 'video';
+  try {
+    const url = new URL(s);
+    const q = url.searchParams;
+    const host = url.hostname.toLowerCase();
+    const path = url.pathname;
+    if (q.has('act_id') || q.has('dlc_act_id')) return 'collection';
+    if (/^\/video\/(BV[0-9A-Za-z]{10}|av\d+)(?:[/?#]|$)/i.test(path)) return 'video';
+    if (/\/lists\/\d+/.test(path)) return q.get('type')?.toLowerCase() === 'series' ? 'series' : 'season';
+    if (host === 'space.bilibili.com' && /^\/\d+/.test(path)) return 'user';
+    if (/\/space\/\d+/.test(path)) return 'user';
+  } catch {
+    /* 不是 URL：纯 BV/av 已在上面处理，其余交由当前页签解析 */
+  }
+  return null;
+}
+
+/**
+ * 只在链接格式本身无歧义时给出「可能选错页签」的提示，不替用户决定。
+ * 纯数字 ID 一律不猜，继续按当前页签解析，解析不到就是「没找到」。
+ */
+function detectKindMismatch(input: string, current: SourceKind): { from: SourceKind; to: SourceKind } | null {
+  // b23.tv 短链既可能是视频也可能是收藏集，绝不因为它在收藏集页签就提示切换。
+  if (/^https?:\/\/(?:www\.|m\.)?b23\.tv\//i.test(input.trim())) return null;
+  const expected = detectExpectedKind(input);
+  return expected && expected !== current ? { from: current, to: expected } : null;
+}
+
+/** 用户确认切换页签后才按正确类型解析；取消则保留原页签与输入，不做任何解析。 */
+function confirmKindSwitch() {
+  const pending = kindMismatch.value;
+  if (!pending) return;
+  kindMismatch.value = null;
+  kind.value = pending.to;
+  inspectKind.value = pending.to;
+  void doInspect({ source: pending.source });
+}
+
+function cancelKindSwitch() {
+  kindMismatch.value = null;
+}
+
+function newInspectRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return `inspect-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * 非阻塞调用解析命令。
+ * Tauri 侧逐行转发 CLI 的 progress/log 事件，这里用它刷新「最后活动时间」：
+ * 大合集即使解析几分钟，只要 CLI 持续有活动就不会被判超时；进程真卡住才取消并报错。
+ */
+async function invokeInspect(target: string, kind: SourceKind, requestId: string): Promise<InspectResult> {
+  if (IS_WEB) return invoke<InspectResult>('inspect_video', { target, kind });
+
+  let lastActivity = Date.now();
+  let unlisten: UnlistenFn = () => {};
+  try {
+    unlisten = await listen<InspectLineEvent>('inspect-line', (e) => {
+      const p = e.payload;
+      if (!p || p.request_id !== requestId || typeof p.line !== 'string') return;
+      let event: { type?: string } | null = null;
+      try { event = JSON.parse(p.line) as { type?: string }; } catch { return; }
+      if (event?.type === 'progress' || event?.type === 'log') lastActivity = Date.now();
+    });
+  } catch {
+    // 事件桥不可用时仍依赖 CLI 自身的网络超时，不阻断解析。
+  }
+
+  try {
+    return await new Promise<InspectResult>((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setInterval> | null = null;
+      const finish = (fn: (value: any) => void, value: unknown) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearInterval(timer);
+        fn(value);
+      };
+      timer = setInterval(() => {
+        if (Date.now() - lastActivity <= INSPECT_INACTIVITY_MS) return;
+        void invoke('cancel_inspect', { request_id: requestId }).catch(() => undefined);
+        finish(reject, new Error(t('网络超时')));
+      }, 1000);
+      invoke<InspectResult>('inspect_video', { target, kind, request_id: requestId })
+        .then((result) => finish(resolve, result))
+        .catch((error) => finish(reject, error));
+    });
+  } finally {
+    unlisten();
+  }
+}
+
 /** 解析输入：调用 Tauri 桥（底层是 CLI info --json），三类都走解析式流程。
  *  silent=true 用于历史缓存恢复后的后台刷新：不清空当前界面，数据到了直接覆盖。
  *  source 覆盖本次解析目标（重新解析用），不改动输入框。
+ *  kind 显式指定解析类型（历史/重新解析用），不走链接猜测，也不改当前页签。
+ *  preserveKind=true 时结果只更新数据，不让「自动」页签跳到具体类型。
  */
-async function doInspect(options?: { silent?: boolean; source?: string }) {
+async function doInspect(options?: {
+  silent?: boolean;
+  source?: string;
+  kind?: SourceKind;
+  preserveKind?: boolean;
+}) {
   const value = options?.source?.trim() || target.value.trim();
   if (!value) {
-    const label = kind.value === 'video' ? t('视频链接或 BV 号')
+    const label = kind.value === 'auto' ? t('自动识别链接类型')
+      : kind.value === 'video' ? t('视频链接或 BV 号')
       : kind.value === 'user' ? t('UP 主链接或 UID')
         : kind.value === 'series' ? t('视频列表链接或 series_id')
           : kind.value === 'collection' ? t('收藏集链接、二维码图片或 act_id:lottery_id')
@@ -944,18 +1067,37 @@ async function doInspect(options?: { silent?: boolean; source?: string }) {
   }
   if (inspecting.value && !options?.silent) return;
   const silent = !!options?.silent;
-  // 类型以选项卡为准；历史/重新解析沿用上次结果的真实来源（可能是 series）。
-  const forcedKind: SourceKind = inspectKind.value ?? kind.value;
+  // 显式 kind（历史/重新解析）优先；否则「自动」页签按链接格式识别，其他页签以选项卡为准。
+  let forcedKind: SourceKind;
+  if (options?.kind) {
+    forcedKind = options.kind;
+  } else if (kind.value === 'auto') {
+    const detected = detectExpectedKind(value);
+    if (!detected) {
+      if (!silent) notify(t('无法自动识别类型，请手动选择选项卡'));
+      return;
+    }
+    forcedKind = detected;
+  } else {
+    forcedKind = inspectKind.value ?? kind.value;
+  }
+  // 链接格式与当前类型明显不符时先问用户，不擅自切换；用户取消就保持原状。
+  // 历史/重新解析沿用已确定的类型，不再重复询问；真正解析不到仍然报「没找到」。
+  const mismatch = silent || options?.kind ? null : detectKindMismatch(value, forcedKind);
+  if (mismatch) {
+    kindMismatch.value = { ...mismatch, source: value };
+    return;
+  }
   const seq = ++inspectSeq;
   inspecting.value = true;
   inspectSource.value = value;
   // 不在这里清空 inspectResult / 切回输入阶段：重新解析期间旧结果保持可见，
   // 失败也能留在当前结果页重试。选择态统一由 applyInspectResult 在成功后重置。
   try {
-    const result = await invoke<InspectResult>('inspect_video', { target: value, kind: forcedKind });
+    const result = await invokeInspect(value, forcedKind, newInspectRequestId());
     // 已有更新的解析请求发起时，丢弃旧结果，避免覆盖新界面。
     if (seq !== inspectSeq) return;
-    applyInspectResult(result);
+    applyInspectResult(result, !!options?.preserveKind);
     if (result.kind === 'video') {
       pushHistory({
         input: value, title: result.title, bvid: result.bvid,
@@ -977,9 +1119,11 @@ async function doInspect(options?: { silent?: boolean; source?: string }) {
       // 后台刷新失败：保留已恢复的缓存界面，仅记日志，不弹错误打断用户。
       addLog('warn', t('后台刷新失败，继续使用缓存数据：{error}', { error: String(e) }));
     } else {
-      const msg = String(e);
-      notify(msg.includes('没找到') ? '没找到' : '解析失败');
-      addLog('error', t('解析失败：{message}', { message: msg }));
+      const raw = String(e);
+      const isTimeout = raw.includes('网络超时') || /network timeout|timed out|\btimeout\b/i.test(raw);
+      const msg = raw.includes('没找到') ? '没找到' : isTimeout ? t('网络超时') : '解析失败';
+      notify(msg);
+      addLog('error', t('解析失败：{message}', { message: isTimeout ? `${t('网络超时')}: ${raw}` : raw }));
     }
   } finally {
     if (seq === inspectSeq) inspecting.value = false;
@@ -2025,6 +2169,7 @@ const state = {
   toggleListItem, isAllListItemsSelected, toggleAllListItems, isItemAllPages, toggleItemAllPages, toggleItemPage, listSelectionSpec,
   loadItemDetail, observeItemDetail, unobserveItemDetail,
   switchKind, resetInspect, reparseCurrent, doInspect, historyKey,
+  kindMismatch, confirmKindSwitch, cancelKindSwitch,
   launchDownload, startBatchDownload, startPageDownload, startListBatchDownload, startItemDownload,
   startCollectionDownload, toggleCollectionAsset, chooseCollectionQr,
   pauseTask, resumeTask, redownloadTask, deleteTasks,

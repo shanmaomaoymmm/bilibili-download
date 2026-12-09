@@ -245,7 +245,7 @@ export class BiliApi {
   /**
    * 播放地址：拿 support_formats 用于清晰度降级，拿 DASH 流用于下载。
    *
-   * 注意：B 站返回的 dash.video 通常按清晰度**降序**排列（120…16），
+   * 注意：B站返回的 dash.video 通常按清晰度**降序**排列（120…16），
    * 不能简单取数组末尾 —— 那会拿到最低的 360P 流。
    */
   async playUrl(

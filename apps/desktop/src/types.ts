@@ -7,8 +7,8 @@ export type ThemeMode = 'system' | 'dark' | 'light';
 export type AccentMode = 'system' | 'custom';
 export type TaskStatus = 'running' | 'queued' | 'paused' | 'done' | 'failed';
 export type Codec = 'avc' | 'hevc' | 'av1';
-/** 选项卡类型：视频 / UP 主 / 合集 / 视频列表 / 装扮收藏集。 */
-export type DownloadKind = 'video' | 'user' | 'season' | 'series' | 'collection';
+/** 选项卡类型：自动识别 / 视频 / UP 主 / 合集 / 视频列表 / 装扮收藏集。 */
+export type DownloadKind = 'auto' | 'video' | 'user' | 'season' | 'series' | 'collection';
 /** 解析来源的真实类型：series 与 season 是两个不同接口；collection 是数字收藏集。 */
 export type SourceKind = 'video' | 'user' | 'season' | 'series' | 'collection';
 /** 装扮收藏集可下载的资源类型。 */
@@ -97,7 +97,7 @@ export interface InspectCollection {
 
 export type InspectResult = InspectVideo | InspectList | InspectCollection;
 
-/** 当前登录用户（来自 B 站 nav 接口）。 */
+/** 当前登录用户（来自 B站 nav 接口）。 */
 export interface LoginProfile {
   isLogin: boolean;
   uname?: string;

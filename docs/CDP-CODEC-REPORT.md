@@ -1,4 +1,4 @@
-# CDP 探测报告：B 站视频编码格式（AVC / HEVC / AV1）选择可行性
+# CDP 探测报告：B站视频编码格式（AVC / HEVC / AV1）选择可行性
 
 探测时间：2026-11-26　环境：Chrome 158（headless）+ Chrome DevTools Protocol，注入本项目 `data/cookies.json` 的登录 Cookie。
 
@@ -6,7 +6,7 @@
 
 1. 用 CDP 启动真实 Chrome，打开 `https://www.bilibili.com/video/<BV>/`，监听 `Network.responseReceived` 捕获播放器实际发出的 `playurl` 请求。
 2. 在页面上下文用 `fetch(..., { credentials: 'include' })` 探测不同 `fnval` / `platform` 参数下返回的 DASH 流。
-3. 用 B 站站内搜索找带 AV1 的片源，逐档对比 AVC/HEVC/AV1 的码率、帧率、分辨率。
+3. 用 B站站内搜索找带 AV1 的片源，逐档对比 AVC/HEVC/AV1 的码率、帧率、分辨率。
 4. 下载同一档位的三种流，用 FFmpeg `-c copy` 封装 MP4 并用 ffprobe 验证。
 
 原始抓包结果保存在 `data/cdp-probe-result.json`（运行时数据，不提交）。

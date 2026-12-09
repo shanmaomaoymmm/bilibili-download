@@ -29,7 +29,7 @@ libbili_native.so  (packages/native, ohos-rs / napi-ohos)
 bili-cli::runtime::run_with_args / bili-cli::web::dispatch
    │  与桌面端同一套解析、下载、登录、配置、队列实现
    ▼
-bili-core → B 站 API / Rust 分片下载 → 应用 filesDir
+bili-core → B站 API / Rust 分片下载 → 应用 filesDir
 ```
 
 ArkTS 侧 `TauriBridge.ets` 现在只保留少量职责：提供应用私有目录、事件推送到 WebView、以及 `choose_download_dir` / `shutdown_app` 这类纯 GUI 命令；不再重复实现解析与下载逻辑。

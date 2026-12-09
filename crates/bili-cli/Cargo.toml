@@ -34,3 +34,6 @@ futures = "0.3"
 sha2 = "0.10"
 hex = "0.4"
 webauthn-rs-core = "0.6.2"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"

@@ -5,7 +5,7 @@
 目录内容：
 
 - `packages/cli`：TypeScript CLI 入口与终端 Reporter
-- `packages/core`：B 站 API、WBI、解析、登录、配置、下载调度等全部业务逻辑
+- `packages/core`：B站 API、WBI、解析、登录、配置、下载调度等全部业务逻辑
 - `packages/native`：Rust N-API 原生下载/合成模块（本备份保留源码，不含编译产物）
 
 恢复方式：

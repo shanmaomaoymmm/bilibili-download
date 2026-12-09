@@ -11,7 +11,7 @@ import FluentEmoji from './FluentEmoji.vue';
 
 const { nav, activeCount, user, openUserSpace } = useAppState();
 const { imageSrc } = useImageCache();
-// 头像走本地缓存，避免 Win7 内置 WebView2 109 直接请求 B 站 CDN 时加载失败。
+// 头像走本地缓存，避免 Win7 内置 WebView2 109 直接请求 B站 CDN 时加载失败。
 const avatarSrc = computed(() => (user.value.isLogin && user.value.face ? imageSrc(user.value.face) : ''));
 const navItems = computed(() => tOptions(NAV_ITEMS));
 
@@ -26,14 +26,14 @@ defineProps<{ webLogoutAction?: () => void }>();
       <strong>{{ APP_NAME }}</strong>
     </div>
     <nav class="nav-pane card">
-      <button class="nav-user" :title="user.isLogin ? $t('打开 B 站个人主页') : $t('扫码登录')" @click="openUserSpace">
+      <button class="nav-user" :title="user.isLogin ? $t('打开 B站个人主页') : $t('扫码登录')" @click="openUserSpace">
         <div class="avatar">
           <img v-if="user.isLogin && user.face" :src="avatarSrc" :alt="$t('头像')" referrerpolicy="no-referrer" />
           <FluentIcon v-else name="people" :size="22" />
         </div>
         <div class="nav-user-text">
           <strong>{{ user.isLogin ? user.uname || $t('已登录') : $t('登录') }}</strong>
-          <span class="tiny muted">{{ user.isLogin ? $t('查看个人主页') : $t('扫码登录 B 站') }}</span>
+          <span class="tiny muted">{{ user.isLogin ? $t('查看个人主页') : $t('扫码登录 B站') }}</span>
         </div>
       </button>
       <button
@@ -52,7 +52,7 @@ defineProps<{ webLogoutAction?: () => void }>();
         v-if="webLogoutAction"
         class="nav-item nav-logout"
         type="button"
-        :title="$t('退出 Web 登录（不影响 B 站登录）')"
+        :title="$t('退出 Web 登录（不影响 B站登录）')"
         :aria-label="$t('退出 Web 登录')"
         @click="webLogoutAction()"
       >

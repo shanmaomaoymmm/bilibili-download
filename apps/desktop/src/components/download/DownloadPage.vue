@@ -24,6 +24,7 @@ const { kind, inspectResult, showResult, switchKind, resetInspect } = useAppStat
         <FluentIcon name="back" :size="16" />{{ $t('返回') }}</button>
     </div>
     <fluent-tablist v-else class="mode-tabs" :activeid="kind" @change="switchKind(($event.target as any).activetab?.id ?? kind)">
+      <fluent-tab id="auto"><FluentIcon slot="start" name="link" :size="16" />{{ $t('自动') }}</fluent-tab>
       <fluent-tab id="video"><FluentIcon slot="start" name="film" :size="16" />{{ $t('视频') }}</fluent-tab>
       <fluent-tab id="user"><FluentIcon slot="start" name="people" :size="16" />{{ $t('UP 主') }}</fluent-tab>
       <fluent-tab id="season"><FluentIcon slot="start" name="collection" :size="16" />{{ $t('合集') }}</fluent-tab>

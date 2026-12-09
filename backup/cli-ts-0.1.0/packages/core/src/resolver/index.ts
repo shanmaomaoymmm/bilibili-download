@@ -33,7 +33,7 @@ function extractListId(input: string): number | null {
 }
 
 /**
- * B 站列表接口返回的时长通常是 "MM:SS" / "HH:MM:SS" 字符串，
+ * B站列表接口返回的时长通常是 "MM:SS" / "HH:MM:SS" 字符串，
  * 直接 Number(...) 会得到 NaN。这里统一转成秒；已是数字（秒）时原样返回。
  */
 export function parseDuration(value: unknown): number {

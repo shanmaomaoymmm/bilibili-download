@@ -3,7 +3,7 @@ import { Durl, PageInspection, PlayUrlResponse, ViewData, ViewResponse, VideoPag
 
 const UA: string = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-/** 鸿蒙本地 B 站接口层：请求直接由 NetworkKit 发出，不经过 PC 或 Web 远程服务。 */
+/** 鸿蒙本地 B站接口层：请求直接由 NetworkKit 发出，不经过 PC 或 Web 远程服务。 */
 export class BiliService {
   private cookie: string = '';
 
@@ -159,7 +159,7 @@ export class BiliService {
     }
   }
 
-  /** 获取 B 站登录态（游客或未登录返回 isLogin=false）。 */
+  /** 获取 B站登录态（游客或未登录返回 isLogin=false）。 */
   async authStatus(): Promise<Record<string, Object>> {
     try {
       const text: string = await this.getText('https://api.bilibili.com/x/web-interface/nav', 'https://www.bilibili.com/');

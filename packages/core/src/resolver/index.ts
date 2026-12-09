@@ -4,14 +4,28 @@ import type { VideoRef } from '../types';
 
 /** 从任意输入中提取 BV 号。 */
 export function extractBvid(input: string): string | null {
-  const m = input.match(/BV[0-9A-Za-z]{10}/);
+  const m = input.match(/BV[0-9A-Za-z]{10}/i);
   return m ? m[0] : null;
+}
+
+/** 输入是否是不依赖选项卡就能确定类型的视频目标（与 Rust resolver 保持一致）。 */
+export function isExplicitVideoInput(input: string): boolean {
+  const s = input.trim();
+  if (/^BV[0-9A-Za-z]{10}$/i.test(s) || /^av\d+$/i.test(s)) return true;
+  try {
+    const url = new URL(s);
+    if (!/(^|\.)bilibili\.com$/i.test(url.hostname)) return false;
+    const seg = url.pathname.split('/').filter(Boolean);
+    return seg[0] === 'video' && /^(BV[0-9A-Za-z]{10}|av\d+)$/i.test(seg[1] || '');
+  } catch {
+    return false;
+  }
 }
 
 /** av 号（av170001 / aid=170001 / /video/av170001）。 */
 function extractAid(input: string): number | null {
-  const m = input.match(/(?:^|[/=?&]|\b)av(\d+)/i);
-  return m ? parseInt(m[1], 10) : null;
+  const m = input.match(/(?:^|[/=?&]|\b)av(\d+)|(?:^|[?&])aid=(\d+)/i);
+  return m ? parseInt(m[1] || m[2], 10) : null;
 }
 
 /** 把视频输入解析成 BV 号：直接 BV / b23.tv 短链跟随跳转 / av 号换 BV。 */
@@ -37,9 +51,19 @@ function extractId(input: string, pattern: RegExp): number | null {
   return m ? parseInt(m[1], 10) : null;
 }
 
+/** 短链先跟随到最终地址再提 ID；失败时退回原输入。 */
+async function normalizedInput(input: string): Promise<string> {
+  const s = input.trim();
+  if (/^https?:\/\//i.test(s)) {
+    try { return await finalUrl(s); } catch { return s; }
+  }
+  return s;
+}
+
 /** 只从 space 链接里取 mid，不把纯数字当成 mid（纯数字的含义由调用方类型决定）。 */
 function extractSpaceMid(input: string): number | null {
-  return extractId(input.trim(), /space\.bilibili\.com\/(\d+)/i);
+  const s = input.trim();
+  return extractId(s, /space\.bilibili\.com\/(\d+)/i) ?? extractId(s, /m\.bilibili\.com\/space\/(\d+)/i);
 }
 
 /** UP 主 ID：space 链接取 mid；纯数字按 UID。/lists/ 链接属于错配，返回 null。 */
@@ -56,7 +80,7 @@ function extractListId(input: string): number | null {
 }
 
 /**
- * B 站列表接口返回的时长通常是 "MM:SS" / "HH:MM:SS" 字符串，
+ * B站列表接口返回的时长通常是 "MM:SS" / "HH:MM:SS" 字符串，
  * 直接 Number(...) 会得到 NaN。这里统一转成秒；已是数字（秒）时原样返回。
  */
 export function parseDuration(value: unknown): number {
@@ -88,7 +112,7 @@ export function detectKind(input: string): InputKind {
   }
   if (/type=season/i.test(s)) return 'season';
   if (/type=series/i.test(s)) return 'series';
-  if (/space\.bilibili\.com\/\d+/i.test(s)) return 'user';
+  if (/space\.bilibili\.com\/\d+/i.test(s) || /m\.bilibili\.com\/space\/\d+/i.test(s)) return 'user';
   if (/^\d+$/.test(s)) return 'user'; // 裸数字按 UID
   return 'unknown';
 }
@@ -99,6 +123,7 @@ export function detectKind(input: string): InputKind {
  * CLI 的 --max-pages 可显式限制（调试/限流用）。
  */
 async function resolveUser(api: BiliApi, input: string, maxPages = Infinity): Promise<VideoRef[]> {
+  input = await normalizedInput(input);
   const mid = extractUserId(input);
   if (mid === null) throw new Error('没找到');
 
@@ -166,6 +191,7 @@ export async function fetchUserProfile(api: BiliApi, mid: number): Promise<{ fac
 
 /** 合集：x/polymer/web-space/seasons_archives_list（只认 season_id，与 series 不可互换）。 */
 async function resolveSeason(api: BiliApi, input: string): Promise<VideoRef[]> {
+  input = await normalizedInput(input);
   const midFromLink = extractSpaceMid(input);
   const seasonId = extractListId(input);
   if (seasonId === null) throw new Error('没找到');
@@ -219,6 +245,7 @@ async function resolveSeason(api: BiliApi, input: string): Promise<VideoRef[]> {
 
 /** 视频列表：x/series/series 反查 mid + x/series/archives（只认 series_id，与 season 不可互换）。 */
 async function resolveSeries(api: BiliApi, input: string): Promise<VideoRef[]> {
+  input = await normalizedInput(input);
   const midFromLink = extractSpaceMid(input);
   const seriesId = extractListId(input);
   if (seriesId === null) throw new Error('没找到');

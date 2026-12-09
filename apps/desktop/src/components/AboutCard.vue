@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from 'vue';
 import { icon } from '@fortawesome/fontawesome-svg-core';
 import {
-  faAndroid, faApple, faBilibili, faChrome, faGithub, faLinux, faWindows,
+  faApple, faArchLinux, faBilibili, faCentos, faChrome, faDebian, faFedora,
+  faGithub, faLinux, faMicrosoft, faOpensuse, faRedhat, faSuse, faUbuntu, faWindows,
 } from '@fortawesome/free-brands-svg-icons';
 import { IS_WEB, invoke, OS_PLATFORM } from '../bridge';
 import { APP_VERSION } from '../constants';
@@ -10,6 +11,16 @@ import { useAppState } from '../composables/useAppState';
 import { t } from '../i18n';
 import qisatoLogo from '../assets/qisato-logo.svg';
 import qisatoLogoWhite from '../assets/qisato-logo-white.svg';
+import harmonyIconRaw from '../assets/harmonyos.svg?raw';
+// Win7 用经典飘旗的单色 SVG；Win8/8.1/10 共用 devicon 的单色四格标。
+import windows7IconRaw from '../assets/windows7.svg?raw';
+import windowsLegacyIconRaw from '../assets/windows-legacy.svg?raw';
+
+interface PlatformInfo {
+  id: string;
+  label: string;
+  icon: string;
+}
 
 const { dark, notify } = useAppState();
 
@@ -19,10 +30,20 @@ const bilibiliIconHtml = icon(faBilibili, { attributes: { 'aria-hidden': 'true' 
 
 const PLATFORM_ICONS: Record<string, any> = {
   windows: faWindows,
+  windows10: faWindows,
+  // Win11 的四格徽标与 Microsoft 品牌徽标一致，直接复用字体图标。
+  windows11: faMicrosoft,
   macos: faApple,
   linux: faLinux,
   web: faChrome,
-  harmony: faAndroid,
+  ubuntu: faUbuntu,
+  debian: faDebian,
+  fedora: faFedora,
+  arch: faArchLinux,
+  centos: faCentos,
+  redhat: faRedhat,
+  opensuse: faOpensuse,
+  suse: faSuse,
 };
 const PLATFORM_LABELS: Record<string, string> = {
   windows: 'Windows',
@@ -31,13 +52,39 @@ const PLATFORM_LABELS: Record<string, string> = {
   web: 'Web',
   harmony: 'HarmonyOS',
 };
-const platformIconHtml = icon(PLATFORM_ICONS[OS_PLATFORM] ?? faLinux, {
-  attributes: { 'aria-hidden': 'true' },
-}).html[0] ?? '';
-const platformLabel = computed(() => t(PLATFORM_LABELS[OS_PLATFORM] ?? '未知'));
+
+// 先按 UA / 原生桥给出静态平台，再异步从 Rust 侧读取发行版。
+const platformInfo = ref<PlatformInfo>({
+  id: OS_PLATFORM,
+  label: PLATFORM_LABELS[OS_PLATFORM] ?? '未知',
+  icon: OS_PLATFORM,
+});
+const platformIconHtml = computed(() => {
+  const key = platformInfo.value.icon;
+  if (key === 'harmony') return harmonyIconRaw;
+  // Win7 是经典飘旗造型，与后续版本的四格斜窗标不同。
+  if (key === 'windows7') return windows7IconRaw;
+  // Win8 / 8.1 / 10 共用同一款单色四格斜窗标。
+  if (['windows8', 'windows81', 'windows10'].includes(key)) return windowsLegacyIconRaw;
+  const brand = PLATFORM_ICONS[key] ?? faLinux;
+  return icon(brand, { attributes: { 'aria-hidden': 'true' } }).html[0] ?? '';
+});
+// 发行版名是专有名词，各语言保持原文；只有未知平台的「未知」需要本地化。
+const platformLabel = computed(() =>
+  platformInfo.value.id === 'unknown' ? t('未知') : platformInfo.value.label,
+);
 const ffmpegVersion = ref('');
 
 onMounted(async () => {
+  // Web 端运行在浏览器，CLI 所在主机系统不代表界面平台，保留 Web 标识。
+  if (!IS_WEB) {
+    try {
+      const info = await invoke<PlatformInfo>('app_platform');
+      if (info?.id) platformInfo.value = info;
+    } catch {
+      // 旧版本桥接不支持该命令时保留静态识别结果。
+    }
+  }
   try {
     const raw = await invoke<string>('ffmpeg_version');
     ffmpegVersion.value = raw.match(/\d+(?:\.\d+){1,3}/)?.[0] ?? raw.trim();
@@ -69,7 +116,7 @@ async function openCopyrightLink(url: string) {
     <h2 class="section-title">{{ $t('关于') }}</h2>
     <div class="copyright-body">
       <div class="copyright-section copyright-intro">
-        <p class="copyright-desc">{{ $t('多功能 B 站下载器，支持视频、合集、收藏集下载。') }}</p>
+        <p class="copyright-desc">{{ $t('多功能哔哩哔哩下载器，支持视频、合集、收藏集下载。') }}</p>
         <img class="copyright-logo" :src="copyrightLogo" alt="Qisato" draggable="false" />
       </div>
       <div class="divider"></div>
@@ -84,7 +131,7 @@ async function openCopyrightLink(url: string) {
         </div>
         <div class="meta-row">
           <span class="copyright-label">{{ $t('FFmpeg 版本') }}</span>
-          <span class="meta-value">{{ ffmpegVersion || $t('未知') }}</span>
+          <span class="meta-value">v{{ ffmpegVersion || $t('未知') }}</span>
         </div>
       </div>
       <div class="divider"></div>
@@ -158,10 +205,13 @@ html:not([data-theme="dark"]) .copyright-card .section-title { color: #000; }
   .copyright-label { flex: none; width: 104px; }
   .meta-value {
     display: inline-flex;
+    flex: 1;
     align-items: center;
+    justify-content: flex-end;
     gap: 6px;
     min-width: 0;
     color: var(--text);
+    text-align: right;
     overflow-wrap: anywhere;
   }
 }

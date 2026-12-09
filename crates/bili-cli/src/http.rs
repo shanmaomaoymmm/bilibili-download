@@ -1,4 +1,4 @@
-use crate::i18n::trf;
+use crate::i18n::{tr, trf};
 use crate::types::CookieJar;
 use anyhow::{anyhow, Result};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, COOKIE, REFERER, USER_AGENT};
@@ -6,6 +6,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36";
+
+/// 把 reqwest 超时映射成可识别的业务错误；GUI 据此显示「网络超时」。
+pub fn map_reqwest_error(e: reqwest::Error) -> anyhow::Error {
+    if e.is_timeout() {
+        anyhow!(tr("网络超时"))
+    } else {
+        anyhow!(e)
+    }
+}
 
 #[derive(Clone)]
 pub struct Http {
@@ -79,7 +88,7 @@ impl Http {
                     let status = res.status().as_u16();
                     let hs = res.headers().clone();
                     self.collect_cookies(&hs);
-                    let body = res.bytes().await?.to_vec();
+                    let body = res.bytes().await.map_err(map_reqwest_error)?.to_vec();
                     if (status == 412 || status >= 500) && attempt < retries {
                         tokio::time::sleep(Duration::from_millis(1500 * (attempt as u64 + 1))).await;
                         last = format!("HTTP {status}");
@@ -88,6 +97,10 @@ impl Http {
                     return Ok((status, hs, body));
                 }
                 Err(e) => {
+                    // 网络超时直接报明确错误，不再退避重试；大合集进度由 progress 事件另行上报。
+                    if e.is_timeout() {
+                        return Err(map_reqwest_error(e));
+                    }
                     last = e.to_string();
                     if attempt < retries {
                         tokio::time::sleep(Duration::from_millis(1000 * (attempt as u64 + 1))).await;
@@ -98,7 +111,7 @@ impl Http {
         Err(anyhow!(trf("请求失败: {last}", &[("last", (last).to_string())])))
     }
 
-    /// 返回 B 站 JSON 包，风控码自动退避重试。
+    /// 返回 B站 JSON 包，风控码自动退避重试。
     pub async fn get_json(&self, url: &str, headers: &[(&str, &str)]) -> Result<serde_json::Value> {
         let mut last = serde_json::Value::Null;
         for attempt in 0..=3u32 {
@@ -130,7 +143,7 @@ impl Http {
 
     /// 跟随重定向，返回最终 URL。b23.tv 短链要拿跳转后的地址才能提取 BV / av 号。
     pub async fn final_url(&self, url: &str) -> Result<String> {
-        let resp = self.client.get(url).send().await?;
+        let resp = self.client.get(url).send().await.map_err(map_reqwest_error)?;
         Ok(resp.url().to_string())
     }
 

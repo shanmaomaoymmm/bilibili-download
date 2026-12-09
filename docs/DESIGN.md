@@ -8,14 +8,14 @@
 
 - CLI 优先，Tauri + Vue 图形界面已实现（见 [GUI-DESIGN.md](./GUI-DESIGN.md)）
 - 所有状态落在项目目录 `data/`，不读写 `%APPDATA%` 等系统环境
-- 访问 B 站一律直连，不走代理
+- 访问 B站一律直连，不走代理
 - 整个项目目录拷走即可用（FFmpeg 除外，需系统可用或配置指定）
 
 ## 2. 技术栈
 
 | 层 | 技术 | 职责 |
 |---|---|---|
-| 业务逻辑 | Rust（crates/bili-cli + bili-core） | 输入解析、B 站 API、WBI 签名、下载调度、配置、命名、CLI |
+| 业务逻辑 | Rust（crates/bili-cli + bili-core） | 输入解析、B站 API、WBI 签名、下载调度、配置、命名、CLI |
 | 密集计算 | Rust 1.99 + napi-rs | DASH 分片并发下载、SHA-256 校验、DASH 音视频合成 |
 | GUI | Tauri 2 + Vue 3 | 桌面界面；经 Tauri 命令调用 CLI 的 `--json` 模式，登录/历史/队列见 [GUI-DESIGN.md](./GUI-DESIGN.md) |
 
@@ -45,7 +45,9 @@ GUI ─┘         ├─ resolver  四类输入解析
 | 合集 season | `x/polymer/web-space/seasons_archives_list` | 否 | ✅ 13 个 BV |
 | 系列 series | `x/series/archives`（纯 ID 用 `x/series/series` 反查 mid） | 否 | ✅ 10 个 BV |
 
-**输入类型由调用方显式决定，不按数字猜测**：GUI 有四个选项卡（`info --kind video|user|season|series`），CLI 有四个子命令（`video`/`user`/`season`/`series`），一一对应。UID、season_id、series_id 都是纯数字且取值重合，靠输入内容猜类型会串台。链接只负责提取对应 ID：user 取 `space.bilibili.com/<mid>`，season/series 取 `/lists/<id>`，video 取 BV 号；格式与所选类型不匹配、或接口返回空结果，统一报「没找到」。
+**输入类型由调用方显式决定，不按数字猜测**：GUI 的五个具体选项卡（`info --kind video|user|season|series|collection`）与 CLI 子命令一一对应；最左侧另有「自动」页签，是用户主动选择的识别入口，只按链接格式判断，纯数字仍不猜。UID、season_id、series_id 都是纯数字且取值重合，靠输入内容猜类型会串台。链接只负责提取对应 ID：user 取 `space.bilibili.com/<mid>`，season/series 取 `/lists/<id>`，video 取 BV 号；手动页签格式不匹配时弹窗询问用户是否切换，不自动改类型，提取不到 ID 或接口返回空结果仍报「没找到」。
+
+**解析不阻塞 GUI，超时按活动判断**：桌面端 `inspect_video` 是异步 Tauri 命令，CLI 子进程逐行输出 NDJSON，经 `inspect-line` 事件转发给前端。长列表解析每翻一页、视频每探测一个分 P 都会发 `progress` 事件；GUI 只在「最后活动时间」超过阈值（45 秒，大于 CLI 单次请求 25 秒超时）时取消进程并报「网络超时」。因此大合集可以正常解析很久，不会被固定墙钟超时误杀；真正的网络超时由 CLI 的 reqwest 错误明确映射为「网络超时」。
 
 **season 与 series 不可合并**：底层是两个互不兼容的 API（`seasons_archives_list` 只认 season_id，`x/series/archives` + `x/series/series` 只认 series_id），各自独立的 `resolveSeason()` / `resolveSeries()`，CLI 也是独立子命令，没有任何“统一入口”或按接口试错的分支。
 
@@ -91,10 +93,10 @@ GUI ─┘         ├─ resolver  四类输入解析
 
 | 问题 | 原因 | 解决 |
 |---|---|---|
-| 原生 `https.request` 全部 412 | TLS 指纹被 B 站识别 | 改用 Node 内置 `fetch`(undici) |
+| 原生 `https.request` 全部 412 | TLS 指纹被 B站识别 | 改用 Node 内置 `fetch`(undici) |
 | 带 `Origin` 头更易 412 | 风控策略 | 空间接口只带 `Referer` |
 | 签名 w_rid 不匹配 | `encodeURIComponent` 与 `urlencode` 编码差异 | 用 `URLSearchParams` |
-| 高频请求 IP 临时封禁 | B 站按出口 IP 限流 | 退避重试；实测等待后恢复 |
+| 高频请求 IP 临时封禁 | B站按出口 IP 限流 | 退避重试；实测等待后恢复 |
 | 游客部分视频 CDN 403 | 主 CDN 节点拒绝 | 使用 `backupUrl` 轮换 |
 | `ffmpeg-next` 无法链接 | 本机 gyan FFmpeg 无开发库 | Rust 层封装 FFmpeg 可执行文件调用 |
 | 成品只有 360P（state 却记录 120） | `dash.video` 按清晰度降序排列，代码取 `vids[len-1]` 命中最低档；`d.quality` 只是请求值 | 按流 `id` 选不超过目标档位的最高档，同档优先 AVC；`state.quality` 记录真实流 id |

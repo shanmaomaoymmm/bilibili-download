@@ -523,6 +523,7 @@ dependencies = [
  "tokio",
  "url",
  "webauthn-rs-core",
+ "winreg",
 ]
 
 [[package]]
@@ -544,6 +545,7 @@ dependencies = [
 name = "bili-desktop"
 version = "0.1.0"
 dependencies = [
+ "bili-cli",
  "rfd",
  "rusqlite",
  "serde",

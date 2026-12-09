@@ -1,4 +1,4 @@
-//! B 站「数字收藏集 / 装扮收藏集」下载。
+//! B站「数字收藏集 / 装扮收藏集」下载。
 //!
 //! 参考父目录 BilibiliCollectionsDownloader 的流程，但去掉 Selenium：
 //! - 分享短链（b23.tv / bilibili.com/h5/mall/digital-card/home）跳转后的 URL 直接带 act_id/lottery_id；
@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::download::DownloadOutcome;
-use crate::http::UA;
+use crate::http::{map_reqwest_error, UA};
 use crate::reporter::Reporter;
 use crate::types::{Config, DownloadItemEvent, DownloadPlanItem, DownloadProgressEvent};
 
@@ -205,27 +205,29 @@ pub fn decode_qr(path: &Path) -> Result<String> {
 /// 解析分享链接：b23.tv 短链跟随跳转，最终 URL 上通常带 act_id/lottery_id。
 async fn ids_from_url(input: &str) -> Result<(u64, u64)> {
     let http = client()?;
-    let resp = http.get(input).headers(header_map()).send().await?;
+    let resp = http.get(input).headers(header_map()).send().await.map_err(map_reqwest_error)?;
     let final_url = resp.url().clone();
     if let Some(ids) = ids_from_text(final_url.as_str()) {
         return Ok(ids);
     }
     // 有些短链跳到中间页，从响应文本里再找一次。
-    let text = resp.text().await?;
+    let text = resp.text().await.map_err(map_reqwest_error)?;
     if let Some(ids) = ids_from_text(&text) {
         return Ok(ids);
     }
     Err(anyhow!(trf("分享链接中没有找到 act_id：{final_url}", &[("final_url", (final_url).to_string())])))
 }
 
-/// 只拿到 act_id 时：先试 act_id+1（B 站收藏集绝大多数如此），再用活动列表兜底。
+/// 只拿到 act_id 时：先试 act_id+1（B站收藏集绝大多数如此），再用活动列表兜底。
 async fn resolve_lottery_id(act_id: u64) -> Result<u64> {
     let http = client()?;
     let try_detail = |lottery_id: u64| {
         let http = http.clone();
         async move {
             let url = format!("{DETAIL_API}?act_id={act_id}&lottery_id={lottery_id}");
-            let json = http.get(&url).headers(header_map()).send().await?.json::<Value>().await?;
+            let json = http.get(&url).headers(header_map()).send().await
+                .map_err(map_reqwest_error)?
+                .json::<Value>().await.map_err(map_reqwest_error)?;
             Ok::<_, anyhow::Error>(as_str(json.get("data").and_then(|d| d.get("name"))).to_string())
         }
     };
@@ -236,6 +238,8 @@ async fn resolve_lottery_id(act_id: u64) -> Result<u64> {
         let url = format!("{ACT_LIST_API}?scene=1&site={site}");
         let json = match http.get(&url).headers(header_map()).send().await {
             Ok(r) => r.json::<Value>().await.unwrap_or(Value::Null),
+            // 兜底枚举允许跳过失败的站点；真正的网络超时由详情接口报出。
+            Err(e) if e.is_timeout() => return Err(map_reqwest_error(e)),
             Err(_) => break,
         };
         let list = json.get("data").and_then(|d| d.get("list")).and_then(Value::as_array);
@@ -315,7 +319,9 @@ fn push_asset(
 pub async fn fetch_info(act_id: u64, lottery_id: u64) -> Result<CollectionInfo> {
     let http = client()?;
     let url = format!("{DETAIL_API}?act_id={act_id}&lottery_id={lottery_id}&f_source=plat&from=picture&web_location=333.40208");
-    let json = http.get(&url).headers(header_map()).send().await?.json::<Value>().await?;
+    let json = http.get(&url).headers(header_map()).send().await
+        .map_err(map_reqwest_error)?
+        .json::<Value>().await.map_err(map_reqwest_error)?;
     if json.get("code").and_then(Value::as_i64).unwrap_or(-1) != 0 {
         return Err(anyhow!(trf("收藏集接口返回错误：{}", &[("__0", (as_str(json.get("message"))).to_string())])));
     }

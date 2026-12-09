@@ -15,6 +15,7 @@ win7-compat = []
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+bili-cli = { path = "../../../crates/bili-cli" }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

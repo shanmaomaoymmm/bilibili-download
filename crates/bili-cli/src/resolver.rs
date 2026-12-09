@@ -1,6 +1,7 @@
 use crate::i18n::{tr, trf};
 use crate::api::{fetch_user_profile, parse_duration, BiliApi};
 use crate::http::{header_pairs_owned, Http};
+use crate::reporter::Reporter;
 use crate::types::{CollectionMeta, VideoRef};
 use crate::wbi::WbiParams;
 use anyhow::{anyhow, Result};
@@ -8,8 +9,18 @@ use regex::Regex;
 use serde_json::Value;
 
 pub fn extract_bvid(input: &str) -> Option<String> {
-    let re = Regex::new(r"BV[0-9A-Za-z]{10}").unwrap();
+    let re = Regex::new(r"(?i)BV[0-9A-Za-z]{10}").unwrap();
     re.find(input).map(|m| m.as_str().to_string())
+}
+
+/// 从输入里取 av 号（av170001 / aid=170001 / /video/av170001）。
+pub fn extract_aid(input: &str) -> Option<u64> {
+    let re = Regex::new(r"(?i)(?:^|[/=?&]|\b)av(\d+)|(?:^|[?&])aid=(\d+)").unwrap();
+    re.captures(input).and_then(|c| {
+        c.get(1)
+            .or_else(|| c.get(2))
+            .and_then(|m| m.as_str().parse().ok())
+    })
 }
 
 /// 把视频输入解析成 BV 号：直接 BV / b23.tv 等短链跟随跳转 / av 号换 BV。
@@ -20,21 +31,16 @@ pub async fn resolve_bvid(api: &BiliApi, input: &str) -> Result<String> {
         return Ok(bvid);
     }
     // av 号（av170001 / aid=170001 / /video/av170001）用详情接口换成 BV。
-    let av_re = Regex::new(r"(?i)(?:^|[/=?&]|\b)av(\d+)").unwrap();
-    if let Some(c) = av_re.captures(s) {
-        if let Ok(aid) = c.get(1).unwrap().as_str().parse::<u64>() {
-            return api.bvid_from_aid(aid).await;
-        }
+    if let Some(aid) = extract_aid(s) {
+        return api.bvid_from_aid(aid).await;
     }
     if s.starts_with("http://") || s.starts_with("https://") {
         let final_url = api.http.final_url(s).await?;
         if let Some(bvid) = extract_bvid(&final_url) {
             return Ok(bvid);
         }
-        if let Some(c) = av_re.captures(&final_url) {
-            if let Ok(aid) = c.get(1).unwrap().as_str().parse::<u64>() {
-                return api.bvid_from_aid(aid).await;
-            }
+        if let Some(aid) = extract_aid(&final_url) {
+            return api.bvid_from_aid(aid).await;
         }
     }
     Err(anyhow!(tr("没找到")))
@@ -45,8 +51,23 @@ fn extract_num(input: &str, pattern: &str) -> Option<u64> {
     re.captures(input).and_then(|c| c.get(1)).and_then(|m| m.as_str().parse().ok())
 }
 
+/// 短链先跟随到最终地址再提 ID：b23.tv 分享的 UP 主/合集/系列链接同样常见。
+/// 网络失败时退回原输入，保持离线时的既有行为。
+async fn normalized_input(api: &BiliApi, input: &str) -> String {
+    let s = input.trim();
+    if s.starts_with("http://") || s.starts_with("https://") {
+        if let Ok(url) = api.http.final_url(s).await {
+            return url;
+        }
+    }
+    s.to_string()
+}
+
 fn space_mid(input: &str) -> Option<u64> {
-    extract_num(input.trim(), r"(?i)space\.bilibili\.com/(\d+)")
+    let s = input.trim();
+    extract_num(s, r"(?i)space\.bilibili\.com/(\d+)")
+        // 移动端分享链接：https://m.bilibili.com/space/123456
+        .or_else(|| extract_num(s, r"(?i)m\.bilibili\.com/space/(\d+)"))
 }
 
 fn user_id(input: &str) -> Option<u64> {
@@ -74,7 +95,7 @@ pub fn detect_kind(input: &str) -> &'static str {
     if lower.contains("b23.tv") || lower.contains("bili2233.cn") {
         return "video";
     }
-    if Regex::new(r"(?i)(?:^|[/=?&])av\d+").unwrap().is_match(s) {
+    if extract_aid(s).is_some() {
         return "video";
     }
     if lower.contains("/lists/") {
@@ -86,7 +107,10 @@ pub fn detect_kind(input: &str) -> &'static str {
     if lower.contains("type=series") {
         return "series";
     }
-    if lower.contains("space.bilibili.com/") || s.chars().all(|c| c.is_ascii_digit()) {
+    if lower.contains("space.bilibili.com/")
+        || lower.contains("m.bilibili.com/space/")
+        || s.chars().all(|c| c.is_ascii_digit())
+    {
         return "user";
     }
     "unknown"
@@ -116,6 +140,16 @@ fn wbi_base() -> WbiParams {
 }
 
 pub async fn resolve(api: &BiliApi, input: &str, max_pages: Option<usize>, kind: &str) -> Result<Vec<VideoRef>> {
+    resolve_with_reporter(api, input, max_pages, kind, None).await
+}
+
+pub async fn resolve_with_reporter(
+    api: &BiliApi,
+    input: &str,
+    max_pages: Option<usize>,
+    kind: &str,
+    reporter: Option<&Reporter>,
+) -> Result<Vec<VideoRef>> {
     match kind {
         "video" => {
             let bvid = resolve_bvid(api, input).await?;
@@ -129,15 +163,21 @@ pub async fn resolve(api: &BiliApi, input: &str, max_pages: Option<usize>, kind:
             }
             Ok(vec![r])
         }
-        "user" => resolve_user(api, input, max_pages).await,
-        "season" => resolve_season(api, input).await,
-        "series" => resolve_series(api, input).await,
+        "user" => resolve_user(api, input, max_pages, reporter).await,
+        "season" => resolve_season(api, input, reporter).await,
+        "series" => resolve_series(api, input, reporter).await,
         _ => Err(anyhow!(tr("没找到"))),
     }
 }
 
-async fn resolve_user(api: &BiliApi, input: &str, max_pages: Option<usize>) -> Result<Vec<VideoRef>> {
-    let mid = user_id(input).ok_or_else(|| anyhow!(tr("没找到")))?;
+async fn resolve_user(
+    api: &BiliApi,
+    input: &str,
+    max_pages: Option<usize>,
+    reporter: Option<&Reporter>,
+) -> Result<Vec<VideoRef>> {
+    let input = normalized_input(api, input).await;
+    let mid = user_id(&input).ok_or_else(|| anyhow!(tr("没找到")))?;
     let refs_url = format!("https://space.bilibili.com/{mid}/upload/video");
     let mut out = Vec::new();
     let mut owner = String::new();
@@ -167,6 +207,13 @@ async fn resolve_user(api: &BiliApi, input: &str, max_pages: Option<usize>) -> R
         }
         let count = data.get("page").and_then(|p| p.get("count")).and_then(Value::as_u64).unwrap_or(0);
         let ps = data.get("page").and_then(|p| p.get("ps")).and_then(Value::as_u64).unwrap_or(40) as usize;
+        let total_pages = if ps > 0 { count.div_ceil(ps as u64) as usize } else { pn };
+        if let Some(r) = reporter {
+            let label = trf("正在解析第 {current}/{total} 页", &[
+                ("current", pn.to_string()), ("total", total_pages.to_string()),
+            ]);
+            r.progress(pn, total_pages.max(pn), Some(&label));
+        }
         if vlist.is_empty() || pn * ps >= count as usize {
             break;
         }
@@ -183,9 +230,10 @@ async fn resolve_user(api: &BiliApi, input: &str, max_pages: Option<usize>) -> R
     Ok(out)
 }
 
-async fn resolve_season(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
-    let season_id = list_id(input).ok_or_else(|| anyhow!(tr("没找到")))?;
-    let mut owner_mid = space_mid(input).unwrap_or(0);
+async fn resolve_season(api: &BiliApi, input: &str, reporter: Option<&Reporter>) -> Result<Vec<VideoRef>> {
+    let input = normalized_input(api, input).await;
+    let season_id = list_id(&input).ok_or_else(|| anyhow!(tr("没找到")))?;
+    let mut owner_mid = space_mid(&input).unwrap_or(0);
     let mut name = String::new();
     let mut out = Vec::new();
     let mut page = 1u64;
@@ -232,6 +280,12 @@ async fn resolve_season(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
                 Some(total.div_ceil(size))
             })
             .unwrap_or(1);
+        if let Some(r) = reporter {
+            let label = trf("正在解析第 {current}/{total} 页", &[
+                ("current", page.to_string()), ("total", total_pages.to_string()),
+            ]);
+            r.progress(page as usize, total_pages.max(1) as usize, Some(&label));
+        }
         if archives.is_empty() || page >= total_pages {
             break;
         }
@@ -245,15 +299,16 @@ async fn resolve_season(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
     Ok(out)
 }
 
-async fn resolve_series(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
-    let series_id = list_id(input).ok_or_else(|| anyhow!(tr("没找到")))?;
+async fn resolve_series(api: &BiliApi, input: &str, reporter: Option<&Reporter>) -> Result<Vec<VideoRef>> {
+    let input = normalized_input(api, input).await;
+    let series_id = list_id(&input).ok_or_else(|| anyhow!(tr("没找到")))?;
     let http = Http::new()?;
     let meta_headers = vec![("Referer".to_string(), "https://www.bilibili.com/".to_string())];
     let meta_res = http.get_json(&format!("https://api.bilibili.com/x/series/series?series_id={series_id}"), &header_pairs_owned(&meta_headers)).await?;
     if meta_res.get("code").and_then(Value::as_i64) != Some(0) {
         return Err(anyhow!(tr("没找到")));
     }
-    let real_mid = space_mid(input)
+    let real_mid = space_mid(&input)
         .or_else(|| meta_res.get("data").and_then(|d| d.get("meta")).and_then(|m| m.get("mid")).and_then(Value::as_u64))
         .ok_or_else(|| anyhow!(tr("没找到")))?;
     let name = meta_res.get("data").and_then(|d| d.get("meta")).and_then(|m| m.get("name")).and_then(Value::as_str).unwrap_or("").to_string();
@@ -291,6 +346,12 @@ async fn resolve_series(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
         let total = pg.get("total").and_then(Value::as_u64).unwrap_or(0);
         let size = pg.get("size").and_then(Value::as_u64).unwrap_or(30);
         let total_pages = if total > 0 { total.div_ceil(size) } else { 1 };
+        if let Some(r) = reporter {
+            let label = trf("正在解析第 {current}/{total} 页", &[
+                ("current", pn.to_string()), ("total", total_pages.to_string()),
+            ]);
+            r.progress(pn as usize, total_pages.max(1) as usize, Some(&label));
+        }
         if archives.is_empty() || pn >= total_pages {
             break;
         }
@@ -310,4 +371,30 @@ async fn resolve_series(api: &BiliApi, input: &str) -> Result<Vec<VideoRef>> {
 
 pub async fn user_profile(api: &BiliApi, mid: u64) -> (String, String) {
     fetch_user_profile(api, mid).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VIDEO_URL: &str = "https://www.bilibili.com/video/BV16x4y1W7pd/?spm_id_from=333.788.recommend_more_video.-1&trackid=web_related_0.router-related-2589621-7nw4b.1796778659685.963&vd_source=0f459b602123ffd18f29d0c0ce213d2e";
+
+    #[test]
+    fn bvid_is_extracted_from_full_share_url() {
+        assert_eq!(extract_bvid(VIDEO_URL).as_deref(), Some("BV16x4y1W7pd"));
+        assert_eq!(extract_bvid("BV16x4y1W7pd").as_deref(), Some("BV16x4y1W7pd"));
+    }
+
+    #[test]
+    fn aid_variants_are_recognized() {
+        assert_eq!(extract_aid("av170001"), Some(170001));
+        assert_eq!(extract_aid("https://www.bilibili.com/video/av170001/"), Some(170001));
+        assert_eq!(extract_aid("https://api.bilibili.com/x/view?aid=170001"), Some(170001));
+    }
+
+    #[test]
+    fn mobile_space_link_extracts_mid() {
+        assert_eq!(space_mid("https://m.bilibili.com/space/39005111"), Some(39005111));
+        assert_eq!(detect_kind("https://m.bilibili.com/space/39005111"), "user");
+    }
 }

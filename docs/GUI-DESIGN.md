@@ -11,7 +11,7 @@
 - **状态仍落在项目目录**：配置、Cookie、状态、SQLite 都在 `data/`，不写 `%APPDATA__`；整个项目目录拷走即可用。
 - 视觉目标：Windows 11 Fluent / Mica，自定义标题栏、浅色/深色主题。
 - 应用标识：`productName = "Bilibili Downloader"`、`identifier = "com.bilidler.qisato"`；窗口标题与自定义标题栏品牌文字同为 `Bilibili Downloader`。
-- 应用图标：取自 `fluentui-emoji` 的 `flat/down-arrow.svg`（蓝色圆角方块 + 白色向下箭头），用 `tauri icon` 从该 SVG 生成全平台图标（PNG / ICO / ICNS / StoreLogo / Android / iOS）到 `src-tauri/icons/`；窗口左上角的品牌图标复用 `icons/64x64.png` 的副本 `src/assets/app-icon.png`，与系统图标保持一致。
+- 应用图标：取自 `fluentui-emoji` 的 `flat/down-arrow.svg`（蓝色圆角方块 + 白色向下箭头），用 `tauri icon` 从该 SVG 生成全平台图标（PNG / ICO / ICNS / StoreLogo / Android / iOS）到 `src-tauri/icons/`；窗口左上角的品牌图标使用 `src/assets/app-icon.png`，为 `icons/icon.png`（512×512）的副本，与普通 DPI / 高分屏下的界面显示尺寸匹配，避免放大后发糊。
 
 ## 2. 技术栈与目录
 
@@ -106,7 +106,8 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 | `show_in_folder` | `dir`, `rel` | 在资源管理器中打开所在目录并选中文件（Windows `explorer /select,`、macOS `open -R`、Linux 打开父目录）；同样规范化 `rel` 分隔符 |
 | `system_accent_color` | — | 读取 Windows 当前强调色（Explorer `AccentColorMenu`，DWM `AccentColor` 兜底），ABGR DWORD 转 `#RRGGBB`；非 Windows 返回 null |
 | `cli_path` | — | 返回 Rust CLI 可执行文件 `bili-dl` 路径（设置页展示） |
-| `inspect_video` | `target`, `kind?` | 同步调用 `info --kind <选项卡类型> --json`，返回结构化解析结果（含封面原始 URL）；kind 为 video/user/season/series/collection 之一。collection 由 CLI 解析分享链接/二维码/ID 后返回 `InspectCollection` |
+| `inspect_video` | `target`, `kind?`, `request_id?` | 异步启动 `info --kind <选项卡类型> --json`，子进程 NDJSON 逐行通过 `inspect-line` 事件转发；命令不占 Tauri 主线程。kind 为 video/user/season/series/collection 之一。collection 由 CLI 解析分享链接/二维码/ID 后返回 `InspectCollection` |
+| `cancel_inspect` | `request_id?` | 按 request_id 取消指定（或当前）解析子进程；前端活动超时时调用，与下载进程互不干扰 |
 | `list_inspect_history` | `limit?` | 读取解析历史（按时间倒序） |
 | `push_inspect_history` | `HistoryRecord` | 写入/更新解析历史，按 `bvid` upsert，保留最近 50 条 |
 | `delete_inspect_history` | `bvid: string` | 删除单条解析历史；前端在条目悬停时显示删除图标 |
@@ -128,9 +129,9 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 - **core 抽出三个函数**：`getLoginState`、`createQrLogin`、`pollQrLogin`，与终端 `login` 命令共用同一套扫码流程（生成 → 2 秒轮询 → Cookie 落 `data/cookies.json`）。`LoginState` 增加 `face` 字段供头像展示。
 - **CLI 子命令**：`auth status` / `auth qr-start` / `auth qr-poll <key>`，以 NDJSON 输出 `auth-status` / `auth-qr`（含 `qrDataUrl`）/ `auth-poll` 事件。GUI 的扫码登录没有另写 HTTP 流程。
 - **导航用户区**（`NavPane.vue`）：已登录显示当前用户头像（`face`）与昵称（`uname`），未登录昵称显示「登录」；移除了旧的「N 个已完成」字样。
-  - 已登录点击 → `open_user_space(mid)`，用系统默认浏览器打开该用户 B 站主页。
+  - 已登录点击 → `open_user_space(mid)`，用系统默认浏览器打开该用户 B站主页。
   - 未登录点击 → 弹出 `LoginDialog.vue`：展示二维码图片，2 秒轮询扫码状态，3 分钟过期后可刷新；扫码成功自动刷新登录态并关闭弹窗。
-- **凭据失效检测**：`LoginState` / `LoginProfile` 带 `hasCredentials`（本地是否存有 SESSDATA/bili_jct 等）。登录态一律以 `nav` 接口实测为准，不依赖 Cookie 本地过期时间（服务端可提前踢下线）。`isLogin=false && hasCredentials=true` 即「凭据已失效」，应用启动时（`init()` 末尾、外观应用后）自动弹出登录提醒并打开扫码弹窗；主动退出登录（Cookie 已删、`hasCredentials=false`）不打扰。CDP 探测结论见 [CDP-AUTH-REPORT.md](./CDP-AUTH-REPORT.md)：B 站网页端可用 `ac_time_value`（refresh_token）经 5 步静默续期，但本项目二维码登录拿不到该令牌，故选择「失效提醒重登」而非自动续期。
+- **凭据失效检测**：`LoginState` / `LoginProfile` 带 `hasCredentials`（本地是否存有 SESSDATA/bili_jct 等）。登录态一律以 `nav` 接口实测为准，不依赖 Cookie 本地过期时间（服务端可提前踢下线）。`isLogin=false && hasCredentials=true` 即「凭据已失效」，应用启动时（`init()` 末尾、外观应用后）自动弹出登录提醒并打开扫码弹窗；主动退出登录（Cookie 已删、`hasCredentials=false`）不打扰。CDP 探测结论见 [CDP-AUTH-REPORT.md](./CDP-AUTH-REPORT.md)：B站网页端可用 `ac_time_value`（refresh_token）经 5 步静默续期，但本项目二维码登录拿不到该令牌，故选择「失效提醒重登」而非自动续期。
 - **设置页账号卡片**：展示当前头像/昵称与登录状态；已登录提供「查看个人空间」（`open_user_space`）、「退出登录」（`auth_logout`，只清 Cookie，不动成品与队列）；未登录/失效提供「扫码登录 / 重新登录」。
 
 ## 6. 数据持久化（SQLite）
@@ -178,7 +179,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 
 视频 / UP 主 / 合集 / 视频列表 / 装扮收藏集都走「**解析 → 选择 → 下载**」，不再有「UP 主/合集直接一键下载」：
 
-1. 解析前：五个选项卡共用 `BvParsePanel.vue`，切换时只改输入框标签与占位文案，并清空输入框；下方是全局历史面板。视频选项卡支持粘贴 b23.tv 短链：CLI 的 `resolve_bvid` 跟随跳转到 BV / av 号（av 号用 `x/web-interface/view?aid=` 换 BV），解析阶段就得到 BV 号，下载参数用解析结果而非短链本身。短链默认按视频解释，收藏集短链需显式切到第五个选项卡。
+1. 解析前：六个选项卡共用 `BvParsePanel.vue`，启动默认选中「自动」页签；切换时只改输入框标签与占位文案，并清空输入框；下方是全局历史面板。最左边的「自动」页签按链接格式识别类型（BV/av 与 b23.tv 短链按视频、`/lists/?type=` 按合集/视频列表、space 链接按 UP 主、带 act_id 按收藏集），解析成功后落到对应页签；纯数字 ID 无法识别，提示手动选择。点击历史项只临时查看结果，解析类型取记录本身，不改动当前页签，返回后与查看前一致。手动页签若检测到链接格式明显不符，弹窗询问是否切换，由用户决定，取消则不解析；真正提取不到 ID 仍然是「没找到」。视频选项卡支持粘贴 b23.tv 短链：CLI 的 `resolve_bvid` 跟随跳转到 BV / av 号（av 号用 `x/web-interface/view?aid=` 换 BV），解析阶段就得到 BV 号，下载参数用解析结果而非短链本身。短链默认按视频解释，收藏集短链需显式切到「装扮收藏集」页签。解析走异步子进程 + NDJSON 事件，不阻塞窗口；CLI 的 `progress`/`log` 事件刷新「最后活动时间」，前端只在持续无活动时判定卡死并取消，大合集正常慢解析不会被误判超时；请求超时由 CLI 明确报「网络超时」。
 2. 解析后：视频进入 `BvResultView.vue`（分 P 列表）；UP 主与合集进入 `ListResultView.vue`（投稿/视频列表 + 批量操作）；装扮收藏集进入 `CollectionResultView.vue`（资源清单 + 资源类型勾选）。列表项过多时只在 `.list-body` 内滚动，页面本身不滚动；`.page.download-page` 固定高度是这一约束的前提。卡片需要贴到内容区底边，同时阴影不能被裁切：`.page.download-page` 用 `overflow:clip` + `overflow-clip-margin:10px`（不产生滚动容器，阴影可溢出到 `.body` 的 12px 内边距里），不要用 `overflow:hidden` 或 `padding-bottom` 让卡片缩上去。右栏批量操作卡片把下载目录作为底部页脚，右栏只有一张卡片，底边与左栏列表卡片对齐；列表项选中态只由复选框表达，不再画蓝条。
 
 视图阶段由 `inspectStage`（`input` / `result`）显式决定，**不再用 `inspectResult` 是否为空推断**。因此「重新解析」只刷新数据：旧结果保持可见、按钮显示「解析中…」，失败也留在结果页重试；只有「返回」或切换选项卡才通过 `resetInspect()` 回到输入阶段，并递增 `inspectSeq` 作废在途请求。`resetInspect()` 同时清空输入框 `target`，避免上一次输入残留到下一种类型。
@@ -223,15 +224,15 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 
 设置页拖动后写入 `config.json` 的 `codec` 数组，下载页的 `codecOrder` 与它同源；旧配置 `codec: 'avc'` 会补全为 `['avc', 'hevc', 'av1']` 作为优先级顺序。列表项里的清晰度 / 编码下拉与分 P 下拉都可交互；单项覆盖只作用于该条下载，批量栏仍是批量下载的主控。
 
-界面效果见 [screenshot-fluent.png](./screenshot-fluent.png)（视频解析后的分 P 选择与批量操作面板，含官方 Fluent 按钮、复选框、下拉与开关）。
+界面效果见 [gui-screenshot.png](./gui-screenshot.png)（视频解析后的分 P 选择与批量操作面板，含官方 Fluent 按钮、复选框、下拉与开关）。
 
 ### 7.5 装扮收藏集（数字收藏集）
 
-第五个选项卡复用两阶段流程：`BvParsePanel.vue` 在 `kind === 'collection'` 时显示额外资源类型勾选（卡面图片 / 无水印动画 / 水印动画），解析栏里多一个「选二维码」按钮。二维码交互是**选图 → 解码成链接 → 自动解析**：点按钮选本地二维码图片后，`choose_image_file` 返回路径，`decode_collection_qr` 在 Rust CLI 侧用 `rqrr` + `image` 解出分享链接，填回输入框并立即发起解析，用户能看到真实链接，不必自己去找二维码对应的地址。输入也支持直接粘贴 b23.tv 分享链接、数字收藏集页链接或 `act_id:lottery_id`。Web 远程与鸿蒙模式没有本地选图能力，隐藏二维码按钮，此时仍可粘贴链接解析。
+装扮收藏集选项卡复用两阶段流程：资源类型勾选（卡面图片 / 无水印动画 / 水印动画）只放在解析后的 `CollectionResultView.vue`，解析前不再重复显示；解析栏里多一个「选二维码」按钮。二维码交互是**选图 → 解码成链接 → 自动解析**：点按钮选本地二维码图片后，`choose_image_file` 返回路径，`decode_collection_qr` 在 Rust CLI 侧用 `rqrr` + `image` 解出分享链接，填回输入框并立即发起解析，用户能看到真实链接，不必自己去找二维码对应的地址。输入也支持直接粘贴 b23.tv 分享链接、数字收藏集页链接或 `act_id:lottery_id`。Web 远程与鸿蒙模式没有本地选图能力，隐藏二维码按钮，此时仍可粘贴链接解析。
 
 `inspect_video` 把 `kind=collection` 原样透传给 CLI，CLI 跟随短链跳转解析 `act_id/lottery_id`（缺 lottery_id 时用 `act_id+1` 或活动列表兜底），再调 `x/vas/dlc_act/lottery/home_detail/v2`。返回 `InspectCollection`：`kind/source` 固定为 `collection`，`items` 是卡面图与无水印/水印动画的 CDN 直链。解析结果页显示活动名、三类资源计数与清单；下载时按勾选的资源类型组装 `collection <source> --assets image,video[,watermark]`，复用同一个 `launchDownload` / 任务队列，不新增队列机制。
 
-收藏集资产不需要 B 站登录，也不走清晰度/编码选择（视频是站内已转好的 mp4 直链）。CLI 流式下载并上报 `plan` / `progress-item` / `item` / `done` 事件，队列里按「集合 → 资产」两层展示，标签为「装扮收藏集 · 活动名」。文件按活动名分目录：`img/`（PNG）、`video/`（无水印 MP4）、`watermark_video/`（水印 MP4）。同名且大小相同的文件默认跳过，`-f` 覆盖。
+收藏集资产不需要 B站登录，也不走清晰度/编码选择（视频是站内已转好的 mp4 直链）。CLI 流式下载并上报 `plan` / `progress-item` / `item` / `done` 事件，队列里按「集合 → 资产」两层展示，标签为「装扮收藏集 · 活动名」。文件按活动名分目录：`img/`（PNG）、`video/`（无水印 MP4）、`watermark_video/`（水印 MP4）。同名且大小相同的文件默认跳过，`-f` 覆盖。
 
 ## 8. 样式体系（SCSS + Fluent UI Web Components）
 
@@ -302,6 +303,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 - **Win10 双层边框修复**：`decorations: false` + `shadow: true` 时 tao 会保留一圈非客户区来模拟阴影，Win10 把它画成方形灰边，叠在应用圆角表面上就成了「边框外又多一条边框」。`setup` 中 build < 22000 时先 `set_shadow(false)` 移除模拟边框，再用 `DwmExtendFrameIntoClientArea` 左/右/下各延伸 1 物理像素恢复原生投影（顶部留 0，避免原生标题栏复现）；Win11 与其它平台行为不变。
 - **自动主题色开关**：新增命令 `supports_system_accent()`——Windows / macOS 恒 true；Linux 按 `XDG_CURRENT_DESKTOP` 判定（gnome/unity/pantheon/cinnamon）；前端 `supportsAccent` 在 `init()` 最先查询（早于 `loadConfig`），`effectiveAccent` 与设置页「主题色」下拉按它分流：不支持的平台固定手动，与 Web 策略一致。色板在所有平台常驻（自动模式也展开，点击色块自动切到手动）。
 - **不透明底色**：`_tokens.scss` 新增 `--bg`（浅 #f2f3f5 / 深 #1d1e22），`.app-shell.opaque`（Linux/鸿蒙）与 Web 模式共用；半透明卡片 + `backdrop-filter` 在其上照常渲染。
+- **「关于」平台标识**：`OS_PLATFORM`（UA / 原生桥）只做标题栏与材质策略，不再单独决定展示文案。桌面/鸿蒙通过命令 `app_platform` 获取 `{ id, label, icon }`：Linux 由 `bili-cli::platform` 读 `/etc/os-release` 的 `ID` 映射到常见发行版（Ubuntu / Debian / Fedora / Arch / CentOS / Red Hat / openSUSE / SUSE 等，各有 Font Awesome 品牌图标），未收录的发行版统一显示 Linux + 通用图标；Windows / macOS / HarmonyOS 为静态值（HarmonyOS 用 `src/assets/harmonyos.svg`）。Web 模式保持 `Web`，因为界面运行在浏览器，CLI 所在主机系统不代表界面平台。`AboutCard` 先显示静态兜底，再异步覆盖。
 - **macOS 红绿灯**：`TitleBar.vue` 按 `OS_PLATFORM` 渲染——macOS 左侧 `.traffic-lights`（红 #ff5f57 关 / 黄 #febc2e 最小化 / 绿 #28c840 最大化，默认纯色圆点，悬停灯组显示符号），Windows / 鸿蒙维持右侧 Fluent 三键。
 
 ## 9. 构建与验证
@@ -340,9 +342,9 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 
 - 列表项清晰度只列该项分 P 实际支持的档位；编码选「跟随批量」时按批量栏顺序执行。
 - `QuickDownload.vue` 与 `startDownload` 保留但不再由 `DownloadPage` 渲染（三类统一走解析式）。
-- 合集链接若 B 站接口对游客态返回 `-404`（需登录或已失效），属既有接口行为；其封面 / 时长 / 分 P 填充逻辑与 UP 主分支共用，已通过 UP 主解析实测覆盖。
-- 解析类型以选项卡为准：`info --kind video|user|season|series|collection`，五个选项卡与五个 CLI 子命令一一对应（收藏集下载走 `collection` 子命令），不再靠链接或数字大小猜；链接只提取对应 ID，错配或没结果提示「没找到」。Tauri 侧仍只有一个 `inspect_video` 命令，kind 原样透传给 CLI。
-- 装扮收藏集依赖 B 站公开接口 `x/vas/dlc_act/lottery/home_detail/v2`，接口字段曾在 `item_list` / `collect_list.collect_infos` / 数字键 `collect_list` 之间变动，CLI 三种结构都兼容；若活动下架或接口再次改版，解析会明确报错而不是静默下载空列表。二维码图片需在本地文件系统中，Web 远程模式不支持选择本机图片。
+- 合集链接若 B站接口对游客态返回 `-404`（需登录或已失效），属既有接口行为；其封面 / 时长 / 分 P 填充逻辑与 UP 主分支共用，已通过 UP 主解析实测覆盖。
+- 解析类型以选项卡为准：`info --kind video|user|season|series|collection`，五个具体选项卡与五个 CLI 子命令一一对应（收藏集下载走 `collection` 子命令）；最左侧「自动」页签是显式入口，按链接格式识别后透传对应 kind，纯数字 ID 不猜。手动页签检测到格式明显不符时弹窗让用户决定是否切换，不自动改类型；链接只提取对应 ID，提取不到就是「没找到」。Tauri 侧由 `inspect_video` 异步命令透传 kind，并配套 `cancel_inspect` 取消当前解析进程。
+- 装扮收藏集依赖 B站公开接口 `x/vas/dlc_act/lottery/home_detail/v2`，接口字段曾在 `item_list` / `collect_list.collect_infos` / 数字键 `collect_list` 之间变动，CLI 三种结构都兼容；若活动下架或接口再次改版，解析会明确报错而不是静默下载空列表。二维码图片需在本地文件系统中，Web 远程模式不支持选择本机图片。
 - **season 与 series 不可合并**：实测 season_id 与 series_id 数值空间重合（`1701588` 同时是两个不同用户的有效合集/列表 ID），底层也是两个互不兼容的 API。core 保持 `resolveSeason()` / `resolveSeries()` 两个独立函数，CLI 保持 `season` / `series` 两个独立子命令，GUI 提供「合集」与「视频列表」两个独立选项卡；任何自动试接口或合并入口都会静默下载到错误集合。曾因裸 `/lists/<id>` 被误判为 user 导致「合集解析出来是 UP 主投稿」，现已从根上改为显式类型。Tauri 运行时调用 `bili-dl` Rust 可执行文件，改 `crates/bili-cli` / `crates/bili-core` 源码后必须重编才会生效；`pnpm dev:gui` / `tauri dev` 已自动串入 `cargo build -p bili-cli`，纯前端 `pnpm --filter @bili/desktop dev` 不会重编。
 
 

@@ -1,5 +1,5 @@
 /**
- * CDP 探测：B 站登录凭据（Cookie）的有效期策略与自动续期可行性。
+ * CDP 探测：B站登录凭据（Cookie）的有效期策略与自动续期可行性。
  *
  * 用 headless Chrome + Chrome DevTools Protocol：
  *  - Network.responseReceivedExtraInfo 捕获原始 Set-Cookie（含 Max-Age / Expires / HttpOnly / Secure / SameSite）

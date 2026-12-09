@@ -8,17 +8,13 @@ import FluentInput from '../FluentInput.vue';
 
 const {
   kind, target, inspecting, doInspect, history, useHistory, deleteHistory, clearHistory, formatTime,
-  collectionAssets, toggleCollectionAsset, chooseCollectionQr,
+  chooseCollectionQr,
 } = useAppState();
 
-const assetOptions = computed(() => [
-  { key: 'image', label: t('卡面图片') },
-  { key: 'video', label: t('无水印动画') },
-  { key: 'watermark', label: t('水印动画') },
-] as const);
-
 const inputLabel = computed(() =>
-  kind.value === 'user'
+  kind.value === 'auto'
+    ? t('自动识别链接类型')
+    : kind.value === 'user'
     ? t('UP 主空间链接或 UID')
     : kind.value === 'season'
       ? t('合集链接或 season_id')
@@ -29,7 +25,9 @@ const inputLabel = computed(() =>
           : t('视频链接或 BV 号')
 );
 const inputPlaceholder = computed(() =>
-  kind.value === 'user'
+  kind.value === 'auto'
+    ? t('粘贴 B站链接，自动识别类型')
+    : kind.value === 'user'
     ? t('粘贴链接或输入 UID')
     : kind.value === 'season'
       ? t('粘贴链接或输入 season_id')
@@ -85,17 +83,6 @@ function kindIcon(k: string): string {
               <FluentIcon slot="start" name="search" :size="16" /> {{ inspecting ? $t('解析中…') : $t('解析') }}
             </fluent-button>
           </div>
-
-      <div v-if="kind === 'collection'" class="collection-options">
-        <span class="options-label">{{ $t('下载内容') }}</span>
-        <label v-for="opt in assetOptions" :key="opt.key" class="asset-option">
-          <fluent-checkbox
-            :checked.prop="collectionAssets.has(opt.key)"
-            @change="toggleCollectionAsset(opt.key)"
-          />
-          <span>{{ opt.label }}</span>
-        </label>
-      </div>
 
       <!-- 历史记录并入解析面板，无独立卡片 -->
       <div class="history-inline">
@@ -169,20 +156,6 @@ function kindIcon(k: string): string {
 }
 .qr-btn { height: 48px; flex: none; }
 .parse-btn { height: 48px; flex: none; }
-.collection-options {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 14px;
-  margin-top: 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--stroke);
-  border-radius: 10px;
-  background: var(--card-subtle, transparent);
-  font-size: 12px;
-}
-.options-label { font-weight: 600; color: var(--text-2); }
-.asset-option { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .history-inline {
   margin-top: 24px;
   flex: 1;

@@ -1,4 +1,4 @@
-# CDP 探测报告：B 站登录凭据有效期与自动续期策略
+# CDP 探测报告：B站登录凭据有效期与自动续期策略
 
 探测时间：2026-11-27　环境：Chrome 158（headless）+ Chrome DevTools Protocol（原生 WebSocket 客户端）。
 原始抓包：`data/auth-cdp-probe.json`（运行时数据，不提交）；探测脚本：`scripts/probe-auth-cdp.mjs`。
@@ -22,7 +22,7 @@
 | `confirm/refresh` | GET → 405 —— **端点存在但必须 POST** |
 | `localStorage` 键 | 游客态只有 `wbi_*` / `bmg_*` / 上报相关键，**无 `ac_time_value`**（即无 refresh_token） |
 
-结论：B 站的续期端点确实存在且需要登录态 + POST；游客态拿不到任何可续期凭据。
+结论：B站的续期端点确实存在且需要登录态 + POST；游客态拿不到任何可续期凭据。
 
 ## 3. 有效期策略
 
@@ -39,7 +39,7 @@
 网页端把长效令牌 `refresh_token` 存在 `localStorage.ac_time_value`，用动态 iframe 静默续期。完整流程（5 步）：
 
 1. `GET https://passport.bilibili.com/x/passport-login/web/cookie/info?csrf=<bili_jct>` → `data.refresh` 判定是否需要刷新；
-2. 需要刷新时，取当前毫秒时间戳 `t`，拼 `refresh_{t}` 用 B 站 RSA 公钥做 **RSA-OAEP** 加密 → 转小写 hex = `CorrespondPath`；
+2. 需要刷新时，取当前毫秒时间戳 `t`，拼 `refresh_{t}` 用 B站 RSA 公钥做 **RSA-OAEP** 加密 → 转小写 hex = `CorrespondPath`；
 3. `GET https://www.bilibili.com/correspond/<CorrespondPath>` → HTML 里 `#1-name` 节点取 `refresh_csrf`；
 4. `POST https://passport.bilibili.com/x/passport-login/web/cookie/refresh`，参数 `csrf=<当前bili_jct> & refresh_csrf=<上步> & source=main_web & refresh_token=<ac_time_value>` → 下发**新 Cookie**（浏览器自动写入）并返回一个**新 refresh_token**；
 5. `POST https://passport.bilibili.com/x/passport-login/web/confirm/refresh`，参数 `csrf=<新bili_jct> & refresh_token=<旧refresh_token>` → 确认并使旧令牌失效。

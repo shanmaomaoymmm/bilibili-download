@@ -10,6 +10,7 @@ pub mod i18n;
 pub mod inspect;
 pub mod naming;
 pub mod paths;
+pub mod platform;
 pub mod quality;
 pub mod reporter;
 pub mod resolver;

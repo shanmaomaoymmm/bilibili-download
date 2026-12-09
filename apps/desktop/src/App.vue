@@ -11,6 +11,7 @@ import ToastMessage from './components/ToastMessage.vue';
 import LoginDialog from './components/LoginDialog.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import CloseDialog from './components/CloseDialog.vue';
+import KindMismatchDialog from './components/KindMismatchDialog.vue';
 import UpgradeNoticeDialog from './components/UpgradeNoticeDialog.vue';
 import WebGate from './components/WebGate.vue';
 import './styles/fluent.scss';
@@ -58,7 +59,7 @@ async function checkSession() {
   }
 }
 
-/** 退出 Web 会话（只清远程登录 Cookie，不影响 B 站账号的登录态）。 */
+/** 退出 Web 会话（只清远程登录 Cookie，不影响 B站账号的登录态）。 */
 async function logoutWeb() {
   await webLogout();
   session.value = await getWebSession();
@@ -104,6 +105,7 @@ onBeforeUnmount(() => {
     <ToastMessage />
     <LoginDialog />
     <ConfirmDialog />
+    <KindMismatchDialog />
     <CloseDialog v-if="!IS_WEB" />
     <UpgradeNoticeDialog v-if="!IS_WEB" />
   </div>

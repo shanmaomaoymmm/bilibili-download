@@ -166,7 +166,7 @@ program
             qrDataUrl: ticket.qrDataUrl,
           });
         } else {
-          console.log(`请用 B 站 App 扫码: ${ticket.url}`);
+          console.log(`请用 B站 App 扫码: ${ticket.url}`);
         }
       } else if (action === 'qr-poll') {
         if (!arg) throw new Error('缺少二维码 key：auth qr-poll <key>');

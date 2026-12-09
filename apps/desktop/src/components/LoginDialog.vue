@@ -14,7 +14,7 @@ const qrInvalid = computed(() => qr.value.status === 'expired' || qr.value.statu
     <div v-if="loginDialogOpen" class="login-overlay" @click.self="closeLoginDialog">
       <div class="card login-dialog">
         <div class="dialog-head">
-          <h2 class="section-title">{{ $t('扫码登录 B 站') }}</h2>
+          <h2 class="section-title">{{ $t('扫码登录 B站') }}</h2>
           <fluent-button class="dialog-close" size="small" appearance="subtle" icon-only :title="$t('关闭')" @click="closeLoginDialog">
             <FluentIcon name="close" :size="14" />
           </fluent-button>
@@ -31,7 +31,7 @@ const qrInvalid = computed(() => qr.value.status === 'expired' || qr.value.statu
         <p class="qr-message" :class="{ 'is-error': qr.status === 'failed' || qr.status === 'expired' }">
           {{ qr.message }}
         </p>
-        <p class="section-sub">{{ $t('使用手机 B 站 App 扫描二维码，并在手机上确认登录。') }}</p>
+        <p class="section-sub">{{ $t('使用手机 B站 App 扫描二维码，并在手机上确认登录。') }}</p>
 
         <div class="dialog-actions">
           <fluent-button @click="refreshQr">{{ $t('刷新二维码') }}</fluent-button>

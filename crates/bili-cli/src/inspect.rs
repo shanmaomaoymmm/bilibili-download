@@ -1,6 +1,7 @@
 use crate::i18n::tr;
 use crate::api::BiliApi;
-use crate::resolver::{detect_kind, resolve, resolve_bvid, user_profile};
+use crate::reporter::Reporter;
+use crate::resolver::{detect_kind, resolve_bvid, resolve_with_reporter, user_profile};
 use crate::types::{InspectItem, InspectItemDetail, InspectList, InspectVideo, PageInspection};
 use anyhow::{anyhow, Result};
 use futures::stream::{self, StreamExt};
@@ -47,16 +48,38 @@ fn empty_page(page: &crate::api::VideoPage) -> PageInspection {
 }
 
 pub async fn inspect(input: &str, api: &BiliApi, max_pages: Option<usize>, kind: Option<&str>) -> Result<Value> {
+    inspect_with_reporter(input, api, max_pages, kind, None).await
+}
+
+pub async fn inspect_with_reporter(
+    input: &str,
+    api: &BiliApi,
+    max_pages: Option<usize>,
+    kind: Option<&str>,
+    reporter: Option<&Reporter>,
+) -> Result<Value> {
     let kind = kind.map(str::to_string).unwrap_or_else(|| detect_kind(input).to_string());
     if kind == "video" {
         let bvid = resolve_bvid(api, input).await?;
         let info = api.video_info(&bvid).await?;
+        let total_pages = info.pages.len().max(1);
+        if let Some(r) = reporter {
+            r.progress(0, total_pages, Some(&tr("正在探测分 P")));
+        }
         let bvid2 = bvid.clone();
         let api2 = api.clone();
+        let reporter2 = reporter.cloned();
         let pages = map_limit(info.pages.clone(), 4, move |p| {
             let api = api2.clone();
             let bvid = bvid2.clone();
-            Box::pin(async move { api.inspect_page(&bvid, &p).await.unwrap_or_else(|_| empty_page(&p)) })
+            let reporter = reporter2.clone();
+            Box::pin(async move {
+                let result = api.inspect_page(&bvid, &p).await.unwrap_or_else(|_| empty_page(&p));
+                if let Some(r) = reporter {
+                    r.progress(p.page as usize, total_pages, Some(&tr("正在探测分 P")));
+                }
+                result
+            })
         })
         .await;
         let result = InspectVideo {
@@ -71,7 +94,7 @@ pub async fn inspect(input: &str, api: &BiliApi, max_pages: Option<usize>, kind:
         return Ok(serde_json::to_value(result)?);
     }
     if matches!(kind.as_str(), "user" | "season" | "series") {
-        let refs = resolve(api, input, max_pages, &kind).await?;
+        let refs = resolve_with_reporter(api, input, max_pages, &kind, reporter).await?;
         if refs.is_empty() {
             return Err(anyhow!(tr("没找到")));
         }

@@ -414,6 +414,8 @@ export class TauriBridge {
         this.prefs.putSync('guiConfig', JSON.stringify(this.guiConfig));
         this.prefs.flushSync();
         return undefined;
+      case 'app_platform':
+        return { id: 'harmony', label: 'HarmonyOS', icon: 'harmony' };
       case 'max_download_cache_mb':
         return 512;
       case 'system_accent_color':
@@ -558,7 +560,7 @@ export class TauriBridge {
   }
 
   private async doInspect(target: string, kind: string): Promise<Object> {
-    const match: RegExpMatchArray | null = target.match(/BV[0-9A-Za-z]{10}/);
+    const match: RegExpMatchArray | null = target.match(/[Bb][Vv][0-9A-Za-z]{10}/);
     if (!match || kind !== 'video') {
       throw new Error('鸿蒙端当前仅支持 BV 号 / 视频链接解析');
     }

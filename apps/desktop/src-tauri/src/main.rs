@@ -14,6 +14,8 @@ use sysinfo::System;
 use tauri::{Emitter, Manager, State};
 
 type SharedChild = Arc<Mutex<Option<Child>>>;
+/// 解析子进程带 request_id，避免旧解析线程误等/误取消新一轮解析。
+type SharedInspectChild = Arc<Mutex<Option<(String, Child)>>>;
 
 #[derive(Default)]
 struct AppState {
@@ -21,6 +23,8 @@ struct AppState {
     child: SharedChild,
     /// Web 远程 CLI 子进程（与下载进程分开，避免互相取消）。
     web_child: SharedChild,
+    /// 当前解析 CLI 子进程（与下载/Web 服务分开，避免互相取消）。
+    inspect_child: SharedInspectChild,
 }
 
 #[derive(Clone, Serialize)]
@@ -33,6 +37,13 @@ struct CliLine {
 struct CliDone {
     run_id: String,
     code: i32,
+}
+
+/// 解析 CLI 的 NDJSON 行：带 request_id，前端只处理当前这一轮解析。
+#[derive(Clone, Serialize)]
+struct InspectLine {
+    request_id: String,
+    line: String,
 }
 
 /// 解析链接的历史记录（与下载队列分表存储）。
@@ -337,6 +348,12 @@ fn save_config(value: serde_json::Value) -> Result<(), String> {
     std::fs::write(path, format!("{text}\n")).map_err(|e| format!("保存配置失败：{e}"))
 }
 
+/// 当前系统平台（含 Linux 发行版识别），供「关于」卡片展示。
+#[tauri::command]
+fn app_platform() -> serde_json::Value {
+    serde_json::to_value(bili_cli::platform::detect()).unwrap_or_default()
+}
+
 /// 读取实际可用的 FFmpeg 版本（优先 config.ffmpegPath，其次随包/系统 PATH）。
 #[tauri::command]
 fn ffmpeg_version() -> Result<String, String> {
@@ -425,7 +442,7 @@ fn max_download_cache_mb() -> u64 {
     ((sys.total_memory() as f64 * 0.2) / (1024.0 * 1024.0)).floor() as u64
 }
 
-/// 封面图本地缓存：队列每个视频一行都要显示封面，B 站 CDN 有防盗链且离线不可用，
+/// 封面图本地缓存：队列每个视频一行都要显示封面，B站 CDN 有防盗链且离线不可用，
 /// 因此下载后落到项目 data/cache/covers，返回 data URL 给前端直接渲染。
 /// 缓存命中时纯 Rust 读文件（零子进程）；未命中才调用 Rust CLI 的 cover 命令带 Referer 下载。
 #[tauri::command]
@@ -992,10 +1009,18 @@ fn webauthn_revoke(id: String) -> Result<serde_json::Value, String> {
     run_webauthn_cli(&["webauthn", "revoke", &id], &root)
 }
 
-/// 解析视频信息：同步调用 CLI 的 info --json，返回结构化结果（含封面原始 URL）。
-/// kind 来自 GUI 选项卡（video/user/season/series），决定纯数字 ID 按 UID 还是列表 ID 解释。
+/// 解析视频信息：异步启动 CLI 的 info --json，逐行转发 NDJSON 事件给前端。
+/// 解析子进程不占 Tauri 主线程；前端用 inspect-line 里的 progress/log 作为活动信号，
+/// 大合集即使解析很久，只要 CLI 持续有活动就不会被误判为超时。
 #[tauri::command]
-fn inspect_video(target: String, kind: Option<String>) -> Result<serde_json::Value, String> {
+async fn inspect_video(
+    target: String,
+    kind: Option<String>,
+    request_id: Option<String>,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let request_id = request_id.unwrap_or_else(|| format!("inspect-{}", target.len()));
     let root = project_root().ok_or_else(|| "找不到项目根目录，请先构建 CLI".to_string())?;
 
     let mut cmd = Command::new(cli_binary(&root));
@@ -1014,32 +1039,117 @@ fn inspect_video(target: String, kind: Option<String>) -> Result<serde_json::Val
         cmd.creation_flags(0x0800_0000);
     }
 
-    let output = cmd
-        .output()
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("启动解析失败：{e}（请确认 Rust CLI 可执行文件完整）"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "无法读取解析输出".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "无法读取解析错误输出".to_string())?;
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut info: Option<serde_json::Value> = None;
-    let mut error: Option<String> = None;
-    for line in stdout.lines() {
-        if line.trim().is_empty() {
-            continue;
+    // 新解析开始时取消上一轮，避免旧结果覆盖新界面。
+    let shared = state.inspect_child.clone();
+    {
+        let mut guard = shared.lock().map_err(|e| e.to_string())?;
+        if let Some((_, old)) = guard.as_mut() {
+            let _ = old.kill();
         }
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
-            match v.get("type").and_then(|t| t.as_str()) {
-                Some("info") => info = v.get("result").cloned(),
-                Some("error") => error = v.get("message").and_then(|m| m.as_str()).map(String::from),
-                _ => {}
+        *guard = Some((request_id.clone(), child));
+    }
+
+    let emit_app = app.clone();
+    let emit_id = request_id.clone();
+    let wait_id = request_id.clone();
+    let (tx, rx) = std::sync::mpsc::channel::<Result<serde_json::Value, String>>();
+    std::thread::spawn(move || {
+        let mut info: Option<serde_json::Value> = None;
+        let mut error: Option<String> = None;
+        for line in BufReader::new(stdout).lines().flatten() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let _ = emit_app.emit("inspect-line", InspectLine {
+                request_id: emit_id.clone(),
+                line: line.clone(),
+            });
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) {
+                match v.get("type").and_then(|t| t.as_str()) {
+                    Some("info") => info = v.get("result").cloned(),
+                    Some("error") => error = v.get("message").and_then(|m| m.as_str()).map(String::from),
+                    _ => {}
+                }
             }
         }
+
+        // 与下载 CLI 一致：轮询等待，避免长时间持锁挡住 cancel_inspect。
+        loop {
+            let mut guard = match shared.lock() {
+                Ok(g) => g,
+                Err(_) => break,
+            };
+            let mut remove = false;
+            let mut superseded = false;
+            if let Some((id, child)) = guard.as_mut() {
+                if id != &wait_id {
+                    // 已被新一轮解析接管：本线程不再等待，更不能清掉新子进程。
+                    superseded = true;
+                } else {
+                    match child.try_wait() {
+                        Ok(Some(_)) => remove = true,
+                        Ok(None) => {}
+                        Err(_) => remove = true,
+                    }
+                }
+            }
+            if remove || superseded {
+                if remove { *guard = None; }
+                break;
+            }
+            drop(guard);
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        let result = if let Some(msg) = error {
+            Err(msg)
+        } else {
+            info.ok_or_else(|| {
+                let mut err = String::new();
+                for line in BufReader::new(stderr).lines().flatten() {
+                    err.push_str(&line);
+                    err.push('\n');
+                }
+                format!("解析无结果：{}", err.trim())
+            })
+        };
+        let _ = tx.send(result);
+    });
+
+    tauri::async_runtime::spawn_blocking(move || rx.recv())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?
+}
+
+/// 取消指定（或当前）解析子进程；返回是否真的杀掉了一个进程。
+#[tauri::command]
+fn cancel_inspect(request_id: Option<String>, state: State<'_, AppState>) -> Result<bool, String> {
+    let mut guard = state.inspect_child.lock().map_err(|e| e.to_string())?;
+    let should_cancel = guard.as_ref().map_or(false, |(id, _)| {
+        request_id.as_deref().map_or(true, |want| id == want)
+    });
+    if !should_cancel {
+        return Ok(false);
     }
-    if let Some(msg) = error {
-        return Err(msg);
-    }
-    info.ok_or_else(|| {
-        let err = String::from_utf8_lossy(&output.stderr);
-        format!("解析无结果：{}", err.trim())
-    })
+    let killed = match guard.as_mut() {
+        Some((_, child)) => child.kill().is_ok(),
+        None => false,
+    };
+    *guard = None;
+    Ok(killed)
 }
 
 /// 解码收藏集分享二维码：调用 CLI 的 qr-decode，返回图片里的链接文本。
@@ -1670,7 +1780,7 @@ fn open_download_page(url: String) -> Result<(), String> {
     Ok(())
 }
 
-/// 用系统默认浏览器打开 B 站个人主页。
+/// 用系统默认浏览器打开 B站个人主页。
 #[tauri::command]
 fn open_user_space(mid: u64) -> Result<(), String> {
     if mid == 0 {
@@ -1910,6 +2020,7 @@ fn main() {
             shutdown_app,
             read_config,
             save_config,
+            app_platform,
             ffmpeg_version,
             read_gui_config,
             save_gui_config,
@@ -1931,6 +2042,7 @@ fn main() {
             webauthn_list,
             webauthn_revoke,
             inspect_video,
+            cancel_inspect,
             decode_collection_qr,
             inspect_items,
             list_inspect_history,
