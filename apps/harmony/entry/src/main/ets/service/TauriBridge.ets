@@ -10,6 +10,12 @@ interface InvokeEnvelope {
   args: Record<string, Object>;
 }
 
+interface PlatformInfo {
+  id: string;
+  label: string;
+  icon: string;
+}
+
 /**
  * 桌面端 dist 的本地命令后端。
  * 实现与 Tauri src-tauri/src/main.rs 同名的命令，让同一份 Vue 界面在鸿蒙端本地运行。
@@ -414,8 +420,10 @@ export class TauriBridge {
         this.prefs.putSync('guiConfig', JSON.stringify(this.guiConfig));
         this.prefs.flushSync();
         return undefined;
-      case 'app_platform':
-        return { id: 'harmony', label: 'HarmonyOS', icon: 'harmony' };
+      case 'app_platform': {
+        const platform: PlatformInfo = { id: 'harmony', label: 'HarmonyOS', icon: 'harmony' };
+        return platform;
+      }
       case 'max_download_cache_mb':
         return 512;
       case 'system_accent_color':

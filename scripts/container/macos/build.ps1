@@ -14,7 +14,9 @@
     -Args @('--rebuild-image')
     -Args @('--network','none')
 #>
-$ErrorActionPreference = 'Stop'
+# Native tools (wsl.exe) emit localhost forwarding warnings on stderr; do not
+# let those become terminating errors. Exit codes are checked explicitly below.
+$ErrorActionPreference = 'Continue'
 if (Test-Path variable:PSNativeCommandUseErrorActionPreference) {
   $PSNativeCommandUseErrorActionPreference = $false
 }
@@ -45,11 +47,11 @@ if ($LASTEXITCODE -ne 0) {
   throw "WSL setup failed with exit code $LASTEXITCODE"
 }
 
-$wslOut = & wsl.exe -d $Distro -- wslpath "$RootPosix" 2>&1
+$wslOut = & wsl.exe -d $Distro -- wslpath "$RootPosix" 2>$null
 if ($LASTEXITCODE -ne 0) {
   throw "Cannot access WSL distro ${Distro}: $($wslOut -join ' ')"
 }
-$wslRoot = ($wslOut | Select-Object -First 1).Trim()
+$wslRoot = (($wslOut | Select-Object -First 1) -replace "`0", '').Trim()
 if (-not $wslRoot) {
   throw "Cannot convert the project path to a WSL path. WSL distro: $Distro"
 }
