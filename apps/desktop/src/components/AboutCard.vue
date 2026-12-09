@@ -202,7 +202,8 @@ html:not([data-theme="dark"]) .copyright-card .section-title { color: #000; }
   gap: 8px;
   min-width: 0;
 
-  .copyright-label { flex: none; width: 104px; }
+  // 三行元信息：label 用主题主文字色（浅色近黑、深色近白），value 用灰色。
+  .copyright-label { flex: none; width: 104px; color: var(--text); }
   .meta-value {
     display: inline-flex;
     flex: 1;
@@ -210,7 +211,7 @@ html:not([data-theme="dark"]) .copyright-card .section-title { color: #000; }
     justify-content: flex-end;
     gap: 6px;
     min-width: 0;
-    color: var(--text);
+    color: var(--text-3);
     text-align: right;
     overflow-wrap: anywhere;
   }
@@ -262,5 +263,8 @@ html[data-theme="light"] .copyright-card {
   .meta-value,
   .copyright-license,
   .copyright-owner { color: #000; }
+
+  // 版本 / 平台 / FFmpeg 版本三行：label 保持黑色，value 用灰色。
+  .copyright-meta .meta-value { color: var(--text-3); }
 }
 </style>
