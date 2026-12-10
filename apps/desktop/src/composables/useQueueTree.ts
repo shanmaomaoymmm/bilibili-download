@@ -50,15 +50,16 @@ export interface QueueNode {
   partCount: number;
 }
 
-/** 进度条数值：已完成 100、失败/排队 0、其余取上报的字节百分比。 */
+/** 进度条数值：已完成 100、失败/排队/连接中 0、其余取上报的字节百分比。 */
 export function progressOf(item: TaskItem): number {
   if (item.status === 'done') return 100;
-  if (item.status === 'queued' || item.status === 'failed') return 0;
+  if (item.status === 'queued' || item.status === 'connecting' || item.status === 'failed') return 0;
   return item.progress ?? 0;
 }
 
 export function statusLabel(node: Pick<QueueNode, 'status' | 'progress'>): string {
   if (node.status === 'running') return t('下载中 {progress}%', { progress: node.progress });
+  if (node.status === 'connecting') return t('连接中');
   if (node.status === 'paused') return t('已暂停');
   if (node.status === 'done') return t('已下载');
   if (node.status === 'failed') return t('失败');
@@ -69,7 +70,7 @@ export function badgeClass(status: TaskStatus): string {
   if (status === 'done') return 'success';
   if (status === 'failed') return 'warn';
   if (status === 'paused') return 'paused';
-  if (status === 'running') return 'running';
+  if (status === 'running' || status === 'connecting') return 'running';
   return '';
 }
 
@@ -114,16 +115,18 @@ function isImageFile(file: string): boolean {
   return /\.(png|jpe?g|webp|gif|bmp)$/i.test(file);
 }
 
-/** 子树状态：有运行显运行、全完成显完成、全失败显失败，其余按暂停/排队取。 */
+/** 子树状态：有运行显运行、有连接显连接、全完成显完成、全失败显失败，其余按暂停/排队取。 */
 function aggregate(items: TaskItem[]): { status: TaskStatus; progress: number } {
   if (!items.length) return { status: 'queued', progress: 0 };
   const done = items.filter((it) => it.status === 'done').length;
   const running = items.some((it) => it.status === 'running');
+  const connecting = items.some((it) => it.status === 'connecting');
   const failed = items.filter((it) => it.status === 'failed').length;
   const paused = items.some((it) => it.status === 'paused');
   let status: TaskStatus = 'queued';
   if (done === items.length) status = 'done';
   else if (running) status = 'running';
+  else if (connecting) status = 'connecting';
   else if (failed && failed + done === items.length) status = 'failed';
   else if (paused) status = 'paused';
   const progress = Math.round(items.reduce((n, it) => n + progressOf(it), 0) / items.length);

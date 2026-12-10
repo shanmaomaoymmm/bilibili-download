@@ -11,6 +11,10 @@ apps/desktop/src-tauri/gen/
 *.lib
 *.exp
 *.pdb
+*.obj
+
+# 全平台打包用的隔离构建副本（完整项目拷贝，含 node_modules/target/releases，体积很大）
+.linux-dist-work/
 
 # runtime state (portable, local only)
 # 注意：只忽略仓库根目录的运行时目录，不能写成 data/ 或 download/，

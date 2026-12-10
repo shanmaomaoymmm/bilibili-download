@@ -45,12 +45,16 @@ loongarch64 的 tar.gz 由 `package-linux.mjs` 手工组装，deb/rpm 分别由 
 ```bash
 tar -xzf bili-dl_<version>_linux_<arch>_portable.tar.gz
 cd bili-dl_<version>_linux_<arch>
-./run-portable.sh          # 可选启动器
-./bili-desktop             # 直接运行也可以
+./run-portable.sh          # 推荐启动器，兼容新旧系统
+./bili-desktop             # glibc ≥ 2.35 可直接运行（会自动切到包根目录）
 ./bili-dl --help
 ```
 
-`bili-desktop` 与 `bili-dl` 在 `main()` 最开头通过 `#[cfg(target_os = "linux")] setup_portable_env()` 按 exe 所在目录设置 `LD_LIBRARY_PATH`、`GST_PLUGIN_PATH`、`GSETTINGS_SCHEMA_DIR`、`XDG_DATA_DIRS`、`SSL_CERT_FILE`、`GST_REGISTRY`（注册表缓存落在 `$HOME/.cache/bili-dl/`），因此不经过 `run-portable.sh` 启动也能找到包内依赖；包内主程序用 `patchelf --set-rpath '$ORIGIN/lib'` 指向同级 `lib/`。`BILI_PORTABLE_ENV=1` 用于防止重复设置。
+`bili-desktop` 与 `bili-dl` 在 `main()` 最开头通过 `#[cfg(target_os = "linux")] setup_portable_env()` 按 exe 所在目录设置 `LD_LIBRARY_PATH`、`GST_PLUGIN_PATH`、`GSETTINGS_SCHEMA_DIR`、`XDG_DATA_DIRS`、`SSL_CERT_FILE`、`GST_REGISTRY`（注册表缓存落在 `$HOME/.cache/bili-dl/`），并把当前工作目录切到包根目录。包内主程序与 WebKit helper 用 `patchelf --force-rpath --set-rpath '$ORIGIN/lib'` 指向同级 `lib/`（用 DT_RPATH 而非 DT_RUNPATH，确保间接依赖也能解析），并把随包动态加载器放进 `lib/`。ELF interpreter 保持系统默认（内核不展开 interpreter 里的 `$ORIGIN`，强行改写会导致任何系统都无法执行）；老系统由 `run-portable.sh` 显式调用包内加载器，让加载器与 libc 都来自包内。`BILI_PORTABLE_ENV=1` 用于防止重复设置。
+
+**老系统（glibc < 2.34，如银河麒麟 V10 SP1 / glibc 2.31）请用 `run-portable.sh` 启动**：脚本会用包内动态加载器启动主程序，并在首次运行时把 WebKit helper 自动包装为走包内加载器（幂等，新系统不改任何文件）；包内也已补齐 `libpthread.so.0` 等 glibc 转发存根，避免回退到系统旧库触发 `GLIBC_PRIVATE` 符号冲突。同时在构建镜像里补装 `libgles2` / `libgbm1`，由依赖收集脚本把 `libGLESv2.so.2` 等软件图形栈打进包内，因此 VMware 未开启 3D 的银河麒麟 V10 SP1 也能显示窗口。实测 CLI 输出 `bili-dl 0.1.0`，GUI 窗口标题为 `Bilibili Downloader`。
+
+WebKitGTK release 版会把 `WebKitNetworkProcess` / `WebKitWebProcess` / `WebKitGPUProcess` 的查找目录写死在库里，且不读环境变量覆盖。打包时会把这些辅助进程和 injected bundle 收进包内 `webkit/`，把库里的绝对路径改写为相对路径 `webkit/`。因为主程序和 `run-portable.sh` 都会切到包根目录，所以直接启动 `bili-desktop` 与通过启动器启动都能找到 WebKit 子进程。
 
 依赖闭包由 `readelf -d` 递归 `DT_NEEDED` 收集（**不用 `ldd` 分析交叉二进制**），并对每个随包 ELF 用 `<triplet>-readelf -h` 校验 Machine，避免混入 x64 库。
 
@@ -59,7 +63,7 @@ cd bili-dl_<version>_linux_<arch>
 **最小系统前提**：
 
 - 内核 ≥ 4.x；loongarch64 ≥ 6.1。
-- glibc ≥ 2.41；loongarch64 ≥ 2.43（Debian 13+ / Ubuntu 25.04+）。
+- glibc ≥ 2.35 可直接运行完整 GUI；更老的系统（如银河麒麟 V10 的 2.31）请用 `run-portable.sh` 启动，CLI 与 GUI 均可通过包内加载器正常运行（已在 V10 SP1 x64 实测）。loongarch64 直接运行需 ≥ 2.43（Debian 13+ / Ubuntu 25.04+），更老系统同样用 `run-portable.sh`。
 - 可用的 X11 或 Wayland 会话。
 - GPU 驱动、D-Bus 与字体渲染体验取决于宿主系统，不随包分发。
 - **无需安装 GTK / WebKitGTK / GStreamer / FFmpeg / Node.js**。
@@ -195,6 +199,53 @@ bash scripts/build-loong-rpm.sh                      # 仅 loongarch64 手工 rp
 - 校验 sysroot 完整性：`scripts/setup-loong-sysroot.sh` 末尾会打印 webkit 版本和 `DT_NEEDED` 缺失数（0 为正常；`libstdc++`/`libgcc_s` 由工具链提供，校验脚本未搜到可忽略）。
 - Docker 在 WSL 里偶发掉线：`build.sh` 会尝试 `systemctl`，失败则 `nohup dockerd`，日志在 `/var/log/dockerd-container.log`。
 - 只打 tar.gz 可以快速验证 GUI 交叉编译（最难的部分），再跑完整打包。
+
+### 6.1 银河麒麟 V10 SP1 无系统改动的验证方法
+
+宿主为 Windows + VMware Workstation，客户机为银河麒麟 V10 SP1（用户 `vbox`，密码 `1234qwer`，glibc 2.31，UKUI/X11）。全程不执行 `apt install`、不改系统配置，只在客户机 `/tmp` 放临时文件，验证后删除。
+
+```bash
+VMRUN="/c/Program Files (x86)/VMware/VMware Workstation/vmrun.exe"
+VMX="D:/虚拟机/KylinOS/KylinOS.vmx"
+export MSYS2_ARG_CONV_EXCL='*'   # Git Bash 不要把 Windows 路径转成 /c/...
+```
+
+`vmrun` 的路径规则容易踩坑：`fileExistsInGuest` / `directoryExistsInGuest` 用**不带前导斜杠**的客户机路径（如 `bin/sh`、`tmp`）；`copyFileFromHostToGuest` / `copyFileFromGuestToHost` 必须用**绝对路径**（如 `/tmp/a.tar.gz`）；`runProgramInGuest` 不加 `-interactive` 时用 `bin/sh`，加 `-interactive` 时用 `/bin/sh`。
+
+步骤：
+
+1. 探测环境（只读）：
+
+   ```bash
+   "$VMRUN" -gu vbox -gp 1234qwer runProgramInGuest "$VMX" -interactive /bin/sh -c \
+     'echo DISPLAY=$DISPLAY > /tmp/kylin-probe.txt; echo XDG_CURRENT_DESKTOP=$XDG_CURRENT_DESKTOP >> /tmp/kylin-probe.txt; true'
+   "$VMRUN" -gu vbox -gp 1234qwer copyFileFromGuestToHost "$VMX" "/tmp/kylin-probe.txt" 'C:\Users\Qisato\AppData\Local\Temp\kylin-probe.txt'
+   ```
+
+   预期 `DISPLAY=:0`、`XDG_CURRENT_DESKTOP=UKUI`、`XDG_SESSION_TYPE=x11`。
+
+2. 把 `bili-dl_<version>_linux_x64_portable.tar.gz` 复制到 `/tmp/bili-dl-x64.tar.gz`，再用 `runProgramInGuest` 在 `/tmp/bili-kylin` 解压。
+
+3. CLI 验证（用包内动态加载器，绕开系统 glibc 2.31）：
+
+   ```bash
+   ./lib/ld-linux-x86-64.so.2 --library-path ./lib ./bili-dl --version
+   ```
+
+   预期输出 `bili-dl 0.1.0`。
+
+4. GUI 验证（必须带 `-interactive` 才能拿到 `DISPLAY`）：
+
+   ```bash
+   "$VMRUN" -gu vbox -gp 1234qwer runProgramInGuest "$VMX" -interactive -noWait /bin/sh -c \
+     'cd /tmp/bili-kylin/bili-dl_<version>_linux_x64 && exec ./run-portable.sh > /tmp/bili-gui.log 2>&1'
+   ```
+
+5. 确认成功：进程列表出现 `bili-desktop`、`WebKitNetworkProcess.bin`、`WebKitWebProcess.bin`；`wmctrl -l` 出现 `Bilibili Downloader`；`import -window root /tmp/screen.png` 可看到完整窗口。
+
+若使用旧包，可能出现两类已知错误：主程序报 `libpthread.so.0: undefined symbol: __libc_pthread_init, version GLIBC_PRIVATE`，或 helper 报 `GLIBC_2.35 not found`。这是包内缺少 glibc 转发存根 / helper 包装逻辑，确认包内 `run-portable.sh` 包含 `sys_glibc_minor` 分支后再测；当前打包脚本已内置修复。无 3D 的 VMware 若报 `Couldn't open libGLESv2.so.2`，说明包内缺软件图形栈，当前镜像已补装 `libgles2` / `libgbm1` 并随包分发。
+
+调试结束后删除客户机 `/tmp/bili-kylin`、`/tmp/bili-dl-x64.tar.gz` 与 `/tmp/kylin-*.log`，不留系统级改动。
 
 ## 7. 相关文件
 

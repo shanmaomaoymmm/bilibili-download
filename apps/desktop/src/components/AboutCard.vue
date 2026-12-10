@@ -122,7 +122,7 @@ async function openCopyrightLink(url: string) {
       <div class="divider"></div>
       <div class="copyright-section copyright-meta">
         <div class="meta-row">
-          <span class="copyright-label">{{ $t('版本') }}</span>
+          <span class="copyright-label">{{ $t('版本号') }}</span>
           <span class="meta-value">v{{ APP_VERSION }}</span>
         </div>
         <div class="meta-row">

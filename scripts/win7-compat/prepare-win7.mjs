@@ -9,7 +9,7 @@
  *
  * 产物供 build-win7-gui.mjs / build-win7-test.mjs 使用。
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -48,9 +48,61 @@ function prepareCli() {
   run('python', [PATCH_PY, CLI_DST]);
 }
 
+/** 探测 MSVC + Windows SDK 路径，显式构造编译环境。
+ *  这样 build-shim.bat 无需调用 vcvars64.bat（后者内部调用 reg.exe，可能被策略拦截）。 */
+function msvcEnv(arch) {
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const pf64 = process.env.ProgramFiles || 'C:\\Program Files';
+  const vsBase = path.join(pf64, 'Microsoft Visual Studio');
+  const vsDirs = [];
+  for (const year of ['2022', '2019']) {
+    for (const ed of ['Community', 'Professional', 'Enterprise', 'BuildTools']) {
+      const p = path.join(vsBase, year, ed);
+      if (existsSync(p)) vsDirs.push(p);
+    }
+  }
+  if (vsDirs.length === 0) throw new Error('未找到 Visual Studio 安装');
+  const vs = vsDirs[0];
+  const msvcRoot = path.join(vs, 'VC', 'Tools', 'MSVC');
+  const msvcVer = readdirSync(msvcRoot).filter(d => /^\d+\./.test(d)).sort().pop();
+  const msvc = path.join(msvcRoot, msvcVer);
+  const host = arch === 'x64' ? 'x64' : 'x86';
+  const sdkRoot = path.join(pf86, 'Windows Kits', '10');
+  const includeRoot = path.join(sdkRoot, 'Include');
+  const sdkVer = readdirSync(includeRoot).filter(d => /^\d+\./.test(d)).sort().pop();
+  const sdkInclude = path.join(includeRoot, sdkVer);
+  const sdkLib = path.join(sdkRoot, 'Lib', sdkVer);
+  const targetLib = arch === 'x64' ? 'x64' : 'x86';
+  const include = [
+    path.join(msvc, 'include'),
+    path.join(sdkInclude, 'um'),
+    path.join(sdkInclude, 'shared'),
+    path.join(sdkInclude, 'ucrt'),
+    path.join(sdkInclude, 'winrt'),
+    path.join(sdkInclude, 'cppwinrt'),
+  ].join(';');
+  const lib = [
+    path.join(msvc, 'lib', targetLib),
+    path.join(sdkLib, 'um', targetLib),
+    path.join(sdkLib, 'ucrt', targetLib),
+  ].join(';');
+  const bin = path.join(msvc, 'bin', `Host${host}`, targetLib);
+  return {
+    INCLUDE: include,
+    LIB: lib,
+    LIBPATH: lib,
+    PATH: `${bin};${process.env.PATH || ''}`,
+  };
+}
+
 function prepareNative() {
   requireFile(SHIM_BAT, 'shim 编译脚本');
-  run('cmd.exe', ['/c', SHIM_BAT, PATCH_DIR, 'x64']);
+  const env = { ...process.env, ...msvcEnv('x64') };
+  const r = spawnSync('cmd.exe', ['/c', SHIM_BAT, PATCH_DIR, 'x64'], {
+    cwd: ROOT, stdio: 'inherit', shell: false, env,
+  });
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error(`命令失败(${r.status}): cmd.exe build-shim.bat`);
   requireFile(path.join(PATCH_DIR, 'bili_compat.dll'), 'bili_compat.dll');
   requireFile(path.join(PATCH_DIR, 'diag-launch.exe'), 'diag-launch.exe');
 }

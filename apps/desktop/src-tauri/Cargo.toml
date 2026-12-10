@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 bili-cli = { path = "../../../crates/bili-cli" }
 tauri = { version = "2", features = [] }
+tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -25,6 +26,14 @@ sysinfo = "0.36"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
+# Win7 兼容版的气球提示通过 Shell_NotifyIconW 实现；只在该 target 编译。
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 window-vibrancy = "0.8"

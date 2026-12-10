@@ -5,7 +5,7 @@ export type NavKey = 'download' | 'queue' | 'settings';
 export type ThemeMode = 'system' | 'dark' | 'light';
 /** 主题色来源：跟随系统强调色 / 从色板自选。 */
 export type AccentMode = 'system' | 'custom';
-export type TaskStatus = 'running' | 'queued' | 'paused' | 'done' | 'failed';
+export type TaskStatus = 'running' | 'connecting' | 'queued' | 'paused' | 'done' | 'failed';
 export type Codec = 'avc' | 'hevc' | 'av1';
 /** 选项卡类型：自动识别 / 视频 / UP 主 / 合集 / 视频列表 / 装扮收藏集。 */
 export type DownloadKind = 'auto' | 'video' | 'user' | 'season' | 'series' | 'collection';
@@ -157,8 +157,8 @@ export interface TaskItem {
   status: TaskStatus;
   /** 下载字节进度 0-100（CLI 的 progress-item 事件更新）。 */
   progress?: number;
-  /** 当前下载阶段：视频流 / 音频流 / 合成。 */
-  stage?: 'video' | 'audio' | 'merge';
+  /** 当前下载阶段：连接中 / 视频流 / 音频流 / 合成。 */
+  stage?: 'connect' | 'video' | 'audio' | 'merge';
 }
 
 export interface Task {
@@ -206,5 +206,6 @@ export interface CliEvent {
   file?: string;
   /** progress-item 事件附加：单个文件的字节进度。 */
   percent?: number;
-  stage?: 'video' | 'audio' | 'merge';
+  /** stage=connect 表示已开始处理、正在解析/连接，尚无字节进度（区别于排队中）。 */
+  stage?: 'connect' | 'video' | 'audio' | 'merge';
 }

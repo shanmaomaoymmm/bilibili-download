@@ -210,14 +210,38 @@ function buildDebRpm(stage, runtime, cfg, targets, env) {
   return built;
 }
 
+/** src-tauri 下最新的源码/清单 mtime；用于判断缓存的 GUI 二进制是否已过期。 */
+function guiSourceMtime() {
+  const roots = [
+    path.join(ROOT, 'apps/desktop/src-tauri/src'),
+    path.join(ROOT, 'apps/desktop/src-tauri/Cargo.toml'),
+    path.join(ROOT, 'apps/desktop/src-tauri/tauri.conf.json'),
+    path.join(ROOT, 'crates'),
+  ];
+  let newest = 0;
+  const walk = (p) => {
+    if (!existsSync(p)) return;
+    const st = statSync(p);
+    if (st.isDirectory()) {
+      for (const name of readdirSync(p)) walk(path.join(p, name));
+    } else if (st.mtimeMs > newest) {
+      newest = st.mtimeMs;
+    }
+  };
+  for (const r of roots) walk(r);
+  return newest;
+}
+
 function buildTgz(stage, runtime, cfg, arch) {
   const portable = path.join(stage, `bili-dl_${VERSION}_linux_${arch}`);
   cpSync(runtime, portable, { recursive: true, dereference: true });
   const guiSrc = path.join(ROOT, 'target', cfg.triple, 'release', GUI_NAME);
-  if (!existsSync(guiSrc)) {
-    // loongarch64 不走 tauri-bundler（它不认该 triple），GUI 需直接 cargo 构建。
+  // 纯 --type tgz 不会触发 tauri build；若缓存二进制早于 Rust 源码（例如刚改过
+  // main.rs 的便携环境逻辑），直接复用会把旧逻辑打进包，必须重新 cargo build。
+  const stale = existsSync(guiSrc) && statSync(guiSrc).mtimeMs < guiSourceMtime();
+  if (!existsSync(guiSrc) || stale) {
     // 用带 flite 链接参数的 crossEnv，确保 webkit 依赖链的间接符号能解析。
-    log(`GUI 未构建，直接 cargo 构建: ${cfg.triple}`);
+    log(`${stale ? 'GUI 二进制已过期，重新' : 'GUI 未构建，'}cargo 构建: ${cfg.triple}`);
     run('cargo', ['build', '-p', 'bili-desktop', '--release', '--target', cfg.triple],
       { env: crossEnv(cfg) });
   }

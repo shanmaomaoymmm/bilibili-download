@@ -323,6 +323,15 @@ async fn download_page(
     let choice = parse_quality(Some(quality_value(cfg).as_str())).unwrap_or(QualityChoice::Auto);
     let codecs = codecs_from_value(&cfg.codec).unwrap_or_else(|_| vec!["avc".into()]);
 
+    // 通知 GUI：该文件已开始处理（解析播放地址/连接 CDN），尚未有字节进度。
+    reporter.progress_item(&DownloadProgressEvent {
+        bvid: job.bvid.clone(),
+        page: job.page,
+        file: file_name.clone(),
+        percent: 0,
+        stage: "connect".into(),
+    });
+
     let play = match api.play_url(&job.bvid, cid, &choice, &codecs).await {
         Ok(p) => p,
         Err(e) => {

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# GUI 安全入口。真正的 ELF 在 bili-desktop.bin，本脚本保证走包内加载器，
+# 因此直接双击 / 直接执行都不会再报 GLIBC_2.35 not found。
+set -euo pipefail
+. "$(dirname "$0")/portable-launch.sh"
+portable_init "$0"
+portable_gui "$@"

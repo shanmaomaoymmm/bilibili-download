@@ -175,7 +175,7 @@ function onRowClick(e: MouseEvent) {
       </template>
       <template v-if="!isPart">
         <button
-          v-if="node.status === 'running' || node.status === 'queued'"
+          v-if="node.status === 'running' || node.status === 'connecting' || node.status === 'queued'"
           class="action-btn"
           :title="$t('暂停所属下载任务')"
           @click="pauseTask(taskId)"
@@ -191,7 +191,7 @@ function onRowClick(e: MouseEvent) {
           <FluentIcon name="play" :size="16" />
         </button>
         <button
-          v-if="node.status !== 'running'"
+          v-if="node.status !== 'running' && node.status !== 'connecting'"
           class="action-btn"
           :title="$t('重新下载')"
           @click="redownloadTask(taskId)"

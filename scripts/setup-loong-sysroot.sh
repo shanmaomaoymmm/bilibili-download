@@ -101,7 +101,7 @@ apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
   2>/dev/null | grep -E '^\w' | sed 's/:loong64//' > /tmp/loong-pkglist.raw
 # apt-cache depends 会把 libssl/libgnutls 之类的虚拟名解析掉，但 WebKit/GStreamer
 # 的 DT_NEEDED 实际需要这两个 t64 实体包；显式补齐，否则绿色版缺 libssl.so.3。
-printf '%s\n' libssl3t64 libgnutls30t64 >> /tmp/loong-pkglist.raw
+printf '%s\n' libssl3t64 libgnutls30t64 libgles2 libgbm1 >> /tmp/loong-pkglist.raw
 sort -u /tmp/loong-pkglist.raw > /tmp/loong-pkglist.txt
 echo "候选包数: $(wc -l < /tmp/loong-pkglist.txt)"
 

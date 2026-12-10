@@ -51,9 +51,9 @@ const selectedVideoKeys = computed(() => new Set(selectedVideos.value.map((v) =>
 const allSelected = computed(() => allVideos.value.length > 0 && selectedVideos.value.length === allVideos.value.length);
 /** 批量操作映射到所属任务：一个下载进程 = 一个任务，去重后执行。 */
 const selectedTaskIds = computed(() => [...new Set(selectedVideos.value.map((v) => v.task.id))]);
-const canPause = computed(() => selectedVideos.value.some((v) => v.status === 'running' || v.status === 'queued'));
+const canPause = computed(() => selectedVideos.value.some((v) => v.status === 'running' || v.status === 'connecting' || v.status === 'queued'));
 const canResume = computed(() => selectedVideos.value.some((v) => v.status === 'paused'));
-const canRedownload = computed(() => selectedVideos.value.some((v) => v.status !== 'running'));
+const canRedownload = computed(() => selectedVideos.value.some((v) => v.status !== 'running' && v.status !== 'connecting'));
 
 /** 细粒度更新：原地增删响应式 Set 只触发相关行，避免整表替换。 */
 function toggle(key: string) {

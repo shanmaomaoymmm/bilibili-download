@@ -65,7 +65,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 ```
 
 - 下载类动作调用 `run_cli`，CLI 每输出一行由 Rust emit `cli-line`，前端 `handleCliLine` 转成日志/进度；子进程结束 emit `cli-done`。
-- CLI 在 `--json` 模式**附加**三类事件（终端模式静默，命令参数与类型判断不变）：`plan`（解析完成后，每个分 P 一项：`bvid/page/title/pic/file/relPath/owner/source/collectionName/collectionKind/index`，封面统一用视频主封面，并携带 UP 主、来源类型与相对下载根的路径）、`item`（单个分 P 完成：`bvid/page/file/status`）与 `progress-item`（单个分 P 下载进度：`bvid/page/file/percent/stage`）。GUI 据此把任务队列展开成「每个视频文件一行」，并逐行更新状态与进度条。
+- CLI 在 `--json` 模式**附加**三类事件（终端模式静默，命令参数与类型判断不变）：`plan`（解析完成后，每个分 P 一项：`bvid/page/title/pic/file/relPath/owner/source/collectionName/collectionKind/index`，封面统一用视频主封面，并携带 UP 主、来源类型与相对下载根的路径）、`item`（单个分 P 完成：`bvid/page/file/status`）与 `progress-item`（单个分 P 进度：`bvid/page/file/percent/stage`）。GUI 据此把任务队列展开成「每个视频文件一行」，并逐行更新状态与进度条。`progress-item` 的 `stage` 除 `video/audio/merge` 外，每个分 P 在解析播放地址/连接 CDN 之前还会先发一条 `stage=connect, percent=0`，GUI 据此把该行标为 `connecting`（连接中），与真正等待调度的 `queued`（排队中）区分；收到带字节进度的事件后再转为 `running`。收藏集下载同样发该事件。
 - 解析、登录、历史/队列是**同步请求-响应式**命令，直接 `invoke` 拿返回值，不走事件流。
 - `run_cli` 在 Windows 用 `CREATE_NO_WINDOW` 启动，避免额外弹出控制台；**同一时刻只允许一个子进程**，但不是「新启动 kill 旧的」——新任务进入队列排队，由调度器在当前任务结束后接上（见 3.1）。取消走 `cancel_cli`，Rust 侧轮询 `try_wait` 而不是持锁阻塞。
 
@@ -157,7 +157,8 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 
 - 按任务 id upsert，与解析历史**分表**；演示任务不入库。
 - 字段：`id` / `title` / `bvid` / `quality` / `codec` / `status` / `progress` / `detail`，以及任务控制用的 `args`（CLI 启动参数 JSON）、`dir`（下载根目录）、`files`（产物相对路径 JSON）、`items`（下载计划 JSON：每个视频文件一行，含 `bvid/page/title/videoTitle/part/pic/file/relPath/owner/source/collectionName/collectionKind/index/status`；`videoTitle` 是视频主标题、`part` 是分 P 标题，旧记录缺省，供队列分组时兜底）。旧表缺 `args/dir/files/items` 时 `open_db` 用 `PRAGMA table_info` 检测后逐列 `ALTER TABLE` 补齐。
-- 状态：`running` / `queued` / `paused` / `done` / `failed`。**一次只跑一个 CLI 进程**：下载页连续发起的任务标为 `queued` 排队，当前任务结束后由 `pumpQueue()` 按 FIFO 自动接上（职责边界见 3.1）。暂停的任务保留 `args`，「继续」时用原参数重启 CLI 走断点续传，「重新下载」追加 `-f` 强制覆盖；两者在忙时也排队而非拒绝。
+- 状态：`connecting`（连接中）/ `running`（下载中）/ `queued`（排队中）/ `paused` / `done` / `failed`。`connecting` 是单行级状态：CLI 开始解析播放地址即上报 `stage=connect`，在拿到首字节之前显示「连接中」，区别于仍在队列里等待的「排队中」；父节点聚合时「连接中」按活跃态显示。**一次只跑一个 CLI 进程**：下载页连续发起的任务标为 `queued` 排队，当前任务结束后由 `pumpQueue()` 按 FIFO 自动接上（职责边界见 3.1）。暂停的任务保留 `args`，「继续」时用原参数重启 CLI 走断点续传，「重新下载」追加 `-f` 强制覆盖；两者在忙时也排队而非拒绝。
+- **下载完成系统通知**：整个任务完成（`done` 事件）时前端调用 `notify_download_complete(title, body)`，正文为任务标题、标题为「下载完成」。Windows / macOS / Linux 通用版走 `tauri-plugin-notification` 的系统通知（需 `notification:allow-notify` 权限）；Win7 兼容版（`win7-compat` feature）走 `Shell_NotifyIconW` 托盘气球，不依赖 Win10 toast。通知失败一律静默，不影响下载。
 - 「清空队列」调用 `clear_download_queue` 并保留仍在运行的任务；单项/批量删除走 `delete_download_tasks`，弹窗二次确认，可勾选「同时删除已下载文件」（默认不勾），无论是否勾选都会调 `clean_partial_files` 清理半截分片。
 - CLI 的 `done` 事件**附加** `files` / `dir` 字段（纯附加，不改命令参数与类型判断），GUI 据此在删除任务时定位已下载成品。
 - 任务队列按发起的任务合并成**集合树**：多视频任务（UP 主 / 合集 / 视频列表 / 装扮收藏集）显示一个集合根节点，其下每个视频一行；单个多 P 视频以视频为根节点。集合与视频都可折叠，**点击卡片任意空白处即可展开/收起**（勾选框、暂停/删除等操作按钮不触发），层级为「集合 → 视频 → 分 P」（最多两次折叠）；展开/收起用 Fluent 2 动效：200ms `grid-template-rows: 0fr↔1fr` + 160ms 透明度 + `translateY(-4px)→0`，均走 `--curveDecelerateMid`（`cubic-bezier(0.1,0.9,0.2,1)`），箭头同曲线同时长旋转，与设置页手风琴一致；系统开启「减少动态效果」时自动关闭动画；单视频单 P 保持一行，不额外套层。集合/视频节点显示封面（走 `cache_cover` 本地缓存），**分 P 不显示封面**，只用 `Pn` 占位；所有封面/缩略图的垫底渐变统一用 `_tokens.scss` 的 `--cover-grad`（`linear-gradient(150deg, var(--accent-soft), var(--accent-ring))`），跟随当前强调色与明暗主题，不再用固定的绿（完成）/红（失败）色——完成与失败状态改由徽章与进度条表达；分 P 标题取 `plan` 的 `part`，视频主标题取 `videoTitle`（旧数据从 `title` 推断）。集合/视频节点的状态与进度按子树聚合，标题下显示 `UP 主 · N 个视频 · M 个分 P` 等汇总；合集/视频列表/装扮收藏集在视频行用强调色标签标注来源，UP 主集合根节点显示「UP 主」。分隔符 `·` 左右留 6px 间距。旧任务 `items` 缺 owner/relPath/videoTitle/part 时按任务标题与 `task.files` 文件名兜底。没有 `items` 的旧任务显示一行占位。
@@ -300,6 +301,7 @@ Vue 组件 ──► useAppState ──invoke──► Tauri 命令 ──┬─
 实现要点：
 
 - **材质由 Rust 动态设置**：`tauri.conf.json` 不再静态配 `windowEffects`；`setup` 钩子按平台调用 `window-vibrancy`（Win11/Win10/macOS），Linux 与鸿蒙不调用即保持不透明。新增命令 `apply_window_material(dark)`：前端 `applyAppearance` 在明暗主题变化时调用（仅 Windows 需要，mica 换 `dark` 参数、acrylic 换蒙版色 `(32,32,32,140)` / `(243,243,243,170)`）。
+- **窗口必须透明，否则材质静默失效（踩坑）**：`window-vibrancy` 的知识在窗口背景透明时才可见，`generate_context!` 在**编译期**把 `tauri.conf.json` 的 `transparent/shadow/noRedirectionBitmap` 嵌入二进制，运行时改配置无效。Win7 兼容构建（`scripts/win7-compat/build-win7-gui.mjs`）会临时把这三项改成 `false` 再恢复；若该进程被中断，配置残留为不透明，之后所有通用版打包都会编译出没有 Mica / vibrancy 的窗口且不报错。为此 Windows 打包入口 `scripts/package.mjs` 与 macOS 打包脚本 `scripts/build-macos-from-linux.sh` 在编译前都会调用配置自愈（`scripts/lib/ensure-window-config.mjs` 或内联 python），强制把三项恢复为 `true`。排查材质失效时先检查 `tauri.conf.json` 这三项是否为 `true`，再重打包。
 - **Win10 双层边框修复**：`decorations: false` + `shadow: true` 时 tao 会保留一圈非客户区来模拟阴影，Win10 把它画成方形灰边，叠在应用圆角表面上就成了「边框外又多一条边框」。`setup` 中 build < 22000 时先 `set_shadow(false)` 移除模拟边框，再用 `DwmExtendFrameIntoClientArea` 左/右/下各延伸 1 物理像素恢复原生投影（顶部留 0，避免原生标题栏复现）；Win11 与其它平台行为不变。
 - **自动主题色开关**：新增命令 `supports_system_accent()`——Windows / macOS 恒 true；Linux 按 `XDG_CURRENT_DESKTOP` 判定（gnome/unity/pantheon/cinnamon）；前端 `supportsAccent` 在 `init()` 最先查询（早于 `loadConfig`），`effectiveAccent` 与设置页「主题色」下拉按它分流：不支持的平台固定手动，与 Web 策略一致。色板在所有平台常驻（自动模式也展开，点击色块自动切到手动）。
 - **不透明底色**：`_tokens.scss` 新增 `--bg`（浅 #f2f3f5 / 深 #1d1e22），`.app-shell.opaque`（Linux/鸿蒙）与 Web 模式共用；半透明卡片 + `backdrop-filter` 在其上照常渲染。

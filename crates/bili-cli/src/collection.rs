@@ -475,6 +475,14 @@ async fn download_one(
         tokio::fs::create_dir_all(parent).await?;
     }
     let tmp = dest.with_extension(format!("{}.part", dest.extension().and_then(|s| s.to_str()).unwrap_or("bin")));
+    // 通知 GUI：该文件已开始处理（连接 CDN），尚未有字节进度。
+    reporter.progress_item(&DownloadProgressEvent {
+        bvid: bvid.to_string(),
+        page,
+        file: file_label.to_string(),
+        percent: 0,
+        stage: "connect".into(),
+    });
     let resp = client.get(url).headers(header_map()).send().await?;
     if !resp.status().is_success() {
         return Err(anyhow!("HTTP {}", resp.status()));

@@ -39,6 +39,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { buildTrimmedFFmpeg } from './build-ffmpeg.mjs';
 import { currentArch, parseSelection, preferredType } from './lib/package-selection.mjs';
+import { ensureTransparentWindowConfig } from './lib/ensure-window-config.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -257,12 +258,15 @@ function stageCli(p) {
 /** Tauri 打包时把 runtime 原样放到安装目录根，与 GUI 可执行文件同级。 */
 function writeTauriPackageConfig(p) {
   const runtimeAbs = p.runtime.split(path.sep).join('/');
+  // 自定义 NSIS 模板：把安装目录从带空格的 productName 改为无空格的 BilibiliDownloader，
+  // 显示名/注册表/快捷方式仍用 Bilibili Downloader（见 scripts/nsis-installer.nsi）。
+  const nsisTemplate = path.join(ROOT, 'scripts', 'nsis-installer.nsi').split(path.sep).join('/');
   const config = {
     bundle: {
       active: true,
       targets: ['nsis'],
       resources: { [`${runtimeAbs}/`]: '' },
-      windows: { nsis: { installMode: 'currentUser' } },
+      windows: { nsis: { installMode: 'currentUser', template: nsisTemplate } },
     },
   };
   writeFileSync(p.config, `${JSON.stringify(config, null, 2)}\n`);
@@ -400,6 +404,10 @@ const types = selection.types.includes('all')
 if (process.platform !== 'win32') {
   throw new Error('Windows 发布包必须在 Windows 上构建');
 }
+
+// 通用版必须保持透明窗口：Win7 兼容构建若中断会残留不透明配置，
+// 编译期嵌入后会让 Win11 Mica 静默失效。打包前先自愈。
+ensureTransparentWindowConfig(log);
 
 // 全新克隆必须先安装依赖；已安装时 pnpm 会快速校验后返回。
 run('pnpm', ['install', '--frozen-lockfile']);

@@ -6,15 +6,16 @@
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm package:all                         # Windows + Linux + macOS + HarmonyOS
+pnpm package:all                         # Windows + Win7 兼容版 + Linux + macOS + HarmonyOS
 pnpm package:all -- --skip-macos         # 跳过 macOS
+pnpm package:all -- --skip-win7          # 跳过 Win7 兼容版
 pnpm package:all -- --reset-wsl          # 删除旧专用 WSL，重建镜像后全量打包
 pnpm package:all -- --harmony-mode=debug # 鸿蒙打 debug 包
 ```
 
 前置依赖：Node.js ≥ 20 + pnpm、Rust、MSYS2（Windows）、WSL2（Linux/macOS 打包用）与 DevEco Studio（鸿蒙打包用）。`package:all` 只做串联与前置检查，各平台脚本仍可单独运行；它会自动创建/复用专用 WSL 与 Docker 镜像，自动构建桌面前端，按需补齐 MSYS2 包和 Rust target。`--reset-wsl` 会清除旧 WSL 与镜像，用于验证全新环境下可复现打包。
 
-完整跑一遍共 **31 个发布文件**：Windows 6 个（x64/x86/arm64 各 setup + portable）、Linux 18 个（x64/i386/arm64/armhf/riscv64/loongarch64 各 deb/rpm/tar.gz）、macOS 6 个（x64/arm64/universal 各 dmg/zip）、HarmonyOS 1 个（arm64 HAP）。注意 `SHA256SUMS` 与 `BUILD_REPORT.md` 目前由 macOS 构建脚本生成，**只覆盖 6 个 macOS 产物**；其余平台产物未纳入该校验清单。
+完整跑一遍共 **32 个发布文件**：Windows 6 个（x64/x86/arm64 各 setup + portable）、Win7 兼容版 1 个（x64 测试绿色版）、Linux 18 个（x64/i386/arm64/armhf/riscv64/loongarch64 各 deb/rpm/tar.gz）、macOS 6 个（x64/arm64/universal 各 dmg/zip）、HarmonyOS 1 个（arm64 HAP）。用 `--skip-win7` 则回到 31 个。注意 `SHA256SUMS` 与 `BUILD_REPORT.md` 目前由 macOS 构建脚本生成，**只覆盖 6 个 macOS 产物**；其余平台产物未纳入该校验清单。
 
 ## 参数约定
 
@@ -46,7 +47,7 @@ pnpm package x64 arm64    # 打多个指定架构
 - `bili-dl_<版本>_win_x86_setup.exe` / `bili-dl_<版本>_win_x86_portable.zip`
 - `bili-dl_<版本>_win_arm64_setup.exe` / `bili-dl_<版本>_win_arm64_portable.zip`
 
-`setup.exe` 是 NSIS 安装版（默认当前用户安装到 `%LOCALAPPDATA%`，无需管理员权限）；`portable.zip` 是绿色版，解压即用，请放在可写目录。每个架构的包内容一致，都包含 GUI 可执行文件、Rust CLI 可执行文件、`bili-dl.json` 标记文件和英文名 `CLI-USAGE.md`（源码见 `CLI-USAGE.md`）；两者的 WebView2 策略不同。**不需要在本机安装 Node.js**。GUI 直接双击 exe；CLI 在包根目录执行 `bili-dl.exe --help`。GUI 与 CLI 共用包内 `data\`，登录一次两边都可用。
+`setup.exe` 是 NSIS 安装版（默认当前用户安装到 `%LOCALAPPDATA%\BilibiliDownloader`，无空格，无需管理员权限）；`portable.zip` 是绿色版，解压即用，请放在可写目录。每个架构的包内容一致，都包含 GUI 可执行文件、Rust CLI 可执行文件、`bili-dl.json` 标记文件和英文名 `CLI-USAGE.md`（源码见 `CLI-USAGE.md`）；两者的 WebView2 策略不同。**不需要在本机安装 Node.js**。GUI 直接双击 exe；CLI 在包根目录执行 `bili-dl.exe --help`。GUI 与 CLI 共用包内 `data\`，登录一次两边都可用。
 
 > **绿色版完全离线开箱即用**：绿色版内置 WebView2 固定版本运行时（`webview2\`，GUI 自动读取，不依赖系统常青版、无需联网引导）与 FFmpeg（`ffmpeg.exe`，DASH 合流用；打包时由源码生成裁剪版，x64/x86/arm64 均内置），包体约 300–400 MB/架构。**安装版不带 WebView2，调用系统 WebView2**（Tauri NSIS 默认引导行为：系统已装常青版则直接用，缺失时安装器联网引导安装），但同样内置裁剪版 FFmpeg。两种形态的 CLI 都静态链接 CRT，无需安装 VC++ 2015-2022 Redistributable。首次构建绿色版会下载并缓存 WebView2 固定运行时到 `.deps-cache\`（约 350–420 MB/架构，可复用）；首次打包 FFmpeg 会在 `.deps-cache\ffmpeg-src\` 下载源码并按架构编译，后续复用缓存。
 
@@ -54,7 +55,20 @@ x86 / arm64 构建需要对应的 MSVC 链接工具链。arm64 还需安装 **MS
 
 Windows 打包还需本机 **MSYS2**（默认 `C:\msys64`，可用 `MSYS2_HOME` 覆盖）来生成裁剪版 FFmpeg。`scripts/msys2-bootstrap.sh` 会在首次构建时按需安装 `make`、`diffutils`、`mingw-w64-{x86_64,i686}-gcc/binutils`、`mingw-w64-x86_64-llvm/clang` 并前置清华源，无需手动逐包安装。可单独执行 `pnpm build:ffmpeg` 预生成三个架构的 FFmpeg；源码与产物缓存在 `.deps-cache\`。
 
-> 绿色版的 `data\`、`download\` 都写在解压目录；安装版写在 `%LOCALAPPDATA%\Bilibili Downloader\`。`pnpm package` 每轮使用独立的 `.stage-*` 临时目录，成功后自动清理；设置 `BILI_KEEP_STAGE=1` 可保留用于排查。
+> 绿色版的 `data\`、`download\` 都写在解压目录；安装版写在 `%LOCALAPPDATA%\BilibiliDownloader\`（**无空格**，避免命令行/脚本路径加引号的麻烦；开始菜单与卸载项显示名仍是 `Bilibili Downloader`）。安装目录名由自定义 NSIS 模板 `scripts/nsis-installer.nsi` 的 `INSTALL_DIR_NAME` 定义，通过临时配置的 `bundle.windows.nsis.template` 注入；改目录名只需改这一处。用自定义模板是 Tauri 2 不支持 `installDir` 配置字段的替代方案，其余安装行为（当前用户安装、WebView2 引导、卸载器）与官方模板一致。`pnpm package` 每轮使用独立的 `.stage-*` 临时目录，成功后自动清理；设置 `BILI_KEEP_STAGE=1` 可保留用于排查。
+
+### Windows 7 兼容版
+
+`package:all` 在 Windows 通用版之后会自动构建一个 Win7 x64 测试绿色版（产物 `bili-dl_<版本>_win7_x64_test_portable.zip`）；单独构建用 `pnpm package:win7`，跳过用 `pnpm package:all -- --skip-win7`。它依赖已有的 `bili-dl_<版本>_win_x64_portable.zip`，因此只在 Windows 本机、且未跳过 Windows 阶段时构建。
+
+Win7 与 Win8/10 的系统 API 差异较大，该包做了四处兼容处理（详见 `scripts/win7-compat/`）：
+
+- **GUI 不透明构建**：Win7 上 `transparent:true` + `noRedirectionBitmap:true` 会导致 tao 创建窗口失败，因此用 `win7-compat` feature 临时关闭透明/阴影/无重定向位图单独编译，编译后自动恢复通用版配置并使用独立 target 目录，不影响通用版。
+- **PE 导入表改写**：`bcryptprimitives!ProcessPrng` 等 Win8+ 才有的导入改向 `bili_compat.dll`，`GetSystemTimePreciseAsFileTime` 降级为 `GetSystemTimeAsFileTime`。`bili_compat.dll` 必须随 exe 同目录分发。
+- **WebView2 109 固定运行时**：109.0.1518.78 是最后一个支持 Win7 的版本，替换通用版内置的 158；首次构建会下载并校验该 CAB（约 200 MB，缓存在 `.deps-cache\`）。
+- **提示逻辑**：Win10+ 用户误用该包时首次启动会提示改用通用版；「前往下载通用版」按钮打开 `UPGRADE_DOWNLOAD_URL`（`apps/desktop/src-tauri/src/main.rs`），正式发布页为 `https://github.com/shanmaomaoymmm/bilibili-download/releases/`。
+
+该包定位为技术验证，不是默认发布形态；需在真实 Win7 x64 环境验证。前置依赖为 Visual Studio（含 MSVC x64 工具链与 Windows 10 SDK）、Python 3 与 7-Zip。
 
 Windows 入口 `build.ps1` 同时支持 Windows PowerShell 5.1 与 PowerShell 7（`pwsh`）：
 
@@ -99,7 +113,7 @@ BILI_BUILD_JOBS=4 BILI_DOWNLOAD_JOBS=16 bash scripts/container/build.sh
 
 产出 6 个架构：`x64` / `i386` / `arm64` / `armhf` / `riscv64` / `loongarch64`，每个包包含 GUI、Rust CLI 与 Web 前端，目标机无需 Node.js。方案通过容器隔离各架构的 GUI dev 依赖，打包时断网、不依赖 Docker Hub，镜像由脚本在本地按需自构建（不分发）。
 
-**tar.gz 是自包含绿色版**：包内内置目标架构的 GTK/WebKitGTK/GStreamer 运行库与数据（GSettings schema、图标、主题、MIME、字体、CA 证书）以及裁剪版 FFmpeg，解压即用，无需安装 GTK/WebKit/GStreamer/FFmpeg/Node.js；`deb` / `rpm` 仍依赖系统包提供这些运行库。最小系统前提：内核 ≥ 4.x（loongarch64 ≥ 6.1）、glibc ≥ 2.41（loongarch64 ≥ 2.43，Debian 13+/Ubuntu 25.04+）、可用 X11/Wayland 会话；GPU 驱动、D-Bus 与字体体验取决于宿主。
+**tar.gz 是自包含绿色版**：包内内置目标架构的 GTK/WebKitGTK/GStreamer 运行库与数据（GSettings schema、图标、主题、MIME、字体、CA 证书）、WebKit 子进程与 injected bundle，以及裁剪版 FFmpeg，解压即用，无需安装 GTK/WebKit/GStreamer/FFmpeg/Node.js；`deb` / `rpm` 仍依赖系统包提供这些运行库。最小系统前提：内核 ≥ 4.x（loongarch64 ≥ 6.1）、glibc ≥ 2.41（loongarch64 ≥ 2.43，Debian 13+/Ubuntu 25.04+）、可用 X11/Wayland 会话；GPU 驱动、D-Bus 与字体体验取决于宿主。
 
 完整设计、镜像分层、依赖来源与排障见 [LINUX-PACKAGE.md](./LINUX-PACKAGE.md)。
 

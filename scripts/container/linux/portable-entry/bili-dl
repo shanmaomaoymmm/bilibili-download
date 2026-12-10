@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# CLI 安全入口。真正的 ELF 在 bili-dl.bin，参数原样转发。
+set -euo pipefail
+. "$(dirname "$0")/portable-launch.sh"
+portable_init "$0"
+portable_cli "$@"

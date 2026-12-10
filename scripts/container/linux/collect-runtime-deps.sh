@@ -81,6 +81,8 @@ GST_DIR=""
 SHARE_ROOT=""
 CERT_SRC=""
 LOONG_RUNTIME_ROOT=""
+WEBKIT_HELPER_SRC=""
+WEBKIT_COMPILED_DIR=""
 
 if [ "$ARCH" = "loongarch64" ]; then
   LOONG_DEBS=/opt/loong64-runtime-debs
@@ -122,6 +124,11 @@ if [ "$ARCH" = "loongarch64" ]; then
     log "警告: 运行时包无 GStreamer 插件，回退到 loong64 sysroot"
     GST_DIR="$LIBDIR/gstreamer-1.0"
   fi
+  WEBKIT_HELPER_SRC="$LOONG_RUNTIME_ROOT/usr/lib/loongarch64-linux-gnu/webkit2gtk-4.1"
+  if [ ! -d "$WEBKIT_HELPER_SRC" ] && [ -d "$LIBDIR/webkit2gtk-4.1" ]; then
+    WEBKIT_HELPER_SRC="$LIBDIR/webkit2gtk-4.1"
+  fi
+  WEBKIT_COMPILED_DIR="/usr/lib/loongarch64-linux-gnu/webkit2gtk-4.1"
   SHARE_ROOT="$LOONG_RUNTIME_ROOT/usr/share"
   CERT_SRC="$LOONG_RUNTIME_ROOT/etc/ssl/certs/ca-certificates.crt"
   # CA 证书是纯数据（无架构），解包结果缺失时可用宿主证书链兜底。
@@ -138,6 +145,8 @@ if [ "$ARCH" = "loongarch64" ]; then
 else
   LIB_DIRS=( "$LIBDIR" )
   GST_DIR="$LIBDIR/gstreamer-1.0"
+  WEBKIT_HELPER_SRC="$LIBDIR/webkit2gtk-4.1"
+  WEBKIT_COMPILED_DIR="/usr/lib/$(basename "$LIBDIR")/webkit2gtk-4.1"
   SHARE_ROOT=/usr/share
   CERT_SRC=/etc/ssl/certs/ca-certificates.crt
 fi
@@ -216,6 +225,32 @@ for dir in "${LIB_DIRS[@]}"; do
   done
 done
 
+# glibc 2.34+ 把 libpthread/libdl 合并进 libc，DT_NEEDED 闭包不会收集它们的转发存根；
+# 但老系统（glibc < 2.34）的 WebKit 栈仍会 NEEDED libpthread.so.0，若包内缺失会
+# 回退到系统旧版，触发 __libc_pthread_init / GLIBC_PRIVATE 符号冲突。显式补齐这些存根。
+for stub in libpthread.so.0 libdl.so.2 librt.so.1; do
+  [ -e "$LIB_OUT/$stub" ] && continue
+  for dir in "${LIB_DIRS[@]}"; do
+    [ -f "$dir/$stub" ] || continue
+    cp -fL "$dir/$stub" "$LIB_OUT/$stub"
+    chmod 755 "$LIB_OUT/$stub"
+    validate_arch "$LIB_OUT/$stub"
+    log "补齐 glibc 转发存根: $stub"
+    break
+  done
+done
+
+# WebKitGTK 在没有 3D 加速的 X11 会话里会 dlopen libGLESv2.so.2；它不是 DT_NEEDED，
+# 不会被上面的闭包收集到。银河麒麟 V10 SP1 + VMware（无 3D）实测缺该库会导致
+# GUI 启动失败。显式补齐软件图形栈（存在才复制，架构仍会校验）。
+for soname in libGLESv2.so.2 libGLdispatch.so.0 libgbm.so.1 libdrm.so.2; do
+  if resolve_and_copy "$soname"; then
+    log "补齐软件图形库: $soname"
+  else
+    log "警告: 构建环境缺少可选图形库 $soname（GUI 可能依赖宿主 3D 栈）"
+  fi
+done
+
 # GStreamer 插件：全部复制并纳入 DT_NEEDED 扫描（插件自身依赖也必须闭包）。
 mkdir -p "$LIB_OUT/gstreamer-1.0"
 shopt -s nullglob
@@ -232,6 +267,23 @@ for f in "$GST_DIR"/*.so "$GST_DIR"/*.so.*; do
 done
 shopt -u nullglob
 log "复制 GStreamer 插件: $gst_count 个"
+
+# WebKitGTK release 版把 helper 目录编译进库，且不会读环境变量覆盖；
+# 把 WebKit*Process 与 injected bundle 放进包内 webkit/，再在后面把库里的
+# 绝对路径改写成相对路径 webkit/，启动器会 cd 到包根目录后再 exec。
+WEBKIT_OUT="$PORTABLE/webkit"
+mkdir -p "$WEBKIT_OUT"
+[ -d "$WEBKIT_HELPER_SRC" ] || die "缺少 WebKit helper 目录: $WEBKIT_HELPER_SRC"
+helper_count=0
+for f in "$WEBKIT_HELPER_SRC"/WebKit*Process \
+         "$WEBKIT_HELPER_SRC"/injected-bundle/libwebkit2gtkinjectedbundle.so; do
+  [ -f "$f" ] || continue
+  name="$(basename "$f")"
+  add_elf "$f" "$WEBKIT_OUT/$name"
+  helper_count=$((helper_count + 1))
+done
+[ "$helper_count" -ge 4 ] || die "WebKit helper 不完整（找到 $helper_count 个）: $WEBKIT_HELPER_SRC"
+log "复制 WebKit helper: $helper_count 个"
 
 # 递归处理 DT_NEEDED。
 MISSING=()
@@ -289,21 +341,79 @@ if [ ! -f "$PORTABLE/share/glib-2.0/schemas/gschemas.compiled" ] \
 fi
 
 # ---- 6. patchelf: $ORIGIN/lib（单引号，避免 shell 提前展开）----
+# 探测随包动态加载器文件名（各架构不同：ld-linux-x86-64.so.2 / ld-linux.so.2 /
+# ld-linux-aarch64.so.1 / ld-linux-loongarch-lp64d.so.1 ...）。
+LOADER_NAME=""
+for cand in "$LIB_OUT"/ld-linux* "$LIB_OUT"/ld.so; do
+  [ -f "$cand" ] || continue
+  if "$READELF_H" -l "$cand" 2>/dev/null | grep -q "INTERP"; then continue; fi
+  LOADER_NAME="$(basename "$cand")"
+  break
+done
+if [ -z "$LOADER_NAME" ]; then
+  die "未找到随包动态加载器，无法设置 interpreter"
+fi
+log "随包动态加载器: $LOADER_NAME"
+
+# patch_rpath <file> <lib-relative-prefix>
+# lib-relative-prefix：可执行文件所在目录到包内 lib/ 的相对路径。
+#   主程序在包根 -> lib；WebKit helper 在 webkit/ -> ../lib。
+# 注意：不能改 ELF 的 INTERP 段。Linux 内核不会展开 interpreter 里的 $ORIGIN，
+# 设成 $ORIGIN/lib/ld-linux-* 会导致任何系统都无法执行（报“找不到需要的文件”）。
+# 老 glibc 系统改用 run-portable.sh 显式调用包内加载器启动。
 patch_rpath() {
-  local f="$1" bin
+  local f="$1" prefix="$2" bin sections dynamic
   [ -f "$f" ] || return 0
   bin="$(basename "$f")"
-  # 静态链接的 ffmpeg 没有 .dynamic 段，patchelf 会失败；跳过即可（无需动态库）。
-  if ! "$READELF_H" -S "$f" 2>/dev/null | grep -q '\.dynamic'; then
+  # 不能用 `readelf | grep -q`：grep 提前退出会让 readelf 收到 SIGPIPE，
+  # 在 set -o pipefail 下整条管道被判失败，导致动态二进制被误当作静态文件跳过。
+  sections="$("$READELF_H" -S "$f" 2>/dev/null || true)"
+  if [[ "$sections" != *".dynamic"* ]]; then
     log "跳过静态二进制 rpath: $bin"
     return 0
   fi
-  patchelf --set-rpath '$ORIGIN/lib' "$f"
-  log "设置 rpath: $bin -> \$ORIGIN/lib"
+  # 必须用 DT_RPATH 而不是默认的 DT_RUNPATH：RUNPATH 不作用于间接依赖，
+  # WebKit 的子依赖（如 libwebpmux.so.3）会在直接启动时找不到。
+  patchelf --force-rpath --set-rpath "\$ORIGIN/$prefix" "$f"
+  # 不依赖日志判断是否生效：发布包曾出现 patchelf 执行后仍无 RPATH/RUNPATH 的情况。
+  dynamic="$("$READELF_D" -d "$f" 2>/dev/null || true)"
+  if [[ "$dynamic" != *"(RPATH)"* && "$dynamic" != *"(RUNPATH)"* ]]; then
+    die "rpath 设置失败: $bin"
+  fi
+  log "设置 rpath: $bin -> \$ORIGIN/$prefix"
 }
 for bin in bili-desktop bili-dl ffmpeg; do
-  patch_rpath "$PORTABLE/$bin"
+  patch_rpath "$PORTABLE/$bin" "lib"
 done
+# WebKit helper 位于 webkit/，其库相对自身目录为 ../lib。
+for helper in "$PORTABLE"/webkit/WebKit*Process; do
+  [ -f "$helper" ] || continue
+  patch_rpath "$helper" "../lib"
+done
+
+# 把 WebKit 编译期写死的 helper 目录改成包内相对路径；release 构建不读 WEBKIT_EXEC_PATH。
+patch_webkit_helper_path() {
+  local lib old new off patched=0
+  lib="$(find "$LIB_OUT" -maxdepth 1 -type f -name 'libwebkit2gtk-4.1.so.0.*' -print -quit)"
+  [ -n "$lib" ] || die "找不到 libwebkit2gtk-4.1 库，无法改写 helper 路径"
+  for pair in "$WEBKIT_COMPILED_DIR|webkit" "$WEBKIT_COMPILED_DIR/|webkit/"; do
+    old="${pair%%|*}"
+    new="${pair#*|}"
+    [ "${#new}" -le "${#old}" ] || die "替换路径比原路径长: $old -> $new"
+    while off="$(grep -aob -m1 -- "$old" "$lib" | cut -d: -f1 || true)"; do
+      [ -n "$off" ] || break
+      { printf '%s' "$new"; head -c $((${#old} - ${#new})) /dev/zero; } \
+        | dd of="$lib" bs=1 seek="$off" conv=notrunc status=none
+      patched=$((patched + 1))
+    done
+  done
+  [ "$patched" -ge 2 ] || die "未找到 WebKit 硬编码 helper 路径（改写 $patched 处）: $WEBKIT_COMPILED_DIR"
+  if grep -aq -- "$WEBKIT_COMPILED_DIR" "$lib"; then
+    die "改写后仍残留 WebKit 绝对路径: $WEBKIT_COMPILED_DIR"
+  fi
+  log "改写 WebKit helper 路径: $WEBKIT_COMPILED_DIR -> webkit/（$patched 处）"
+}
+patch_webkit_helper_path
 
 # ---- 7. run-portable.sh（可选启动器，Rust 侧也会自动设置同样环境）----
 cat > "$PORTABLE/run-portable.sh" <<'EOF'
@@ -311,8 +421,11 @@ cat > "$PORTABLE/run-portable.sh" <<'EOF'
 # bili-dl Linux 绿色版启动器：所有依赖都在包内，无需安装 GTK/WebKit/GStreamer/FFmpeg。
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# WebKit helper 使用包内相对路径 webkit/，启动器固定切到包根目录再 exec。
+cd "$ROOT"
 
-export LD_LIBRARY_PATH="$ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# 不设置 LD_LIBRARY_PATH：库路径由下方 --library-path 显式给目标程序，
+# 全局设置会让 dirname/mkdir 等系统命令也去加载包内 libc，在老 glibc 上崩溃。
 export GST_PLUGIN_PATH="$ROOT/lib/gstreamer-1.0${GST_PLUGIN_PATH:+:$GST_PLUGIN_PATH}"
 export GSETTINGS_SCHEMA_DIR="$ROOT/share/glib-2.0/schemas"
 # 变量未设置时补回 GLib 默认数据目录，再前置包内 share（避免丢掉系统数据）。
@@ -324,6 +437,38 @@ CACHE_HOME="${HOME:-$ROOT/.cache-home}"
 export GST_REGISTRY="$CACHE_HOME/.cache/bili-dl/gstreamer-registry"
 mkdir -p "$(dirname "$GST_REGISTRY")"
 
+# 优先用包内动态加载器启动，让 libc 与加载器都来自包内、版本自洽。
+LOADER=""
+for cand in "$ROOT"/lib/ld-linux* "$ROOT"/lib/ld.so; do
+  [ -x "$cand" ] || continue
+  LOADER="$cand"
+  break
+done
+
+# 老系统（glibc < 2.34，如银河麒麟 V10 的 2.31）上，WebKit helper 由系统加载器
+# exec，会加载包内较新的 libc 而报 GLIBC_xxx not found。按需把 helper 换成包装
+# 脚本，让它也走包内加载器；幂等（已包装过则跳过），只在新系统不改动任何文件。
+# 取最后一列版本号（银河麒麟: "... 2.31"；Debian: "... 2.41"），再取次版本号。
+sys_glibc_minor="$(ldd --version 2>/dev/null | head -1 | awk '{print $NF}' | cut -d. -f2)"
+if [ -n "$sys_glibc_minor" ] && [ "$sys_glibc_minor" -lt 34 ] 2>/dev/null; then
+  for name in WebKitNetworkProcess WebKitWebProcess WebKitGPUProcess; do
+    f="$ROOT/webkit/$name"
+    [ -f "$f" ] && [ ! -e "$f.bin" ] || continue
+    head -c 4 "$f" | grep -q 'ELF' || continue
+    mv -f "$f" "$f.bin"
+    cat > "$f" <<WRAP
+#!/bin/sh
+HERE=\$(cd "\$(dirname "\$0")" && pwd -P)
+LOADER=\$(ls "\$HERE/../lib"/ld-linux* 2>/dev/null | head -1)
+exec "\$LOADER" --library-path "\$HERE/../lib" "\$HERE/$name.bin" "\$@"
+WRAP
+    chmod 755 "$f"
+  done
+fi
+
+if [ -n "$LOADER" ]; then
+  exec "$LOADER" --library-path "$ROOT/lib" "$ROOT/bili-desktop" "$@"
+fi
 exec "$ROOT/bili-desktop" "$@"
 EOF
 chmod 755 "$PORTABLE/run-portable.sh"
@@ -333,6 +478,8 @@ verify_portable_deps() {
   local f soname required
   for required in \
     bili-desktop bili-dl ffmpeg bili-dl.json run-portable.sh \
+    webkit/WebKitNetworkProcess webkit/WebKitWebProcess \
+    webkit/libwebkit2gtkinjectedbundle.so \
     share/glib-2.0/schemas/gschemas.compiled \
     lib/gstreamer-1.0/libgstcoreelements.so \
     etc/ssl/certs/ca-certificates.crt; do
@@ -341,6 +488,7 @@ verify_portable_deps() {
 
   # 所有随包 ELF 的 Machine 必须与目标架构一致。
   for f in "$PORTABLE"/bili-desktop "$PORTABLE"/bili-dl "$PORTABLE"/ffmpeg \
+           "$PORTABLE"/webkit/* \
            "$LIB_OUT"/* "$LIB_OUT"/gstreamer-1.0/*; do
     [ -f "$f" ] || continue
     if "$READELF_H" -h "$f" >/dev/null 2>&1; then
@@ -350,6 +498,7 @@ verify_portable_deps() {
 
   # 所有 DT_NEEDED 必须能在包内 lib/（或插件目录）解析。
   for f in "$PORTABLE"/bili-desktop "$PORTABLE"/bili-dl "$PORTABLE"/ffmpeg \
+           "$PORTABLE"/webkit/* \
            "$LIB_OUT"/* "$LIB_OUT"/gstreamer-1.0/*; do
     [ -f "$f" ] || continue
     "$READELF_H" -h "$f" >/dev/null 2>&1 || continue

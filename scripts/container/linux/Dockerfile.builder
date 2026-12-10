@@ -30,6 +30,8 @@ RUN set -eux; \
         "libwebkit2gtk-4.1-dev:$DEB_ARCH" \
         "libayatana-appindicator3-dev:$DEB_ARCH" \
         "librsvg2-dev:$DEB_ARCH" \
+        "libgles2:$DEB_ARCH" \
+        "libgbm1:$DEB_ARCH" \
         -o Dpkg::Options::="--force-overwrite"; \
       dpkg --configure -a || true; \
       apt-get clean; \

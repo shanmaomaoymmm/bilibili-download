@@ -318,7 +318,7 @@ const itemByIndex = computed(() => {
   return map;
 });
 const activeCount = computed(
-  () => tasks.value.filter((t) => t.status === 'running' || t.status === 'queued').length,
+  () => tasks.value.filter((t) => t.status === 'running' || t.status === 'connecting' || t.status === 'queued').length,
 );
 const doneCount = computed(() => tasks.value.filter((t) => t.status === 'done').length);
 const overall = computed(() => {
@@ -338,6 +338,15 @@ function notify(text: string) {
   toast.value = t(text);
   if (toastTimer) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => (toast.value = ''), 2800);
+}
+
+/** 下载完成后推送系统通知（Win7 兼容版由 Rust 侧改用气球提示）。失败静默，不影响下载。 */
+function notifyDownloadComplete(title: string) {
+  if (IS_WEB) return;
+  void invoke('notify_download_complete', {
+    title: t('下载完成'),
+    body: title,
+  }).catch(() => {});
 }
 
 function addLog(level: string, text: string) {
@@ -1331,8 +1340,8 @@ function startItemDownload(index: number) {
 /** 暂停任务：仅当前运行中的任务需要终止进程；排队任务直接改状态。 */
 async function pauseTask(id: string) {
   const task = tasks.value.find((t) => t.id === id);
-  if (!task || (task.status !== 'running' && task.status !== 'queued')) return;
-  if (task.status === 'running' && activeRunId.value === id) {
+  if (!task || (task.status !== 'running' && task.status !== 'connecting' && task.status !== 'queued')) return;
+  if ((task.status === 'running' || task.status === 'connecting') && activeRunId.value === id) {
     // 先清 activeRunId，让随后到达的 cli-done 事件被忽略，避免覆盖 paused 状态。
     activeRunId.value = '';
     try {
@@ -1344,7 +1353,7 @@ async function pauseTask(id: string) {
   }
   task.status = 'paused';
   task.detail = t('已暂停（可续传）');
-  for (const row of task.items) if (row.status === 'running' || row.status === 'queued') row.status = 'paused';
+  for (const row of task.items) if (row.status === 'running' || row.status === 'connecting' || row.status === 'queued') row.status = 'paused';
   notify('已暂停');
   // 暂停的是当前运行任务时进程已取消，队列里的下一个任务接上。
   pumpQueue();
@@ -1487,15 +1496,25 @@ function handleCliLine(line: string) {
       }
     }
   } else if (ev.type === 'progress-item') {
-    // 单个文件的字节进度：更新对应行的进度条，并把该行标记为下载中。
+    // 单个文件的进度事件。stage=connect 表示已开始解析/连接但还没字节进度：
+    // 标为 connecting（连接中），与真正排队（queued）区分开；其余 stage 带字节进度则标 running。
     const task = tasks.value.find((t) => t.id === activeRunId.value);
     if (task && typeof ev.percent === 'number') {
       const row = task.items.find((it) => it.bvid === ev.bvid && it.page === ev.page && it.file === ev.file)
         || task.items.find((it) => it.file === ev.file);
       if (row) {
-        row.progress = Math.max(0, Math.min(100, Math.round(ev.percent)));
-        if (ev.stage) row.stage = ev.stage;
-        if (row.status === 'queued') row.status = 'running';
+        const pct = Math.max(0, Math.min(100, Math.round(ev.percent)));
+        if (ev.stage === 'connect') {
+          if (row.status === 'queued') {
+            row.status = 'connecting';
+            row.stage = 'connect';
+          }
+        } else {
+          // 真实字节进度：connect 事件 percent=0，不能覆盖已有进度。
+          if (pct > 0 || ev.stage) row.progress = pct;
+          if (ev.stage) row.stage = ev.stage;
+          if (row.status === 'queued' || row.status === 'connecting') row.status = 'running';
+        }
       }
     }
   } else if (ev.type === 'log') {
@@ -1515,7 +1534,7 @@ function handleCliLine(line: string) {
     if (task) {
       task.status = 'failed';
       task.detail = ev.message || t('下载失败');
-      for (const row of task.items) if (row.status === 'queued' || row.status === 'running') row.status = 'failed';
+      for (const row of task.items) if (row.status === 'queued' || row.status === 'connecting' || row.status === 'running') row.status = 'failed';
     }
     activeRunId.value = '';
     pumpQueue();
@@ -1530,6 +1549,7 @@ function handleCliLine(line: string) {
       for (const row of active.items) if (row.status !== 'failed') { row.status = 'done'; row.progress = 100; }
       if (Array.isArray(ev.files)) active.files = ev.files;
       if (typeof ev.dir === 'string' && ev.dir) active.dir = ev.dir;
+      notifyDownloadComplete(active.title || t('下载'));
     }
     activeRunId.value = '';
     addLog('success', t('已完成'));
@@ -1940,7 +1960,7 @@ async function loadQueue() {
       items: (Array.isArray(r.items) ? r.items as Task['items'] : parseJsonItems(r.items))
         .map((it) => ({ ...it, taskId: r.id })), // 旧库无 taskId，按所属任务补齐
     }));
-    // 归一化残留的 running/queued 由 reconcileRunningState 统一处理：桌面端进程随窗
+    // 归一化残留的 running/connecting/queued 由 reconcileRunningState 统一处理：桌面端进程随窗
     // 口重启而消失，Web 端进程在服务端独立存活，刷新页面不能把在跑的任务改成暂停。
     tasks.value = restored;
   } catch (e) {
@@ -1953,7 +1973,7 @@ async function loadQueue() {
  * 校准残留的运行状态。
  * - Web：下载进程在服务端独立存活，刷新页面不应把它当成暂停。先从服务端拿当前
  *   run_id，恢复 activeRunId/running；其余确实没有进程在跑的残留任务才归一化。
- * - 桌面端：进程随窗口退出而终止，所有残留 running/queued 一律归一化成 paused。
+ * - 桌面端：进程随窗口退出而终止，所有残留 running/connecting/queued 一律归一化成 paused。
  */
 async function reconcileRunningState() {
   let liveRunId = '';
@@ -1965,18 +1985,18 @@ async function reconcileRunningState() {
       // 服务端未实现或暂不可用：按无进程处理，归一化残留任务。
     }
   }
-  const hasLiveTask = liveRunId && tasks.value.some((t) => t.id === liveRunId && t.status === 'running');
+  const hasLiveTask = liveRunId && tasks.value.some((t) => t.id === liveRunId && (t.status === 'running' || t.status === 'connecting'));
   if (hasLiveTask) {
     activeRunId.value = liveRunId;
     running.value = true;
   }
   for (const t of tasks.value) {
     if (t.id === liveRunId && hasLiveTask) continue; // 服务端仍在跑，保持原样
-    if (t.status === 'running' || t.status === 'queued') {
+    if (t.status === 'running' || t.status === 'connecting' || t.status === 'queued') {
       t.status = 'paused';
       t.detail = '已暂停（可续传）';
       for (const row of t.items) {
-        if (row.status === 'running' || row.status === 'queued') row.status = 'paused';
+        if (row.status === 'running' || row.status === 'connecting' || row.status === 'queued') row.status = 'paused';
       }
     }
   }
@@ -2018,10 +2038,10 @@ function parseJsonItems(value: unknown): Task['items'] {
           ? x.collectionKind : '') as Task['items'][number]['collectionKind'],
         index: Number(x.index) || 0,
         taskId: String(x.taskId || ''),
-        status: (['running', 'queued', 'done', 'failed', 'paused'].includes(String(x.status))
+        status: (['running', 'connecting', 'queued', 'done', 'failed', 'paused'].includes(String(x.status))
           ? x.status : 'queued') as Task['items'][number]['status'],
         progress: typeof x.progress === 'number' ? Math.max(0, Math.min(100, x.progress)) : 0,
-        stage: (['video', 'audio', 'merge'].includes(String(x.stage))
+        stage: (['connect', 'video', 'audio', 'merge'].includes(String(x.stage))
           ? x.stage : undefined) as Task['items'][number]['stage'],
       }));
   } catch {
@@ -2030,7 +2050,7 @@ function parseJsonItems(value: unknown): Task['items'] {
 }
 
 async function clearQueue() {
-  const keep = tasks.value.filter((t) => t.status === 'running');
+  const keep = tasks.value.filter((t) => t.status === 'running' || t.status === 'connecting');
   const keepIds = keep.map((t) => t.id);
   try {
     // Tauri v2 命令参数在 JS 侧必须用 camelCase（Rust 的 keep_ids → keepIds）。
@@ -2116,10 +2136,10 @@ async function init() {
     // 进程异常退出但没有发 error 事件时，不能让任务永远停在「下载中」。
     if (e.payload.code !== 0) {
       const task = tasks.value.find((t) => t.id === e.payload.run_id);
-      if (task && task.status === 'running') {
+      if (task && (task.status === 'running' || task.status === 'connecting')) {
         task.status = 'failed';
         task.detail = t('下载失败（进程退出码 {code}）', { code: e.payload.code });
-        for (const row of task.items) if (row.status === 'queued' || row.status === 'running') row.status = 'failed';
+        for (const row of task.items) if (row.status === 'queued' || row.status === 'connecting' || row.status === 'running') row.status = 'failed';
       }
       notify('下载失败，请查看日志');
     }

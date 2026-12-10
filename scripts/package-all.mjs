@@ -2,17 +2,21 @@
  * 全平台无人值守打包入口（新机器只需先装 Rust / MSYS2 / WSL / Node+pnpm）。
  *
  * 用法（仓库根目录）：
- *   pnpm package:all                       # Windows + Linux + macOS + HarmonyOS
+ *   pnpm package:all                       # Windows + Win7 兼容版 + Linux + macOS + HarmonyOS
  *   pnpm package:all -- --skip-macos       # 跳过 macOS
+ *   pnpm package:all -- --skip-win7        # 跳过 Win7 兼容版（否则在 Windows 通用版之后构建）
  *   pnpm package:all -- --reset-wsl        # 删除并重建专用 WSL 后打包（会清除旧镜像）
  *   pnpm package:all -- --harmony-mode debug
  *
  * 各平台脚本本身也都可以单独调用；此入口只负责按依赖顺序串联和基础预检。
+ * Win7 兼容版依赖 Windows x64 绿色版作为输入，因此仅在本机 Windows 且未跳过
+ * Windows 阶段时构建；它使用单独的 target 目录与 WebView2 109 运行时，不影响通用版。
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { resolveUnixPackageRoute } from './lib/package-route.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,6 +24,7 @@ const IS_WIN = process.platform === 'win32';
 
 const opts = {
   windows: true,
+  win7: true,
   linux: true,
   macos: true,
   harmony: true,
@@ -33,6 +38,7 @@ const opts = {
 const argv = process.argv.slice(2).filter((a) => a !== '--');
 for (const a of argv) {
   if (a === '--skip-windows') opts.windows = false;
+  else if (a === '--skip-win7') opts.win7 = false;
   else if (a === '--skip-linux') opts.linux = false;
   else if (a === '--skip-macos') opts.macos = false;
   else if (a === '--skip-harmony') opts.harmony = false;
@@ -46,7 +52,8 @@ for (const a of argv) {
       '全平台打包入口\n\n'
       + '  pnpm package:all -- [选项]\n\n'
       + '选项：\n'
-      + '  --skip-windows | --skip-linux | --skip-macos | --skip-harmony\n'
+      + '  --skip-windows | --skip-win7 | --skip-linux | --skip-macos | --skip-harmony\n'
+      + '  --skip-win7              跳过 Win7 兼容版（默认构建，依赖 Windows 通用版）\n'
       + '  --no-zip                 macOS 只打 dmg，不额外打 portable.zip\n'
       + '  --reset-wsl              删除并重建专用 WSL（清除旧 Docker 镜像）\n'
       + '  --wsl-distro=<name>      指定 WSL 发行版，默认 bili-dl-builder\n'
@@ -107,6 +114,10 @@ if (opts.windows) {
     run('pnpm', ['package:windows', '--', '--arch', 'all', '--type', 'all']);
   }]);
 }
+if (opts.win7) {
+  if (!IS_WIN || !opts.windows) log('跳过 Win7 兼容版：依赖 Windows 通用版（当前非 Windows 或已跳过 Windows）');
+  else steps.push(['Windows 7 兼容版', () => run('pnpm', ['package:win7'])]);
+}
 if (opts.linux) steps.push(['Linux 六架构', () => runUnixPlatform('linux')]);
 if (opts.macos) steps.push(['macOS 三架构', () => runUnixPlatform('macos')]);
 if (opts.harmony) {
@@ -123,4 +134,21 @@ for (const [name, fn] of steps) {
   fn();
   log(`=== ${name} 完成 ===`);
 }
+
+// macOS 打包脚本会把 SHA256SUMS 重写成只含 6 个 macOS 产物；全平台入口在
+// 所有步骤结束后统一汇总全部产物哈希，避免前面的 Windows / Win7 / Linux /
+// 鸿蒙产物从校验清单里消失。用 Node 直接算，不依赖平台 sha256sum 工具。
+function writeFullChecksums() {
+  const releases = path.join(ROOT, 'releases');
+  const files = readdirSync(releases)
+    .filter((f) => f.startsWith('bili-dl_'))
+    .sort();
+  const lines = files.map((f) => {
+    const hash = createHash('sha256').update(readFileSync(path.join(releases, f))).digest('hex');
+    return `${hash} *${f}`;
+  });
+  writeFileSync(path.join(releases, 'SHA256SUMS'), `${lines.join('\n')}\n`);
+  log(`已汇总全量校验清单：${lines.length} 个产物`);
+}
+writeFullChecksums();
 log('全部平台打包完成。产物目录: releases/');

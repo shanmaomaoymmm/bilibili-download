@@ -136,6 +136,24 @@ PY
 )"
 [ -n "$APP_NAME" ] && [ -n "$IDENTIFIER" ] && [ -n "$FRONTEND" ] || die "无法解析 tauri.conf.json"
 
+# 配置自愈：Win7 兼容构建若中断会残留透明=false，编译期嵌入后会让
+# macOS vibrancy 静默失效。打包前强制把主窗口透明配置恢复为 true（幂等）。
+python3 - "$ROOT/apps/desktop/src-tauri/tauri.conf.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+c = json.load(open(p, encoding='utf-8'))
+changed = 0
+for w in c.get('app', {}).get('windows', []):
+    for k in ('transparent', 'shadow', 'noRedirectionBitmap'):
+        if w.get(k) is not True:
+            w[k] = True
+            changed += 1
+if changed:
+    json.dump(c, open(p, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
+    open(p, 'a', encoding='utf-8').write('\n')
+    print(f'[window-config] 已自愈 {changed} 处透明配置（Win7 残留修复），恢复 macOS vibrancy')
+PY
+
 case "$DMG_METHOD" in auto|zapp|iso|zip) ;; *) die "--dmg-method 只能是 auto|zapp|iso|zip" ;; esac
 case "$ARCH_INPUT" in
   all) ARCHS=(aarch64 x86_64 universal) ;;

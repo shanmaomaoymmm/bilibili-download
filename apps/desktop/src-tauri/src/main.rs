@@ -13,6 +13,24 @@ use std::{
 use sysinfo::System;
 use tauri::{Emitter, Manager, State};
 
+// Win7 兼容版的气球提示使用 Win32 Shell_NotifyIconW；其余平台用 notification 插件。
+#[cfg(all(windows, feature = "win7-compat"))]
+use windows_sys::Win32::{
+    Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        Shell::{
+            Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
+            NIM_DELETE, NOTIFYICONDATAW,
+        },
+        WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+            HWND_MESSAGE, IDI_APPLICATION, LoadIconW, PostQuitMessage, RegisterClassW, SetTimer,
+            TranslateMessage, UnregisterClassW, MSG, WM_TIMER, WM_USER, WNDCLASSW,
+        },
+    },
+};
+
 type SharedChild = Arc<Mutex<Option<Child>>>;
 /// 解析子进程带 request_id，避免旧解析线程误等/误取消新一轮解析。
 type SharedInspectChild = Arc<Mutex<Option<(String, Child)>>>;
@@ -1705,8 +1723,7 @@ fn auth_logout() -> Result<(), String> {
 
 // ---- Win7 兼容版：在 Win10+ 上首次运行时提示改用通用版 ----
 // 仅 win7-compat feature 下生效；通用版不启用此逻辑。
-// TODO: 替换为正式发布页地址。占位值仅用于联调，正式发包前必须更新。
-const UPGRADE_DOWNLOAD_URL: &str = "https://example.com/bilibili-download/releases/latest";
+const UPGRADE_DOWNLOAD_URL: &str = "https://github.com/shanmaomaoymmm/bilibili-download/releases/";
 const UPGRADE_MARK_FILE: &str = ".win7-upgrade-notice-shown";
 
 /// 当前 Windows 构建号；非 Windows 或读取失败时返回 0（不触发提示）。
@@ -1932,6 +1949,9 @@ fn setup_portable_env() {
     if !root.join("lib").is_dir() {
         return;
     }
+    // WebKit helper 路径在打包时改写为包内相对目录 webkit/，直接从任意目录
+    // 启动 bili-desktop 时也需要先切到包根目录才能解析到这些辅助进程。
+    let _ = std::env::set_current_dir(&root);
 
     prepend_path_env("LD_LIBRARY_PATH", &root.join("lib"));
     prepend_path_env("GST_PLUGIN_PATH", &root.join("lib/gstreamer-1.0"));
@@ -1966,6 +1986,133 @@ fn use_bundled_webview2() {
     std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &dir);
 }
 
+/// Win7 兼容版：用 Shell_NotifyIconW 弹出系统托盘气球，全程静默失败。
+#[cfg(all(windows, feature = "win7-compat"))]
+#[tauri::command]
+fn notify_download_complete(
+    _app: tauri::AppHandle,
+    title: String,
+    body: String,
+) -> Result<(), String> {
+    // 托盘气球需要独立的消息循环，放到后台线程以免阻塞 Tauri 命令调度。
+    let _ = std::thread::Builder::new()
+        .name("bili-win7-balloon".into())
+        .spawn(move || unsafe {
+            show_win7_balloon(&title, &body);
+        });
+    Ok(())
+}
+
+/// Windows 通用版 / macOS / Linux：用 tauri-plugin-notification 的 toast 通知。
+#[cfg(not(all(windows, feature = "win7-compat")))]
+#[tauri::command]
+fn notify_download_complete(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    // show() 内部已异步派发；任何失败都不影响下载流程。
+    let _ = app.notification().builder().title(title).body(body).show();
+    Ok(())
+}
+
+#[cfg(all(windows, feature = "win7-compat"))]
+unsafe extern "system" fn balloon_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_TIMER && wparam == 1 {
+        PostQuitMessage(0);
+        return 0;
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+#[cfg(all(windows, feature = "win7-compat"))]
+fn write_wide(dst: &mut [u16], text: &str) {
+    if dst.is_empty() {
+        return;
+    }
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let len = units.len().min(dst.len() - 1);
+    dst[..len].copy_from_slice(&units[..len]);
+    dst[len] = 0;
+}
+
+/// 创建一次性隐藏消息窗口，挂托盘图标并发气球，几秒后自动清理。
+#[cfg(all(windows, feature = "win7-compat"))]
+unsafe fn show_win7_balloon(title: &str, body: &str) {
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let class_name = format!("BiliDlBalloon{}_{}", std::process::id(), seq);
+    let class_wide: Vec<u16> = class_name.encode_utf16().chain(std::iter::once(0)).collect();
+
+    let hinstance: HINSTANCE = GetModuleHandleW(std::ptr::null_mut());
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(balloon_wnd_proc),
+        hInstance: hinstance,
+        lpszClassName: class_wide.as_ptr(),
+        ..Default::default()
+    };
+    if RegisterClassW(&wc) == 0 {
+        return;
+    }
+
+    let hwnd: HWND = CreateWindowExW(
+        0,
+        class_wide.as_ptr(),
+        std::ptr::null(),
+        0,
+        0,
+        0,
+        0,
+        0,
+        HWND_MESSAGE,
+        std::ptr::null_mut(),
+        hinstance,
+        std::ptr::null(),
+    );
+    if hwnd == std::ptr::null_mut() {
+        UnregisterClassW(class_wide.as_ptr(), hinstance);
+        return;
+    }
+    // 兜底定时器：即使气球未被点击，几秒后也退出消息循环并移除图标。
+    if SetTimer(hwnd, 1, 6_000, None) == 0 {
+        DestroyWindow(hwnd);
+        UnregisterClassW(class_wide.as_ptr(), hinstance);
+        return;
+    }
+
+    let mut nid = NOTIFYICONDATAW::default();
+    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    nid.hWnd = hwnd;
+    nid.uID = 1;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO;
+    nid.uCallbackMessage = WM_USER + 1;
+    nid.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
+    write_wide(&mut nid.szTip, "bilibili-download");
+    write_wide(&mut nid.szInfo, body);
+    write_wide(&mut nid.szInfoTitle, title);
+    nid.dwInfoFlags = NIIF_INFO;
+    nid.Anonymous.uTimeout = 5_000;
+
+    if Shell_NotifyIconW(NIM_ADD, &nid) != 0 {
+        let mut msg = MSG::default();
+        // GetMessageW 只在收到 WM_QUIT 时返回 0；错误值 (-1) 同样退出。
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        Shell_NotifyIconW(NIM_DELETE, &nid);
+    }
+
+    DestroyWindow(hwnd);
+    UnregisterClassW(class_wide.as_ptr(), hinstance);
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     setup_portable_env();
@@ -1973,7 +2120,12 @@ fn main() {
     #[cfg(windows)]
     use_bundled_webview2();
 
-    tauri::Builder::default()
+    // Win7 兼容版只走 Win32 气球，不加载 toast 插件；其余平台注册通知插件。
+    let builder = tauri::Builder::default();
+    #[cfg(not(all(windows, feature = "win7-compat")))]
+    let builder = builder.plugin(tauri_plugin_notification::init());
+
+    builder
         .manage(AppState::default())
         // 按平台应用窗口背景材质：Win11 mica / Win10 亚克力 / macOS under-window 振动；
         // Linux 与鸿蒙不透明无材质。conf 里不再静态配 windowEffects，这里按平台动态决定。
@@ -2064,7 +2216,8 @@ fn main() {
             open_download_page,
             open_user_space,
             open_video_file,
-            show_in_folder
+            show_in_folder,
+            notify_download_complete
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
