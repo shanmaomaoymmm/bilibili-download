@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useAppState } from '../../composables/useAppState';
 import FluentIcon from '../FluentIcon.vue';
 import BvParsePanel from './BvParsePanel.vue';
@@ -14,6 +15,51 @@ function onTabChange(e: Event) {
   const id = anyEvent.detail?.id ?? anyEvent.target?.activetab?.id ?? kind.value;
   switchKind(id);
 }
+
+// Win7 兼容版专用标签样式：WebView2 109 没有 CSS Anchor Positioning，
+// Fluent 3.2.5 的选中下划线整块被 @supports 跳过。老内核改用独立的 DOM
+// 指示线（JS 量实际位置），不依赖 Fluent shadow DOM 的伪元素。
+const legacyTabs = typeof navigator !== 'undefined'
+  && (/Windows NT 6\.1/.test(navigator.userAgent)
+    || (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && !CSS.supports('anchor-name', '--a')));
+const legacyVars = {
+  // 老内核里 Fluent 用整块高亮表示选中，透明化后只保留自绘下划线。
+  '--colorCompoundBrandStroke': 'transparent',
+  '--legacy-tab-line': '#0f6cbd',
+} as any;
+const tablistRef = ref<HTMLElement | null>(null);
+const indicator = ref({ left: 0, width: 0 });
+const indicatorStyle = computed(() => ({
+  left: `${indicator.value.left}px`,
+  width: `${indicator.value.width}px`,
+}));
+
+function updateIndicator() {
+  const list = tablistRef.value;
+  if (!list) return;
+  const tabs = Array.from(list.querySelectorAll('fluent-tab')) as HTMLElement[];
+  const active = tabs.find((tab) => tab.id === kind.value)
+    ?? tabs.find((tab) => tab.getAttribute('aria-selected') === 'true');
+  if (!active) return;
+  // 左右各内缩 4px，接近 Fluent 原生指示线与内容的相对宽度。
+  indicator.value = { left: active.offsetLeft + 4, width: Math.max(0, active.offsetWidth - 8) };
+}
+
+function scheduleIndicatorUpdate() {
+  if (!legacyTabs) return;
+  void nextTick(() => requestAnimationFrame(updateIndicator));
+}
+
+watch([kind, showResult], scheduleIndicatorUpdate);
+onMounted(() => {
+  if (!legacyTabs) return;
+  scheduleIndicatorUpdate();
+  window.addEventListener('resize', updateIndicator);
+  document.fonts?.ready.then(updateIndicator);
+});
+onBeforeUnmount(() => {
+  if (legacyTabs) window.removeEventListener('resize', updateIndicator);
+});
 </script>
 
 <template>
@@ -30,14 +76,17 @@ function onTabChange(e: Event) {
       <button class="text-btn" @click="resetInspect">
         <FluentIcon name="back" :size="16" />{{ $t('返回') }}</button>
     </div>
-    <fluent-tablist v-else class="mode-tabs" :activeid="kind" @change="onTabChange">
-      <fluent-tab id="auto" @click="switchKind('auto')"><FluentIcon slot="start" name="link" :size="16" />{{ $t('自动') }}</fluent-tab>
-      <fluent-tab id="video" @click="switchKind('video')"><FluentIcon slot="start" name="film" :size="16" />{{ $t('视频') }}</fluent-tab>
-      <fluent-tab id="user" @click="switchKind('user')"><FluentIcon slot="start" name="people" :size="16" />{{ $t('UP 主') }}</fluent-tab>
-      <fluent-tab id="season" @click="switchKind('season')"><FluentIcon slot="start" name="collection" :size="16" />{{ $t('合集') }}</fluent-tab>
-      <fluent-tab id="series" @click="switchKind('series')"><FluentIcon slot="start" name="series" :size="16" />{{ $t('视频列表') }}</fluent-tab>
-      <fluent-tab id="collection" @click="switchKind('collection')"><FluentIcon slot="start" name="collection" :size="16" />{{ $t('装扮收藏集') }}</fluent-tab>
-    </fluent-tablist>
+    <div v-else class="mode-tabs-wrap" :class="{ 'legacy-tabs': legacyTabs }" :style="legacyTabs ? legacyVars : undefined">
+      <fluent-tablist ref="tablistRef" class="mode-tabs" :activeid="kind" @change="onTabChange">
+        <fluent-tab id="auto" @click="switchKind('auto')"><FluentIcon slot="start" name="link" :size="16" />{{ $t('自动') }}</fluent-tab>
+        <fluent-tab id="video" @click="switchKind('video')"><FluentIcon slot="start" name="film" :size="16" />{{ $t('视频') }}</fluent-tab>
+        <fluent-tab id="user" @click="switchKind('user')"><FluentIcon slot="start" name="people" :size="16" />{{ $t('UP 主') }}</fluent-tab>
+        <fluent-tab id="season" @click="switchKind('season')"><FluentIcon slot="start" name="collection" :size="16" />{{ $t('合集') }}</fluent-tab>
+        <fluent-tab id="series" @click="switchKind('series')"><FluentIcon slot="start" name="series" :size="16" />{{ $t('视频列表') }}</fluent-tab>
+        <fluent-tab id="collection" @click="switchKind('collection')"><FluentIcon slot="start" name="collection" :size="16" />{{ $t('装扮收藏集') }}</fluent-tab>
+      </fluent-tablist>
+      <span v-if="legacyTabs" class="legacy-tab-indicator" :style="indicatorStyle" aria-hidden="true"></span>
+    </div>
 
     <!-- 形态一（输入）↔ 形态二（结果）：Fluent 2 淡入 + 轻微上移切换。
          mode="out-in" 让旧视图先退出，避免两个 flex:1 视图重叠抖动；
@@ -54,9 +103,12 @@ function onTabChange(e: Event) {
 </template>
 
 <style scoped lang="scss">
+.mode-tabs-wrap {
+  position: relative;
+  margin-bottom: 12px;
+}
 .mode-tabs {
   display: block;
-  margin-bottom: 12px;
 
   // 选中下划线的左右内缩：默认等于 tab 的左右 padding（正好贴住内容），
   // 这里减去 8px，让下划线比内容（图标 + 文字）左右各宽出 8px。
@@ -66,20 +118,19 @@ function onTabChange(e: Event) {
   fluent-tab {
     min-width: 0;
   }
+}
 
-  // WebView2 109（winlegacy 包）不支持 CSS Anchor Positioning，Fluent 3.2.5
-  // 把下划线整块写在 `@supports (anchor-name: --a)` 内，老内核只会显示整块高亮。
-  // 用外层 !important 覆盖 tab shadow DOM 里的 :host([aria-selected])::after，
-  // 把高亮改画成底部指示线；新内核走 Fluent 原生动画，不受这里影响。
-  @supports not ((anchor-name: --a) and (text-size-adjust: auto)) {
-    fluent-tab[aria-selected='true']::after {
-      inset: auto var(--tabIndicatorInsetInline) 0 !important;
-      height: var(--strokeWidthThicker, 2px) !important;
-      margin: 0 !important;
-      background-color: var(--colorCompoundBrandStroke, #0f6cbd) !important;
-      pointer-events: none;
-    }
-  }
+// Win7 / WebView2 109 专用：Fluent 原生指示线缺失，用独立 DOM 元素画底线。
+.legacy-tab-indicator {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--legacy-tab-line, #0f6cbd);
+  pointer-events: none;
+  z-index: 3;
+  transition: left 140ms var(--curveDecelerateMid, ease), width 140ms var(--curveDecelerateMid, ease);
 }
 .back-bar {
   margin-bottom: 16px;

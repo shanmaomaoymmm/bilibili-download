@@ -38,18 +38,20 @@ export function setWindowConfig(mode, log = () => {}) {
   const preset = PRESETS[mode];
   if (!preset) throw new Error(`未知窗口配置预设: ${mode}`);
   const raw = readFileSync(WINDOW_CONFIG_PATH, 'utf8');
-  const conf = JSON.parse(raw);
+  let next = raw;
   let changed = 0;
-  for (const win of conf.app?.windows ?? []) {
-    for (const [key, value] of Object.entries(preset)) {
-      if (win[key] !== value) {
-        win[key] = value;
-        changed += 1;
-      }
-    }
+  // 只替换字段值，不重新序列化整个 JSON：避免每次打包都把
+  // `"security": { "csp": null }` 等紧凑写法重排，留下无关 diff。
+  for (const [key, value] of Object.entries(preset)) {
+    const re = new RegExp(`("${key}"\\s*:\\s*)(true|false)`, 'g');
+    next = next.replace(re, (match, prefix, current) => {
+      if (current === String(value)) return match;
+      changed += 1;
+      return `${prefix}${value}`;
+    });
   }
   if (changed === 0) return false;
-  writeFileSync(WINDOW_CONFIG_PATH, `${JSON.stringify(conf, null, 2)}\n`);
+  writeFileSync(WINDOW_CONFIG_PATH, next);
   log(`[window-config] 已切换 ${changed} 处窗口配置（${mode === 'native' ? '系统原生装饰 + 不透明' : '自绘窗口 + 透明材质'}）`);
   return true;
 }

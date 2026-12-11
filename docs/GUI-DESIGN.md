@@ -326,7 +326,7 @@ pnpm package                          # 发布包：安装版 exe + 绿色版 zi
 - `tauri dev` 的 `beforeDevCommand` 已串入 `cargo build -p bili-cli && pnpm dev`，每次启动都会重编 Rust CLI；纯前端 `pnpm --filter @bili/desktop dev` 不会重编。
 - `pnpm package`（`scripts/package.mjs`）先编译 Rust CLI 与桌面前端，再把 `target/release/bili-dl`、桌面前端 `web/`、`bili-dl.json` 标记、CLI 使用说明放入独立运行时目录。Tauri NSIS 通过临时 config 的 `bundle.resources` 把该目录放到安装目录根，因此 GUI 的 `project_root()` 与 Rust CLI 的根定位在脱离仓库后仍指向同一目录。
 - 绕过 `tauri build` 直接 `cargo build` GUI 时，必须带 `--features custom-protocol`（`tauri build` 会自动开启）。否则生成的仍是开发版，运行后访问 devUrl `http://localhost:1420`，表现为「Could not connect to localhost: Connection refused」（Linux/WebKit）或 WebView2 的「无法访问此页面」。`package:windows:portable`、Win7 兼容版与 `scripts/package-linux.mjs` 的便携版构建都已内置该参数。
-- Win7 兼容版（WebView2 109）没有 CSS Anchor Positioning：Fluent UI 3.2.5 把 tab 选中下划线整块放在 `@supports (anchor-name: --a)` 内，老内核只会显示整块高亮。`DownloadPage.vue` 用 `@supports not (...)` 给老内核补了底线回退，修改 Fluent 版本或 tab 样式时需同时检查这段回退。
+- Win7 兼容版（WebView2 109）没有 CSS Anchor Positioning：Fluent UI 3.2.5 把 tab 选中下划线整块放在 `@supports (anchor-name: --a)` 内，老内核只会显示整块高亮，用 CSS 覆盖 shadow DOM 伪元素不可靠。`DownloadPage.vue` 对 Win7 UA / 不支持 anchor 的内核启用专用样式：量取选中 tab 的实际位置，用独立 DOM 元素画底线，并把 Fluent 的整块高亮透明化；新内核仍走 Fluent 原生指示线。修改 Fluent 版本或 tab 结构时需同步检查这段逻辑。
 - 部分环境的 bash `PATH` 里没有 `cargo`，可用 `~/.cargo/bin/cargo.exe`（Windows）。
 - `pnpm install` 若报 `ERR_PNPM_IGNORED_BUILDS`，说明本地 pnpm 版本低于仓库锁定的 `packageManager`，升级即可；仓库已通过 `allowBuilds` 放行 esbuild。
 - 曾出现过 cargo 残留进程导致的构建锁冲突，确认无残留 `cargo` / `rustc` 进程后重试即可。
