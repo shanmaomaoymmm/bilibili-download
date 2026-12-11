@@ -41,13 +41,29 @@ function updateIndicator() {
   const active = tabs.find((tab) => tab.id === kind.value)
     ?? tabs.find((tab) => tab.getAttribute('aria-selected') === 'true');
   if (!active) return;
-  // 左右各内缩 4px，接近 Fluent 原生指示线与内容的相对宽度。
-  indicator.value = { left: active.offsetLeft + 4, width: Math.max(0, active.offsetWidth - 8) };
+  // 与 Fluent 原生 --tabIndicatorInsetInline 一致：左右各内缩 2px。
+  indicator.value = { left: active.offsetLeft + 2, width: Math.max(0, active.offsetWidth - 4) };
+}
+
+let tabObserver: ResizeObserver | null = null;
+function observeTabs() {
+  if (!legacyTabs || typeof ResizeObserver === 'undefined') return;
+  tabObserver?.disconnect();
+  const list = tablistRef.value;
+  if (!list) return;
+  // 首次打开时 Fluent 自定义元素 upgrade / 字体加载会改变标签尺寸，
+  // 仅靠 onMounted 的一次测量会偏短。监听尺寸变化，稳定后再画底线。
+  tabObserver = new ResizeObserver(() => updateIndicator());
+  tabObserver.observe(list);
+  for (const tab of Array.from(list.querySelectorAll('fluent-tab'))) tabObserver.observe(tab);
 }
 
 function scheduleIndicatorUpdate() {
   if (!legacyTabs) return;
-  void nextTick(() => requestAnimationFrame(updateIndicator));
+  void nextTick(() => requestAnimationFrame(() => {
+    updateIndicator();
+    observeTabs();
+  }));
 }
 
 watch([kind, showResult], scheduleIndicatorUpdate);
@@ -55,9 +71,13 @@ onMounted(() => {
   if (!legacyTabs) return;
   scheduleIndicatorUpdate();
   window.addEventListener('resize', updateIndicator);
-  document.fonts?.ready.then(updateIndicator);
+  document.fonts?.ready.then(() => {
+    updateIndicator();
+    observeTabs();
+  });
 });
 onBeforeUnmount(() => {
+  tabObserver?.disconnect();
   if (legacyTabs) window.removeEventListener('resize', updateIndicator);
 });
 </script>
