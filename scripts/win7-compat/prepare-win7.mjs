@@ -1,11 +1,11 @@
 /**
- * 准备 Win7 兼容版构建依赖（可重复执行）：
- *   1. 复制 Rust CLI release 产物到 .deps-cache/pe-check 并做 PE 导入改写
+ * 准备 Windows 兼容版（winlegacy）构建依赖（可重复执行）：
+ *   1. 复制 Rust CLI release 产物到 .deps-cache 对应架构目录并做 PE 导入改写
  *   2. 调用 build-shim.bat 编译 bili_compat.dll 与 diag-launch.exe（同一 vcvars 环境）
- *   3. 下载并校验 Win7 最后一个可用的 WebView2 109 x64 固定运行时 CAB
+ *   3. 下载并校验 Win7 最后一个可用的 WebView2 109 固定运行时 CAB
  *
- * 前置：先执行 `pnpm run build:cli:win-x64` 产出 CLI。
- * 用法：pnpm run win7:deps
+ * 前置：先执行 `pnpm run build:cli:win-x64` / `build:cli:win-x86` 产出 CLI。
+ * 用法：pnpm run win7:deps -- --arch=x64|x86
  *
  * 产物供 build-win7-gui.mjs / build-win7-test.mjs 使用。
  */
@@ -15,19 +15,23 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
+import { ROOT, CACHE, WV2_109, resolveArch, winlegacyPaths } from './config.mjs';
+
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(SCRIPT_DIR, '..', '..');
-const CACHE = path.join(ROOT, '.deps-cache');
-const PATCH_DIR = path.join(CACHE, 'pe-check');
-const CLI_SRC = path.join(ROOT, 'target', 'x86_64-pc-windows-msvc', 'release', 'bili-dl.exe');
+const ARCH = resolveArch();
+const P = winlegacyPaths(ARCH);
+const PATCH_DIR = P.patchDir;
+const CLI_SRC = path.join(ROOT, 'target', P.triple, 'release', 'bili-dl.exe');
 const CLI_DST = path.join(PATCH_DIR, 'bili-dl.exe');
 const PATCH_PY = path.join(SCRIPT_DIR, 'patch_pe.py');
 const SHIM_BAT = path.join(SCRIPT_DIR, 'build-shim.bat');
-const CAB = path.join(CACHE, 'webview2-x64-109.cab');
-const CAB_URL = 'https://github.com/westinyang/WebView2RuntimeArchive/releases/download/109.0.1518.78/Microsoft.WebView2.FixedVersionRuntime.109.0.1518.78.x64.cab';
-const CAB_SHA256 = '7622281cf83de1a35e3a471f432f7a897d65f0a7d3975df08512b7b253dd45c7';
+const CAB = P.cab;
+const WV2_UNPACK = P.wv2Unpack;
+const WV2 = WV2_109[ARCH];
+const CAB_URL = WV2.url;
+const CAB_SHA256 = WV2.sha256;
 
-function log(m) { process.stdout.write(`[win7-deps] ${m}\n`); }
+function log(m) { process.stdout.write(`[winlegacy-deps:${ARCH}] ${m}\n`); }
 function run(cmd, args, opts = {}) {
   log(`执行: ${cmd} ${args.join(' ')}`);
   const r = spawnSync(cmd, args, { cwd: opts.cwd ?? ROOT, stdio: 'inherit', shell: opts.shell ?? false });
@@ -97,8 +101,8 @@ function msvcEnv(arch) {
 
 function prepareNative() {
   requireFile(SHIM_BAT, 'shim 编译脚本');
-  const env = { ...process.env, ...msvcEnv('x64') };
-  const r = spawnSync('cmd.exe', ['/c', SHIM_BAT, PATCH_DIR, 'x64'], {
+  const env = { ...process.env, ...msvcEnv(ARCH) };
+  const r = spawnSync('cmd.exe', ['/c', SHIM_BAT, PATCH_DIR, ARCH], {
     cwd: ROOT, stdio: 'inherit', shell: false, env,
   });
   if (r.error) throw r.error;
@@ -117,7 +121,17 @@ function prepareWebview2() {
     rmSync(CAB, { force: true });
   }
   mkdirSync(CACHE, { recursive: true });
-  run('curl', ['-fL', '--retry', '5', '--retry-delay', '3', '-C', '-', CAB_URL, '-o', CAB]);
+  try {
+    run('curl', ['-fL', '--retry', '3', '--retry-delay', '3', CAB_URL, '-o', CAB]);
+  } catch {
+    // GitHub release 直链偶发 502；改走 API 资产接口（同一文件，已验证可用）。
+    log('release 直链下载失败，改用 GitHub API 资产接口重试');
+    rmSync(CAB, { force: true });
+    run('curl', ['-fL', '--retry', '5', '--retry-delay', '3', '-H',
+      'Accept: application/octet-stream',
+      `https://api.github.com/repos/westinyang/WebView2RuntimeArchive/releases/assets/${WV2.assetId}`,
+      '-o', CAB]);
+  }
   const actual = sha256(CAB);
   if (actual !== CAB_SHA256) throw new Error(`WebView2 109 CAB SHA256 不匹配: ${actual}`);
   log('WebView2 109 CAB 下载并校验通过');
@@ -127,7 +141,7 @@ function main() {
   prepareCli();
   prepareNative();
   prepareWebview2();
-  log('Win7 构建依赖准备完成，可继续执行 win7:gui 与 win7:pack');
+  log(`winlegacy ${ARCH} 构建依赖准备完成，可继续执行 win7:gui 与 win7:pack`);
 }
 
 try { main(); } catch (e) { log(`失败: ${e.message}`); process.exitCode = 1; }

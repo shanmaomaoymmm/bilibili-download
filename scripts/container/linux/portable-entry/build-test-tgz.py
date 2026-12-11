@@ -6,8 +6,7 @@
 
 做的事：
 - 把正式包里的 bili-desktop / bili-dl ELF 改名为 *.bin
-- 去掉旧的 run-portable.sh 入口
-- 放入 portable-entry/ 里的新入口脚本、桌面快捷方式脚本、TEST-README 与应用图标
+- 放入 portable-entry/ 里的入口脚本、桌面快捷方式脚本、TEST-README 与应用图标
 - 覆盖 releases/ 下的 test 包并同步 SHA256SUMS
 """
 import copy
@@ -96,9 +95,6 @@ def main():
                 out = rename_member(m, f'{PKG_ROOT}/bili-desktop.bin')
             elif name == f'{PKG_ROOT}/bili-dl':
                 out = rename_member(m, f'{PKG_ROOT}/bili-dl.bin')
-            elif name == f'{PKG_ROOT}/run-portable.sh':
-                # 旧入口不再保留
-                continue
             elif name != m.name:
                 out = rename_member(m, name)
 

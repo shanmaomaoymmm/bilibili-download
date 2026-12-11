@@ -135,6 +135,8 @@ print("FRONTEND=" + q(os.path.normpath(os.path.join(
 PY
 )"
 [ -n "$APP_NAME" ] && [ -n "$IDENTIFIER" ] && [ -n "$FRONTEND" ] || die "无法解析 tauri.conf.json"
+# .app 目录名统一为 bilidler（无空格），Info.plist 的 CFBundleName 仍用显示名。
+BUNDLE_NAME="bilidler"
 
 # 配置自愈：Win7 兼容构建若中断会残留透明=false，编译期嵌入后会让
 # macOS vibrancy 静默失效。打包前强制把主窗口透明配置恢复为 true（幂等）。
@@ -315,7 +317,7 @@ PY
 
 assemble_app() {
   local arch="$1" triple="$2"
-  local app="$WORK/$arch/$APP_NAME.app"
+  local app="$WORK/$arch/$BUNDLE_NAME.app"
   rm -rf "$WORK/$arch"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/web"
   cp "$ROOT/target/$triple/release/$GUI_BIN" "$app/Contents/MacOS/$GUI_BIN"
@@ -355,7 +357,7 @@ STAGE="E"
 U_APP=""
 if printf '%s\n' "${ARCHS[@]}" | grep -qx universal; then
   [ -n "$A_APP" ] && [ -n "$X_APP" ] || die "universal 需要同时产出 aarch64 与 x86_64"
-  U_APP="$WORK/universal/$APP_NAME.app"
+  U_APP="$WORK/universal/$BUNDLE_NAME.app"
   rm -rf "$WORK/universal"
   mkdir -p "$WORK/universal"
   cp -R "$A_APP" "$U_APP"
@@ -481,7 +483,7 @@ make_dmg() {
       # .dmg 后缀的 $out 前缀，让 Zapp 直接产出最终目标文件，跳过 mv。
       local zapp_out="${out%.dmg}"
       rm -f "$out"
-      if ! zapp dmg --no-config --app "$app" --title "$APP_NAME" --icon "$ICON_SRC" \
+      if ! zapp dmg --no-config --app "$app" --title "$BUNDLE_NAME" --icon "$ICON_SRC" \
            --out "$zapp_out" --no-sign --no-notarize; then
         log "Zapp 失败，尝试下一档"
         return 1
@@ -493,7 +495,7 @@ make_dmg() {
     iso)
       [ "$HAVE_ISO" -eq 1 ] || return 1
       local iso="$WORK/${label}.iso"
-      genisoimage -no-cache-inodes -D -l -probe -V "$APP_NAME" -no-pad -r \
+      genisoimage -no-cache-inodes -D -l -probe -V "$BUNDLE_NAME" -no-pad -r \
         -dir-mode 0755 -apple -o "$iso" "$stage/" || return 1
       dmg "$iso" "$tmp" || return 1
       verified_koly "$tmp" || { log "koly trailer 校验失败，降级为 .app.zip"; return 1; }
@@ -620,7 +622,7 @@ cat > "$OUT_DIR/INSTALL-macOS.txt" <<EOF
 2) zip：下载对应芯片的 .app.zip，解压后把 App 拖进「应用程序」。
    （zip 保留了符号链接与已签名的 bundle 结构；不要用「归档实用工具」以外的工具重打包。）
 首次打开请右键 App →「打开」→「仍要打开」；
-或在终端执行：xattr -cr /Applications/$APP_NAME.app
+或在终端执行：xattr -cr /Applications/$BUNDLE_NAME.app
 提示「无法验证开发者」属正常现象——本应用未做 Apple 公证，不需要 Apple ID。
 数据目录：~/Library/Application Support/$IDENTIFIER
 EOF

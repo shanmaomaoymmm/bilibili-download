@@ -5,7 +5,7 @@
  * 生命周期相关的事件监听由 App.vue 调用 init() / dispose() 驱动。
  */
 import { computed, ref, watch } from 'vue';
-import { appWindow, invoke, IS_WEB, OS_PLATFORM, listen, type UnlistenFn } from '../bridge';
+import { appWindow, invoke, IS_HARMONY, IS_WEB, OS_PLATFORM, listen, type UnlistenFn } from '../bridge';
 import { applyAccentVars, applyFluentTheme, resolveAccent } from '../fluent';
 import {
   localePreference,
@@ -123,6 +123,8 @@ function applyLocalAppearance(value: LocalAppearance) {
 if (IS_WEB) applyLocalAppearance(readLocalAppearance());
 
 const maximized = ref(false);
+/** 是否由窗口管理器绘制原生装饰：Linux/鸿蒙/Win7 兼容版隐藏应用自绘标题栏。 */
+const nativeDecorations = ref(OS_PLATFORM === 'linux' || IS_HARMONY);
 const target = ref('');
 const kind = ref<DownloadKind>('auto');
 const quality = ref('auto');
@@ -2103,6 +2105,11 @@ async function init() {
     } catch {
       supportsAccent.value = OS_PLATFORM === 'windows' || OS_PLATFORM === 'macos';
     }
+    try {
+      nativeDecorations.value = await invoke<boolean>('use_native_decorations');
+    } catch {
+      // 旧版 CLI/Web 服务没有该命令，保留按平台推断的默认值。
+    }
   }
   await Promise.all([
     loadHistory(), loadQueue(), refreshLoginState(), refreshMaxCache(),
@@ -2174,7 +2181,7 @@ function dispose() {
 const state = {
   // 状态
   nav, dark, themeMode, accentMode, customAccent, recentAccents, effectiveAccent,
-  systemAccent, supportsAccent, maximized, target, kind, quality, concurrency, cacheMB, maxCacheMB,
+  systemAccent, supportsAccent, maximized, nativeDecorations, target, kind, quality, concurrency, cacheMB, maxCacheMB,
   force, allPages, downloadDir, namingTemplate, multiPageDirTemplate, collectionDirTemplate,
   running, logs, toast, activeRunId, configRaw, guiConfigRaw, localePreference,
   webRemote, webRemotePort, webRemoteUsername, webRemotePassword, webRemotePasswordConfirm, webRemoteHasPassword,

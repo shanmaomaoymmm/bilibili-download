@@ -9,3 +9,6 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - '@fluentui/web-components@3.2.5'
 virtualStoreDirMaxLength: 120
+# 打包脚本只是 node/bash/cargo 包装，跳过每次执行脚本前的依赖校验/安装。
+# 依赖变更后仍请显式执行 pnpm install --frozen-lockfile。
+verifyDepsBeforeRun: false

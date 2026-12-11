@@ -51,7 +51,13 @@ export PATH="$CARGO_WRAP:$PATH"
 echo "[entrypoint] 架构: $ARCH，包类型: ${TYPES[*]}，离线安装前端依赖"
 # 显式指定镜像内 store：/work 是挂载卷，跨文件系统无法硬链接，
 # 不指定的话 pnpm 会改用 /work/node_modules/.pnpm-store 导致离线缓存未命中。
-pnpm install --offline --frozen-lockfile --store-dir /root/.local/share/pnpm/store
+# 镜像预热时锁定的依赖版本可能落后于仓库（例如 api 从 2.12 升到 2.13），
+# 离线缺 tarball 时回退在线安装；--network none 下会快速失败并提示原因。
+if ! pnpm install --offline --frozen-lockfile --store-dir /root/.local/share/pnpm/store; then
+  echo "[entrypoint] 离线依赖不完整，回退在线安装（需要 --network host）"
+  unset PNPM_CONFIG_OFFLINE
+  pnpm install --frozen-lockfile --store-dir /root/.local/share/pnpm/store
+fi
 
 # tar.gz 自包含依赖收集需要 patchelf。镜像未预置时仅在显式放行 apt 的联网构建中补装。
 if ! command -v patchelf >/dev/null 2>&1; then
@@ -92,6 +98,10 @@ case "$ARCH" in
     if has_type rpm; then
       bash scripts/build-loong-rpm.sh
     fi
+    ;;
+  arm64-hw)
+    # 麒麟 Kirin 专用便携包：仅 tar.gz，由 package-linux.mjs 内置 Mesa 25 + shim。
+    node scripts/package-linux.mjs arm64-hw tgz
     ;;
   *)
     args=()

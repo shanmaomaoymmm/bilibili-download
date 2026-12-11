@@ -7,6 +7,13 @@ import ListResultView from './ListResultView.vue';
 import CollectionResultView from './CollectionResultView.vue';
 
 const { kind, inspectResult, showResult, switchKind, resetInspect } = useAppState();
+
+/** 兼容 WebView2 109：change 事件的 detail/target 形态不一致，点击时直接按 id 切换。 */
+function onTabChange(e: Event) {
+  const anyEvent = e as any;
+  const id = anyEvent.detail?.id ?? anyEvent.target?.activetab?.id ?? kind.value;
+  switchKind(id);
+}
 </script>
 
 <template>
@@ -23,13 +30,13 @@ const { kind, inspectResult, showResult, switchKind, resetInspect } = useAppStat
       <button class="text-btn" @click="resetInspect">
         <FluentIcon name="back" :size="16" />{{ $t('返回') }}</button>
     </div>
-    <fluent-tablist v-else class="mode-tabs" :activeid="kind" @change="switchKind(($event.target as any).activetab?.id ?? kind)">
-      <fluent-tab id="auto"><FluentIcon slot="start" name="link" :size="16" />{{ $t('自动') }}</fluent-tab>
-      <fluent-tab id="video"><FluentIcon slot="start" name="film" :size="16" />{{ $t('视频') }}</fluent-tab>
-      <fluent-tab id="user"><FluentIcon slot="start" name="people" :size="16" />{{ $t('UP 主') }}</fluent-tab>
-      <fluent-tab id="season"><FluentIcon slot="start" name="collection" :size="16" />{{ $t('合集') }}</fluent-tab>
-      <fluent-tab id="series"><FluentIcon slot="start" name="series" :size="16" />{{ $t('视频列表') }}</fluent-tab>
-      <fluent-tab id="collection"><FluentIcon slot="start" name="collection" :size="16" />{{ $t('装扮收藏集') }}</fluent-tab>
+    <fluent-tablist v-else class="mode-tabs" :activeid="kind" @change="onTabChange">
+      <fluent-tab id="auto" @click="switchKind('auto')"><FluentIcon slot="start" name="link" :size="16" />{{ $t('自动') }}</fluent-tab>
+      <fluent-tab id="video" @click="switchKind('video')"><FluentIcon slot="start" name="film" :size="16" />{{ $t('视频') }}</fluent-tab>
+      <fluent-tab id="user" @click="switchKind('user')"><FluentIcon slot="start" name="people" :size="16" />{{ $t('UP 主') }}</fluent-tab>
+      <fluent-tab id="season" @click="switchKind('season')"><FluentIcon slot="start" name="collection" :size="16" />{{ $t('合集') }}</fluent-tab>
+      <fluent-tab id="series" @click="switchKind('series')"><FluentIcon slot="start" name="series" :size="16" />{{ $t('视频列表') }}</fluent-tab>
+      <fluent-tab id="collection" @click="switchKind('collection')"><FluentIcon slot="start" name="collection" :size="16" />{{ $t('装扮收藏集') }}</fluent-tab>
     </fluent-tablist>
 
     <!-- 形态一（输入）↔ 形态二（结果）：Fluent 2 淡入 + 轻微上移切换。

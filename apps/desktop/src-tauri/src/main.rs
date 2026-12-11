@@ -164,15 +164,17 @@ fn project_root() -> Option<PathBuf> {
     if let Ok(cwd) = std::env::current_dir() {
         starts.push(cwd);
     }
-    // Linux deb/rpm 安装版：GUI 在 /usr/bin，CLI 与 bili-dl.json 被 Tauri bundler
-    // 放到 /usr/lib/<productName>/。按 productName 推导该资源目录作为兜底，
-    // 否则 project_root() 找不到标记，GUI 所有命令都会报「找不到项目根目录」。
+    // Linux deb/rpm 安装版：GUI 在 /usr/bin，CLI 与 bili-dl.json 位于
+    // /usr/lib/bilidler/。打包脚本会把 Tauri 默认生成的带空格目录改名为 bilidler；
+    // 同时保留旧目录兜底，避免覆盖升级前安装的版本失联。
     #[cfg(target_os = "linux")]
     if let Ok(exe) = std::env::current_exe() {
         if let Some(bin_dir) = exe.parent() {
             if let Some(prefix) = bin_dir.parent() {
-                // 与 tauri.conf.json 的 productName 保持一致。
-                starts.push(prefix.join("lib").join("Bilibili Downloader"));
+                let lib = prefix.join("lib");
+                starts.push(lib.join("bilidler"));
+                // 旧版 tauri.conf.json productName 推导出的目录，供升级前兼容。
+                starts.push(lib.join("Bilibili Downloader"));
             }
         }
     }
@@ -650,7 +652,7 @@ fn is_windows_11() -> bool {
 /// 这里先关掉 tao 模拟出来的边框（Tauri 的 undecorated resize ring 仍可拖拽缩放），
 /// 再用 DWM extended frame 单独把原生阴影加回来：延伸量藏在 WebView2 下方，不可见。
 /// Win11 与其余平台完全不变；必须在 setup 中、窗口首次绘制前调用。
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "win7-compat")))]
 fn fix_win10_window_frame(win: &tauri::WebviewWindow) {
     if is_windows_11() {
         return;
@@ -735,6 +737,13 @@ fn system_theme_dark() -> Option<bool> {
     {
         None
     }
+}
+
+/// 是否由窗口管理器绘制原生装饰（标题栏/边框/阴影/缩放热区）。
+/// Linux、Win7 兼容版交给系统；通用 Windows 与 macOS 继续自绘窗口。
+#[tauri::command]
+fn use_native_decorations() -> bool {
+    cfg!(target_os = "linux") || cfg!(all(windows, feature = "win7-compat"))
 }
 
 /// 按平台应用窗口背景材质（幂等，主题切换时前端会重调）：
@@ -2031,15 +2040,20 @@ unsafe extern "system" fn balloon_wnd_proc(
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+/// 写入 NOTIFYICONDATAW 的宽字符串字段。
+/// 该结构体在 windows-sys 中是 packed（1 字节对齐），x86 下直接对字段取 `&mut`
+/// 会触发 E0793（未对齐引用）。这里用 `addr_of_mut!` + `write_unaligned` 逐元素写。
 #[cfg(all(windows, feature = "win7-compat"))]
-fn write_wide(dst: &mut [u16], text: &str) {
-    if dst.is_empty() {
+unsafe fn write_wide(dst: *mut u16, cap: usize, text: &str) {
+    if cap == 0 {
         return;
     }
     let units: Vec<u16> = text.encode_utf16().collect();
-    let len = units.len().min(dst.len() - 1);
-    dst[..len].copy_from_slice(&units[..len]);
-    dst[len] = 0;
+    let len = units.len().min(cap - 1);
+    for (i, unit) in units[..len].iter().enumerate() {
+        std::ptr::write_unaligned(dst.add(i), *unit);
+    }
+    std::ptr::write_unaligned(dst.add(len), 0);
 }
 
 /// 创建一次性隐藏消息窗口，挂托盘图标并发气球，几秒后自动清理。
@@ -2093,9 +2107,9 @@ unsafe fn show_win7_balloon(title: &str, body: &str) {
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO;
     nid.uCallbackMessage = WM_USER + 1;
     nid.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
-    write_wide(&mut nid.szTip, "bilibili-download");
-    write_wide(&mut nid.szInfo, body);
-    write_wide(&mut nid.szInfoTitle, title);
+    write_wide(std::ptr::addr_of_mut!(nid.szTip).cast(), 128, "bilibili-download");
+    write_wide(std::ptr::addr_of_mut!(nid.szInfo).cast(), 256, body);
+    write_wide(std::ptr::addr_of_mut!(nid.szInfoTitle).cast(), 64, title);
     nid.dwInfoFlags = NIIF_INFO;
     nid.Anonymous.uTimeout = 5_000;
 
@@ -2130,6 +2144,14 @@ fn main() {
         // 按平台应用窗口背景材质：Win11 mica / Win10 亚克力 / macOS under-window 振动；
         // Linux 与鸿蒙不透明无材质。conf 里不再静态配 windowEffects，这里按平台动态决定。
         .setup(|app| {
+            // Linux / Win7 兼容版：去掉应用自绘窗口装饰，标题栏、边框、阴影和缩放
+            // 热区全部交给窗口管理器；前端同步隐藏自绘标题栏。
+            #[cfg(any(target_os = "linux", all(windows, feature = "win7-compat")))]
+            {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_decorations(true);
+                }
+            }
             #[cfg(target_os = "macos")]
             {
                 // UnderWindowBackground：桌面壁纸透出的模糊底，等效 Win11 mica；
@@ -2147,7 +2169,9 @@ fn main() {
                     }
                 }
             }
-            #[cfg(windows)]
+            // Win7 兼容版不做任何窗口自绘：不碰 DWM extended frame、不铺亚克力，
+            // 窗口边框/阴影完全交给 Windows 桌面环境，避免兼容版上输入焦点异常。
+            #[cfg(all(windows, not(feature = "win7-compat")))]
             {
                 if let Some(win) = app.get_webview_window("main") {
                     // 先去掉 Win10 的模拟边框，再铺亚克力背景；顺序反了会重新画出灰边。
@@ -2182,6 +2206,7 @@ fn main() {
             cache_cover,
             system_accent_color,
             system_theme_dark,
+            use_native_decorations,
             supports_system_accent,
             apply_window_material,
             cli_path,

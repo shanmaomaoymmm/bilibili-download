@@ -41,7 +41,7 @@ ${StrLoc}
 !define MANUFACTURER "{{manufacturer}}"
 !define PRODUCTNAME "{{product_name}}"
 ; 安装目录名不能带空格（避免命令行/脚本路径加引号的麻烦），但显示名仍用 PRODUCTNAME。
-!define INSTALL_DIR_NAME "BilibiliDownloader"
+!define INSTALL_DIR_NAME "bilidler"
 !define VERSION "{{version}}"
 !define VERSIONWITHBUILD "{{version_with_build}}"
 !define HOMEPAGE "{{homepage}}"

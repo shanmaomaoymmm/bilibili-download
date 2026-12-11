@@ -26,6 +26,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -34,6 +35,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { currentArch, parseSelection, preferredType } from './lib/package-selection.mjs';
+import { setWindowConfig, WINDOW_CONFIG_PATH } from './lib/ensure-window-config.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -45,6 +47,24 @@ const DEPS_CACHE = path.join(ROOT, '.deps-cache');
 const FFMPEG_SRC = process.env.BILI_FFMPEG_SRC || '/opt/ffmpeg-src';
 const CLI_NAME = 'bili-dl';
 const GUI_NAME = 'bili-desktop';
+const PORTABLE_TOP = 'bilidler';
+// 产物文件名用目标系统的 Debian 平台架构名，和 dpkg/rpm 的 Architecture 字段一致：
+//   x64 -> amd64、loongarch64 -> loong64，其余（i386/arm64/armhf/riscv64）同名。
+// 内部架构标识（CLI --arch / Docker 镜像 / Rust triple）保持不变，仅文件名做映射。
+const ARTIFACT_ARCH = {
+  x64: 'amd64',
+  i386: 'i386',
+  arm64: 'arm64',
+  armhf: 'armhf',
+  riscv64: 'riscv64',
+  loongarch64: 'loong64',
+  'arm64-hw': 'arm64-hw',
+};
+function artifactArch(arch) {
+  return ARTIFACT_ARCH[arch] ?? arch;
+}
+const PORTABLE_ENTRY = path.join(ROOT, 'scripts', 'container', 'linux', 'portable-entry');
+const RENAME_SCRIPT = path.join(ROOT, 'scripts', 'container', 'linux', 'rename-package-libdir.sh');
 const DOC_NAME = 'CLI-USAGE.md';
 
 /** 架构名 → Rust triple / Debian multiarch / 交叉工具。 */
@@ -63,6 +83,15 @@ const ARCH_CONFIG = {
     triple: 'aarch64-unknown-linux-gnu',
     pkgConfigDir: '/usr/lib/aarch64-linux-gnu/pkgconfig',
     cc: 'aarch64-linux-gnu-gcc', cxx: 'aarch64-linux-gnu-g++',
+  },
+  // 麒麟 Kirin (aarch64) 专用：与 arm64 共用工具链，额外内置 Mesa 25 + mesa shim。
+  // 仅打 tar.gz，由 collect-kylin-mesa.sh 注入图形栈修复。
+  'arm64-hw': {
+    triple: 'aarch64-unknown-linux-gnu',
+    pkgConfigDir: '/usr/lib/aarch64-linux-gnu/pkgconfig',
+    cc: 'aarch64-linux-gnu-gcc', cxx: 'aarch64-linux-gnu-g++',
+    kylinMesa: true,
+    onlyTgz: true,
   },
   armhf: {
     triple: 'armv7-unknown-linux-gnueabihf',
@@ -233,7 +262,8 @@ function guiSourceMtime() {
 }
 
 function buildTgz(stage, runtime, cfg, arch) {
-  const portable = path.join(stage, `bili-dl_${VERSION}_linux_${arch}`);
+  // 顶层目录固定为 bilidler（不带版本号/空格），便于覆盖升级与快捷方式复用。
+  const portable = path.join(stage, PORTABLE_TOP);
   cpSync(runtime, portable, { recursive: true, dereference: true });
   const guiSrc = path.join(ROOT, 'target', cfg.triple, 'release', GUI_NAME);
   // 纯 --type tgz 不会触发 tauri build；若缓存二进制早于 Rust 源码（例如刚改过
@@ -242,18 +272,23 @@ function buildTgz(stage, runtime, cfg, arch) {
   if (!existsSync(guiSrc) || stale) {
     // 用带 flite 链接参数的 crossEnv，确保 webkit 依赖链的间接符号能解析。
     log(`${stale ? 'GUI 二进制已过期，重新' : 'GUI 未构建，'}cargo 构建: ${cfg.triple}`);
-    run('cargo', ['build', '-p', 'bili-desktop', '--release', '--target', cfg.triple],
-      { env: crossEnv(cfg) });
+    // 必须带 custom-protocol：tauri build 会自动启用，但这里直接 cargo build 不会。
+    // 缺这个 feature 时 generate_context! 走 dev 分支，二进制会去连
+    // http://localhost:1420，发布包里表现为「Could not connect to localhost」。
+    run('cargo', ['build', '-p', 'bili-desktop', '--release', '--target', cfg.triple,
+      '--features', 'custom-protocol'], { env: crossEnv(cfg) });
   }
   if (!existsSync(guiSrc)) throw new Error(`找不到 GUI 可执行文件: ${guiSrc}`);
   copyFileSync(guiSrc, path.join(portable, GUI_NAME));
   chmodSync(path.join(portable, GUI_NAME), 0o755);
 
   // 仅 tar.gz 走自包含路线：内置裁剪版 FFmpeg（构建镜像预置源码，产物按架构缓存）。
-  const ffmpegOut = path.join(DEPS_CACHE, `ffmpeg-linux-${arch}`);
+  // arm64-hw 与 arm64 工具链相同，FFmpeg 复用 arm64 产物与缓存目录。
+  const ffmpegArch = cfg.kylinMesa ? 'arm64' : arch;
+  const ffmpegOut = path.join(DEPS_CACHE, `ffmpeg-linux-${ffmpegArch}`);
   const ffmpegBin = path.join(ffmpegOut, 'out', 'bin', 'ffmpeg');
   const ffmpegLicense = path.join(ffmpegOut, 'out', 'bin', 'FFMPEG-LICENSE.txt');
-  run('bash', ['scripts/ffmpeg-build-linux.sh', arch, FFMPEG_SRC, ffmpegOut]);
+  run('bash', ['scripts/ffmpeg-build-linux.sh', ffmpegArch, FFMPEG_SRC, ffmpegOut]);
   if (!existsSync(ffmpegBin)) throw new Error(`找不到裁剪版 FFmpeg: ${ffmpegBin}`);
   if (!existsSync(ffmpegLicense)) throw new Error(`找不到 FFmpeg 许可证: ${ffmpegLicense}`);
   copyFileSync(ffmpegBin, path.join(portable, 'ffmpeg'));
@@ -264,7 +299,30 @@ function buildTgz(stage, runtime, cfg, arch) {
   // 仅 tar.gz 收集运行依赖闭包；deb/rpm 与 loong 手工脚本只复制白名单文件，不带 lib/share。
   run('bash', ['scripts/container/linux/collect-runtime-deps.sh', arch, portable]);
 
-  const tgz = path.join(RELEASES, `bili-dl_${VERSION}_linux_${arch}_portable.tar.gz`);
+  // 麒麟 Kirin 专用包：内置 Mesa 25 + mesa 兼容 shim（方案 C），补图形栈缺口。
+  if (cfg.kylinMesa) {
+    log('arm64-hw：收集 Mesa 25 图形栈与 mesa 兼容 shim');
+    run('bash', ['scripts/container/linux/collect-kylin-mesa.sh', portable]);
+  }
+
+  // 银河麒麟/老 glibc 兼容：真实 ELF 改名 *.bin，对外入口统一为脚本，
+  // 由包内加载器启动并按需包装 WebKit helper；桌面快捷方式安装/卸载脚本一并分发。
+  renameSync(path.join(portable, GUI_NAME), path.join(portable, `${GUI_NAME}.bin`));
+  renameSync(path.join(portable, CLI_NAME), path.join(portable, `${CLI_NAME}.bin`));
+  for (const name of [
+    'portable-launch.sh', GUI_NAME, CLI_NAME,
+    'install-desktop-shortcut.sh', 'uninstall-desktop-shortcut.sh',
+  ]) {
+    const src = path.join(PORTABLE_ENTRY, name);
+    if (!existsSync(src)) throw new Error(`缺少便携版入口脚本: ${src}`);
+    const dst = path.join(portable, name);
+    copyFileSync(src, dst);
+    chmodSync(dst, 0o755);
+  }
+  const icon = path.join(ROOT, 'apps', 'desktop', 'src-tauri', 'icons', '128x128.png');
+  if (existsSync(icon)) copyFileSync(icon, path.join(portable, 'app-icon.png'));
+
+  const tgz = path.join(RELEASES, `bili-dl_${VERSION}_linux_${artifactArch(arch)}_portable.tar.gz`);
   if (existsSync(tgz)) {
     log(`覆盖已有产物: ${path.basename(tgz)}`);
     rmSync(tgz, { force: true });
@@ -300,9 +358,26 @@ if (process.platform !== 'linux') {
 
 mkdirSync(RELEASES, { recursive: true });
 
+// Linux 的标题栏/边框/阴影/缩放热区全部交给窗口管理器，且窗口不需要透明背景。
+// 这些标志由 tauri-codegen 在编译期写入二进制，必须在 cargo build / tauri build
+// 之前改好配置；结束（含异常退出）后恢复通用版自绘配置，避免污染 Win/macOS 打包。
+const confBackup = readFileSync(WINDOW_CONFIG_PATH);
+setWindowConfig('native', log);
+let confRestored = false;
+function restoreWindowConfig() {
+  if (confRestored) return;
+  confRestored = true;
+  writeFileSync(WINDOW_CONFIG_PATH, confBackup);
+  setWindowConfig('default', log); // 顺带自愈上一次中断留下的原生配置
+}
+process.on('exit', restoreWindowConfig);
+process.on('SIGINT', () => { restoreWindowConfig(); process.exit(130); });
+
 const results = [];
 for (const arch of selectedArchs) {
   const cfg = ARCH_CONFIG[arch];
+  // arm64-hw 是麒麟专用便携包，仅支持 tar.gz（无 deb/rpm）。
+  const effectiveTargets = cfg.onlyTgz ? ['tgz'] : selectedTargets;
   const env = crossEnv(cfg);
   const stage = path.join(RELEASES, `.stage-linux-${VERSION}-${arch}-${Date.now()}`);
   mkdirSync(stage, { recursive: true });
@@ -316,12 +391,12 @@ for (const arch of selectedArchs) {
 
     const runtime = stageRuntime(stage, cfg);
 
-    const pkgTargets = selectedTargets.filter((t) => t !== 'tgz');
+    const pkgTargets = effectiveTargets.filter((t) => t !== 'tgz');
     if (pkgTargets.length) {
       const built = buildDebRpm(stage, runtime, cfg, pkgTargets, env);
       for (const { target, src } of built) {
         const ext = target === 'deb' ? '.deb' : '.rpm';
-        const dest = path.join(RELEASES, `bili-dl_${VERSION}_linux_${arch}_setup${ext}`);
+        const dest = path.join(RELEASES, `bili-dl_${VERSION}_linux_${artifactArch(arch)}_setup${ext}`);
         if (existsSync(dest)) {
           log(`覆盖已有产物: ${path.basename(dest)}`);
           rmSync(dest, { force: true });
@@ -332,7 +407,7 @@ for (const arch of selectedArchs) {
       }
     }
 
-    if (selectedTargets.includes('tgz')) {
+    if (effectiveTargets.includes('tgz')) {
       const tgz = buildTgz(stage, runtime, cfg, arch);
       results.push({ arch, file: tgz });
       log(`[${arch}] 便携版: ${path.relative(ROOT, tgz)}`);
@@ -342,8 +417,34 @@ for (const arch of selectedArchs) {
   }
 }
 
+/**
+ * Tauri 用 productName 同时推导 deb/rpm 包名和 /usr/lib 资源目录名。
+ * 为把安装目录统一为 bilidler 又不改包名，打包后只重命名包内资源目录。
+ * 直接在本机（非 Docker）打包时可能缺少 rpm 工具，跳过并给出提示。
+ */
+function renameInstallDirs(files) {
+  const packages = files.filter(({ file }) => /\.(deb|rpm)$/.test(file));
+  if (!packages.length) return;
+  const tools = ['dpkg-deb', 'python3'];
+  const missing = tools.filter((tool) => {
+    const r = spawnSync('sh', ['-c', `command -v ${tool} >/dev/null 2>&1`]);
+    return r.status !== 0;
+  });
+  if (missing.length) {
+    log(`跳过安装目录改名（缺少工具: ${missing.join(', ')}）；请在构建镜像内重打包`);
+    return;
+  }
+  if (!existsSync(RENAME_SCRIPT)) throw new Error(`缺少安装目录改名脚本: ${RENAME_SCRIPT}`);
+  for (const { file } of packages) {
+    const format = path.extname(file).slice(1);
+    run('bash', [RENAME_SCRIPT, file, format]);
+  }
+}
+renameInstallDirs(results);
+
 log('--- 发布结果 ---');
 for (const { file } of results) {
   log(`${path.basename(file)}: ${(statSync(file).size / 1024 / 1024).toFixed(2)} MB`);
 }
+restoreWindowConfig();
 log('全部完成。');

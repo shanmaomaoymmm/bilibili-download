@@ -17,16 +17,21 @@ Linux GUI 依赖 WebKitGTK。Debian multiarch 下，多个架构的 `*-dev` 包�
 
 `releases/` 下，版本取自 `package.json`：
 
-| 架构 | Rust target | deb | rpm | tar.gz |
-|---|---|---|---|---|
-| x64 | `x86_64-unknown-linux-gnu` | ✅ | ✅ | ✅ |
-| i386 | `i686-unknown-linux-gnu` | ✅ | ✅ | ✅ |
-| arm64 | `aarch64-unknown-linux-gnu` | ✅ | ✅ | ✅ |
-| armhf | `armv7-unknown-linux-gnueabihf` | ✅ | ✅ | ✅ |
-| riscv64 | `riscv64gc-unknown-linux-gnu` | ✅ | ✅ | ✅ |
-| loongarch64 | `loongarch64-unknown-linux-gnu` | ✅ | ✅ | ✅ |
+**产物文件名用目标系统的 Debian 平台架构名**（与 dpkg/rpm 的 Architecture 对齐）；括号中是构建时用的内部标识（CLI `--arch` / Docker 镜像 / Rust triple）：
 
-命名规则：
+| 产物架构名 | 内部标识 | Rust target | deb | rpm | tar.gz |
+|---|---|---|---|---|---|
+| amd64 | x64 | `x86_64-unknown-linux-gnu` | ✅ | ✅ | ✅ |
+| i386 | i386 | `i686-unknown-linux-gnu` | ✅ | ✅ | ✅ |
+| arm64 | arm64 | `aarch64-unknown-linux-gnu` | ✅ | ✅ | ✅ |
+| armhf | armhf | `armv7-unknown-linux-gnueabihf` | ✅ | ✅ | ✅ |
+| riscv64 | riscv64 | `riscv64gc-unknown-linux-gnu` | ✅ | ✅ | ✅ |
+| loong64 | loongarch64 | `loongarch64-unknown-linux-gnu` | ✅ | ✅ | ✅ |
+| arm64-hw | arm64-hw | `aarch64-unknown-linux-gnu` | — | — | ✅ |
+
+> `arm64-hw` 是麒麟 Kirin（如 Kirin 9006C / 银河麒麟 V10 SP1 2503）专用便携包：与 arm64 共用工具链和镜像，额外内置 Debian Mesa 25 图形栈与 8.5KB `mesa_memcpy` 兼容 shim，解决系统 Mesa 依赖麒麟私有符号 `mesa_memcpy@GLIBC_2.17` 导致的启动崩溃。仅提供 tar.gz；普通 ARM64 机器请用 `arm64` 包。详见本报告对应的《bili-dl 运行问题评估报告》。
+
+命名规则（`arch` 为上表"产物架构名"）：
 
 ```
 bili-dl_<version>_linux_<arch>_setup.deb
@@ -34,27 +39,28 @@ bili-dl_<version>_linux_<arch>_setup.rpm
 bili-dl_<version>_linux_<arch>_portable.tar.gz
 ```
 
-loongarch64 的 tar.gz 由 `package-linux.mjs` 手工组装，deb/rpm 分别由 `build-loong-deb.sh` 与 `build-loong-rpm.sh` 从 tar.gz 构造（rpm 用 `rpmbuild`，BuildArch 为 `loongarch64`）。两个脚本只提取 GUI、CLI、Web 前端与配置等白名单文件，不会把 tar.gz 的 `lib/`、`share/`、`etc/` 自包含依赖带进安装包。
+loong64 的 tar.gz 由 `package-linux.mjs` 手工组装，deb/rpm 分别由 `build-loong-deb.sh` 与 `build-loong-rpm.sh` 从 tar.gz 构造（rpm 用 `rpmbuild`，BuildArch 为 `loongarch64`）。两个脚本只提取 GUI、CLI、Web 前端与配置等白名单文件，不会把 tar.gz 的 `lib/`、`share/`、`etc/` 自包含依赖带进安装包。
 
 每个包都包含 GUI（`bili-desktop`）、Rust CLI（`bili-dl`）、Web 前端、`bili-dl.json` 与 `CLI-USAGE.md`，**无需在目标机安装 Node.js**。
 
 ### 2.1 tar.gz 自包含绿色版
 
-`tar.gz` 是**自包含绿色版**：顶层 `lib/` 带齐目标架构的 GTK / WebKitGTK / GStreamer 运行库与插件，`share/` 带 GSettings schema、图标、主题、MIME 类型与 DejaVu 字体，`etc/ssl/certs/ca-certificates.crt` 带 CA 证书，同时内置按目标架构编译的裁剪版 FFmpeg（`ffmpeg`、`FFMPEG-LICENSE.txt`）。解压即用：
+`tar.gz` 是**自包含绿色版**：顶层 `lib/` 带齐目标架构的 GTK / WebKitGTK / GStreamer 运行库与插件，`share/` 带 GSettings schema、图标、主题、MIME 类型与 DejaVu 字体，`etc/ssl/certs/ca-certificates.crt` 带 CA 证书，同时内置按目标架构编译的裁剪版 FFmpeg（`ffmpeg`、`FFMPEG-LICENSE.txt`）。`arm64-hw` 包额外内置 Mesa 25 图形栈（`lib/dri/`）与 `libmesa17.so` 兼容 shim，入口脚本自动 `LD_PRELOAD` 该 shim 并强制软件渲染。解压即用：
 
 ```bash
 tar -xzf bili-dl_<version>_linux_<arch>_portable.tar.gz
-cd bili-dl_<version>_linux_<arch>
-./run-portable.sh          # 推荐启动器，兼容新旧系统
-./bili-desktop             # glibc ≥ 2.35 可直接运行（会自动切到包根目录）
-./bili-dl --help
+cd bilidler
+./bili-desktop             # GUI 安全入口，自动走包内加载器，兼容新旧系统
+./bili-dl --help           # CLI 安全入口
 ```
 
-`bili-desktop` 与 `bili-dl` 在 `main()` 最开头通过 `#[cfg(target_os = "linux")] setup_portable_env()` 按 exe 所在目录设置 `LD_LIBRARY_PATH`、`GST_PLUGIN_PATH`、`GSETTINGS_SCHEMA_DIR`、`XDG_DATA_DIRS`、`SSL_CERT_FILE`、`GST_REGISTRY`（注册表缓存落在 `$HOME/.cache/bili-dl/`），并把当前工作目录切到包根目录。包内主程序与 WebKit helper 用 `patchelf --force-rpath --set-rpath '$ORIGIN/lib'` 指向同级 `lib/`（用 DT_RPATH 而非 DT_RUNPATH，确保间接依赖也能解析），并把随包动态加载器放进 `lib/`。ELF interpreter 保持系统默认（内核不展开 interpreter 里的 `$ORIGIN`，强行改写会导致任何系统都无法执行）；老系统由 `run-portable.sh` 显式调用包内加载器，让加载器与 libc 都来自包内。`BILI_PORTABLE_ENV=1` 用于防止重复设置。
+Linux 版窗口完全由桌面环境的窗口管理器接管：编译期把 `tauri.conf.json` 的 `decorations` 设为 `true`、`transparent/shadow/noRedirectionBitmap` 设为 `false`（构建结束自动恢复通用版自绘配置），前端隐藏应用内自绘标题栏。因此窗口有不透明底色，不会透出桌面壁纸；标题栏、边框、阴影和拖拽缩放都由窗口管理器绘制。便携版 GUI 是直接 `cargo build` 的，必须显式带 `--features custom-protocol` 才会内嵌 `web/`，否则会去连接开发服务器并报 `Could not connect to localhost: Connection refused`。
 
-**老系统（glibc < 2.34，如银河麒麟 V10 SP1 / glibc 2.31）请用 `run-portable.sh` 启动**：脚本会用包内动态加载器启动主程序，并在首次运行时把 WebKit helper 自动包装为走包内加载器（幂等，新系统不改任何文件）；包内也已补齐 `libpthread.so.0` 等 glibc 转发存根，避免回退到系统旧库触发 `GLIBC_PRIVATE` 符号冲突。同时在构建镜像里补装 `libgles2` / `libgbm1`，由依赖收集脚本把 `libGLESv2.so.2` 等软件图形栈打进包内，因此 VMware 未开启 3D 的银河麒麟 V10 SP1 也能显示窗口。实测 CLI 输出 `bili-dl 0.1.0`，GUI 窗口标题为 `Bilibili Downloader`。
+包根目录的 `bili-desktop` / `bili-dl` 是 shell 入口脚本，真正 ELF 为同名 `.bin`。入口脚本 source `portable-launch.sh`，按包所在目录设置 `GST_PLUGIN_PATH`、`GSETTINGS_SCHEMA_DIR`、`XDG_DATA_DIRS`、`SSL_CERT_FILE`、`GST_REGISTRY`（注册表缓存落在 `$HOME/.cache/bili-dl/`），切到包根目录，再用包内动态加载器（`lib/ld-linux-*`）以 `--library-path lib` 启动真实 ELF，让加载器与 libc 都来自包内、版本自洽——因此老系统也能运行，不依赖宿主 glibc。包内主程序与 WebKit helper 另用 `patchelf --force-rpath --set-rpath '$ORIGIN/lib'` 指向同级 `lib/`（用 DT_RPATH 而非 DT_RUNPATH，确保间接依赖也能解析）。ELF interpreter 保持系统默认：内核不展开 interpreter 里的 `$ORIGIN`，强行改写会导致任何系统都无法执行。
 
-WebKitGTK release 版会把 `WebKitNetworkProcess` / `WebKitWebProcess` / `WebKitGPUProcess` 的查找目录写死在库里，且不读环境变量覆盖。打包时会把这些辅助进程和 injected bundle 收进包内 `webkit/`，把库里的绝对路径改写为相对路径 `webkit/`。因为主程序和 `run-portable.sh` 都会切到包根目录，所以直接启动 `bili-desktop` 与通过启动器启动都能找到 WebKit 子进程。
+**老系统（glibc < 2.34，如银河麒麟 V10 SP1 / glibc 2.31）直接用 `./bili-desktop` 启动即可**：入口脚本用包内动态加载器启动主程序，并在首次运行时把 WebKit helper 自动包装为走包内加载器（幂等，重复运行不再改动）；该包装对新系统同样生效，因为包内二进制可能是比宿主更新的 glibc 版本（如 Ubuntu 24.04 的 2.39 对应包内要求 2.41），不包装会崩。包内也已补齐 `libpthread.so.0` 等 glibc 转发存根，避免回退到系统旧库触发 `GLIBC_PRIVATE` 符号冲突。同时在构建镜像里补装 `libgles2` / `libgbm1`，由依赖收集脚本把 `libGLESv2.so.2` 等软件图形栈打进包内，因此 VMware 未开启 3D 的银河麒麟 V10 SP1 也能显示窗口。实测 CLI 输出 `bili-dl 0.1.0`，GUI 窗口标题为 `Bilibili Downloader`。
+
+WebKitGTK release 版会把 `WebKitNetworkProcess` / `WebKitWebProcess` / `WebKitGPUProcess` 的查找目录写死在库里，且不读环境变量覆盖。打包时会把这些辅助进程和 injected bundle 收进包内 `webkit/`，把库里的绝对路径改写为相对路径 `webkit/`。因为 `bili-desktop` 入口脚本会切到包根目录，所以 WebKit 子进程能被正确找到。
 
 依赖闭包由 `readelf -d` 递归 `DT_NEEDED` 收集（**不用 `ldd` 分析交叉二进制**），并对每个随包 ELF 用 `<triplet>-readelf -h` 校验 Machine，避免混入 x64 库。
 
@@ -63,7 +69,7 @@ WebKitGTK release 版会把 `WebKitNetworkProcess` / `WebKitWebProcess` / `WebKi
 **最小系统前提**：
 
 - 内核 ≥ 4.x；loongarch64 ≥ 6.1。
-- glibc ≥ 2.35 可直接运行完整 GUI；更老的系统（如银河麒麟 V10 的 2.31）请用 `run-portable.sh` 启动，CLI 与 GUI 均可通过包内加载器正常运行（已在 V10 SP1 x64 实测）。loongarch64 直接运行需 ≥ 2.43（Debian 13+ / Ubuntu 25.04+），更老系统同样用 `run-portable.sh`。
+- 任意 glibc 版本均可通过 `bili-desktop` / `bili-dl` 安全入口运行（入口用包内加载器，与宿主 glibc 无关）；更老的系统（如银河麒麟 V10 的 2.31）、以及 loongarch64 老系统（< 2.43）同样直接 `./bili-desktop` 即可（已在 V10 SP1 x64 实测）。
 - 可用的 X11 或 Wayland 会话。
 - GPU 驱动、D-Bus 与字体渲染体验取决于宿主系统，不随包分发。
 - **无需安装 GTK / WebKitGTK / GStreamer / FFmpeg / Node.js**。
@@ -224,7 +230,7 @@ export MSYS2_ARG_CONV_EXCL='*'   # Git Bash 不要把 Windows 路径转成 /c/..
 
    预期 `DISPLAY=:0`、`XDG_CURRENT_DESKTOP=UKUI`、`XDG_SESSION_TYPE=x11`。
 
-2. 把 `bili-dl_<version>_linux_x64_portable.tar.gz` 复制到 `/tmp/bili-dl-x64.tar.gz`，再用 `runProgramInGuest` 在 `/tmp/bili-kylin` 解压。
+2. 把 `bili-dl_<version>_linux_amd64_portable.tar.gz` 复制到 `/tmp/bili-dl-x64.tar.gz`，再用 `runProgramInGuest` 在 `/tmp/bili-kylin` 解压。（Kirin ARM 机器改用 `bili-dl_<version>_linux_arm64-hw_portable.tar.gz`，它已内置 Mesa 25 + shim。）
 
 3. CLI 验证（用包内动态加载器，绕开系统 glibc 2.31）：
 
@@ -238,12 +244,12 @@ export MSYS2_ARG_CONV_EXCL='*'   # Git Bash 不要把 Windows 路径转成 /c/..
 
    ```bash
    "$VMRUN" -gu vbox -gp 1234qwer runProgramInGuest "$VMX" -interactive -noWait /bin/sh -c \
-     'cd /tmp/bili-kylin/bili-dl_<version>_linux_x64 && exec ./run-portable.sh > /tmp/bili-gui.log 2>&1'
+     'cd /tmp/bili-kylin/bilidler && exec ./bili-desktop > /tmp/bili-gui.log 2>&1'
    ```
 
 5. 确认成功：进程列表出现 `bili-desktop`、`WebKitNetworkProcess.bin`、`WebKitWebProcess.bin`；`wmctrl -l` 出现 `Bilibili Downloader`；`import -window root /tmp/screen.png` 可看到完整窗口。
 
-若使用旧包，可能出现两类已知错误：主程序报 `libpthread.so.0: undefined symbol: __libc_pthread_init, version GLIBC_PRIVATE`，或 helper 报 `GLIBC_2.35 not found`。这是包内缺少 glibc 转发存根 / helper 包装逻辑，确认包内 `run-portable.sh` 包含 `sys_glibc_minor` 分支后再测；当前打包脚本已内置修复。无 3D 的 VMware 若报 `Couldn't open libGLESv2.so.2`，说明包内缺软件图形栈，当前镜像已补装 `libgles2` / `libgbm1` 并随包分发。
+若使用旧包，可能出现两类已知错误：主程序报 `libpthread.so.0: undefined symbol: __libc_pthread_init, version GLIBC_PRIVATE`，或 helper 报 `GLIBC_2.35 not found`。这是包内缺少 glibc 转发存根 / helper 包装逻辑，确认包内 `portable-launch.sh` 的 `portable_wrap_helpers` 已生效后再测；当前打包脚本已内置修复（helper 无条件包装，且入口统一走包内加载器）。无 3D 的 VMware 若报 `Couldn't open libGLESv2.so.2`，说明包内缺软件图形栈，当前镜像已补装 `libgles2` / `libgbm1` 并随包分发。
 
 调试结束后删除客户机 `/tmp/bili-kylin`、`/tmp/bili-dl-x64.tar.gz` 与 `/tmp/kylin-*.log`，不留系统级改动。
 

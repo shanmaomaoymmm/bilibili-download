@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bili-dl Linux 便携版公共启动逻辑。
-# 由 run-portable.sh / bili-desktop / bili-dl / run-cli.sh source 后调用，不要直接执行。
+# 由 bili-desktop / bili-dl 入口脚本 source 后调用，不要直接执行。
 # 所有入口统一走包内动态加载器，避免老系统（glibc < 2.34）用系统加载器加载包内 libc 失败。
 
 portable_init() {
@@ -13,6 +13,17 @@ portable_init() {
   : "${XDG_DATA_DIRS:=/usr/local/share:/usr/share}"
   export XDG_DATA_DIRS="$ROOT/share:$XDG_DATA_DIRS"
   export SSL_CERT_FILE="$ROOT/etc/ssl/certs/ca-certificates.crt"
+
+  # arm64-hw 麒麟专用包：内置 Mesa 25 + mesa 兼容 shim。source 软件渲染变量，
+  # 并用绝对路径 LD_PRELOAD shim（LD_PRELOAD 不接受相对路径），兜住系统 Mesa /
+  # Vulkan ICD 对麒麟私有符号 mesa_memcpy@GLIBC_2.17 的引用。通用包无这些文件，
+  # 此分支完全不生效。
+  if [ -f "$ROOT/kylin-mesa.env" ]; then
+    . "$ROOT/kylin-mesa.env"
+    if [ -f "$ROOT/lib/libmesa17.so" ]; then
+      export LD_PRELOAD="$ROOT/lib/libmesa17.so${LD_PRELOAD:+:$LD_PRELOAD}"
+    fi
+  fi
 
   CACHE_HOME="${HOME:-$ROOT/.cache-home}"
   export GST_REGISTRY="$CACHE_HOME/.cache/bili-dl/gstreamer-registry"
@@ -28,37 +39,24 @@ portable_init() {
   portable_wrap_helpers
 }
 
-# 老系统上 WebKit helper 由系统加载器 exec，会加载包内较新的 libc 而报 GLIBC_xxx not found。
-# 首次运行时把 helper 换成包装脚本，让它也走包内加载器；幂等，新系统不改动任何文件。
+# WebKit helper 由系统加载器 exec 时会加载包内较新的 libc，老系统（glibc<2.34）
+# 以及 Ubuntu 24.04（glibc 2.39 但包内二进制要求 2.41）都会崩溃。统一把 helper
+# 换成走包内加载器的包装脚本，幂等；包装后新旧系统行为一致。
 portable_wrap_helpers() {
-  local sys_glibc_minor name f ver first_line
-  # 不用管道取版本号：入口脚本启用了 pipefail，head 提前退出会让 ldd 收到 SIGPIPE，
-  # 命令替换返回 141 后在 set -e 下直接中断脚本（CLI 入口静默退出）。
-  sys_glibc_minor=""
-  first_line="$(ldd --version 2>/dev/null)" || first_line=""
-  first_line="${first_line%%$'\n'*}"
-  set -- $first_line
-  if [ "$#" -gt 0 ]; then
-    ver="${!#}"
-    case "$ver" in
-      *.*) sys_glibc_minor="${ver#*.}" ;;
-    esac
-  fi
-  if [ -n "$sys_glibc_minor" ] && [ "$sys_glibc_minor" -lt 34 ] 2>/dev/null; then
-    for name in WebKitNetworkProcess WebKitWebProcess WebKitGPUProcess; do
-      f="$ROOT/webkit/$name"
-      [ -f "$f" ] && [ ! -e "$f.bin" ] || continue
-      head -c 4 "$f" | grep -q 'ELF' || continue
-      mv -f "$f" "$f.bin"
-      cat > "$f" <<WRAP
+  local name f
+  for name in WebKitNetworkProcess WebKitWebProcess WebKitGPUProcess; do
+    f="$ROOT/webkit/$name"
+    [ -f "$f" ] && [ ! -e "$f.bin" ] || continue
+    head -c 4 "$f" 2>/dev/null | grep -q 'ELF' || continue
+    mv -f "$f" "$f.bin"
+    cat > "$f" <<WRAP
 #!/bin/sh
 HERE=\$(cd "\$(dirname "\$0")" && pwd -P)
 LOADER=\$(ls "\$HERE/../lib"/ld-linux* 2>/dev/null | head -1)
 exec "\$LOADER" --library-path "\$HERE/../lib" "\$HERE/$name.bin" "\$@"
 WRAP
-      chmod 755 "$f"
-    done
-  fi
+    chmod 755 "$f"
+  done
 }
 
 portable_exec() {

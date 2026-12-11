@@ -33,7 +33,7 @@ MIRROR=""
 ROOTFS_TAG="bili-dl-rootfs:local"
 BASE_TAG="bili-builder-base:local"
 PREFIX="bili-builder"
-ARCHS=(x64 i386 arm64 armhf riscv64 loongarch64)
+ARCHS=(x64 i386 arm64 armhf riscv64 loongarch64 arm64-hw)
 TYPES=(deb rpm tgz)
 NETWORK="none"
 
@@ -138,11 +138,19 @@ deb_arch() {
   case "$1" in
     x64) echo amd64 ;;
     i386) echo i386 ;;
-    arm64) echo arm64 ;;
+    arm64|arm64-hw) echo arm64 ;;
     armhf) echo armhf ;;
     riscv64) echo riscv64 ;;
     loongarch64) echo loong64 ;;
     *) die "未知架构: $1" ;;
+  esac
+}
+
+# arm64-hw 复用 arm64 构建镜像（工具链相同），不单独构建镜像。
+image_for() {
+  case "$1" in
+    arm64-hw) echo "$PREFIX:arm64" ;;
+    *) echo "$PREFIX:$1" ;;
   esac
 }
 
@@ -250,7 +258,7 @@ for a in "${SELECTED[@]}"; do
 done
 for a in "${SELECTED[@]}"; do
   case "$a" in
-    x64|i386|arm64|armhf|riscv64|loongarch64) ;;
+    x64|i386|arm64|armhf|riscv64|loongarch64|arm64-hw) ;;
     *) die "未知架构: $a（可选: ${ARCHS[*]}）" ;;
   esac
 done
@@ -401,7 +409,9 @@ build_images() {
 
   image_exists "$BASE_TAG" || need_base=1
   for a in "${SELECTED[@]}"; do
-    image_exists "$PREFIX:$a" || missing+=("$a")
+    # arm64-hw 复用 arm64 镜像，不单独构建；检查 arm64 镜像是否存在即可。
+    [ "$a" = "arm64-hw" ] && continue
+    image_exists "$(image_for "$a")" || missing+=("$a")
   done
 
   if [ "$need_base" -eq 0 ] && [ "${#missing[@]}" -eq 0 ]; then
@@ -432,7 +442,9 @@ build_images() {
   if [ "$build_rc" -eq 0 ]; then
     local -a batch=()
     for a in "${SELECTED[@]}"; do
-      if image_exists "$PREFIX:$a" && [ "$need_base" -eq 0 ]; then
+      # arm64-hw 复用 arm64 镜像，不构建独立镜像。
+      [ "$a" = "arm64-hw" ] && continue
+      if image_exists "$(image_for "$a")" && [ "$need_base" -eq 0 ]; then
         log "$a 架构镜像已存在，跳过"
         continue
       fi
@@ -472,15 +484,18 @@ package_all() {
 
   for a in "${SELECTED[@]}"; do
     log "打包 $a（网络模式: $NETWORK）"
+    # arm64-hw 麒麟专用包只支持 tar.gz；其余架构用选定的全部类型。
+    local arch_types="$types_csv"
+    [ "$a" = "arm64-hw" ] && arch_types="tgz"
     docker run --rm --network "$NETWORK" \
       -v "$ROOT:/work" \
       -v "$CDIR/entrypoint.sh:/entrypoint.sh:ro" \
       "${ffmpeg_mounts[@]}" \
       -e "BILI_ARCH=$a" \
-      -e "BILI_TYPES=$types_csv" \
+      -e "BILI_TYPES=$arch_types" \
       -e "BILI_CARGO_OFFLINE=${BILI_CARGO_OFFLINE:-true}" \
       -e "BILI_ALLOW_APT=${BILI_ALLOW_APT:-0}" \
-      "$PREFIX:$a" bash /entrypoint.sh "$a"
+      "$(image_for "$a")" bash /entrypoint.sh "$a"
   done
 }
 

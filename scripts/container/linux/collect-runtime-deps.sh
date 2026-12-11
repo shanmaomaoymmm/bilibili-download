@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 收集 GUI/CLI 的运行依赖闭包，让 tar.gz 成为不依赖系统 GTK/WebKit/GStreamer 的绿色版。
 # 用法: bash scripts/container/linux/collect-runtime-deps.sh <arch> <portable-dir>
-#   arch: x64 / i386 / arm64 / armhf / riscv64 / loongarch64
+#   arch: x64 / i386 / arm64 / arm64-hw / armhf / riscv64 / loongarch64
 #
 # 关键约束：
 #   - 绝不使用 ldd 分析交叉二进制（ldd 会调用宿主 x64 loader，对交叉 ELF 误判）。
@@ -32,7 +32,8 @@ case "$ARCH" in
     TRIPLET=i686-linux-gnu
     MACHINE_PATTERN='Intel 80386'
     ;;
-  arm64)
+  arm64|arm64-hw)
+    # arm64-hw 是麒麟 Kirin 专用变体，工具链与 arm64 完全相同。
     DEB_ARCH=arm64
     LIBDIR=/usr/lib/aarch64-linux-gnu
     TRIPLET=aarch64-linux-gnu
@@ -57,7 +58,7 @@ case "$ARCH" in
     MACHINE_PATTERN='LoongArch*'
     ;;
   *)
-    die "未知架构: $ARCH（可用 x64/i386/arm64/armhf/riscv64/loongarch64）"
+    die "未知架构: $ARCH（可用 x64/i386/arm64/arm64-hw/armhf/riscv64/loongarch64）"
     ;;
 esac
 
@@ -360,7 +361,7 @@ log "随包动态加载器: $LOADER_NAME"
 #   主程序在包根 -> lib；WebKit helper 在 webkit/ -> ../lib。
 # 注意：不能改 ELF 的 INTERP 段。Linux 内核不会展开 interpreter 里的 $ORIGIN，
 # 设成 $ORIGIN/lib/ld-linux-* 会导致任何系统都无法执行（报“找不到需要的文件”）。
-# 老 glibc 系统改用 run-portable.sh 显式调用包内加载器启动。
+# 老 glibc 系统由包根目录的 bili-desktop / bili-dl 安全入口显式调用包内加载器启动。
 patch_rpath() {
   local f="$1" prefix="$2" bin sections dynamic
   [ -f "$f" ] || return 0
@@ -415,69 +416,11 @@ patch_webkit_helper_path() {
 }
 patch_webkit_helper_path
 
-# ---- 7. run-portable.sh（可选启动器，Rust 侧也会自动设置同样环境）----
-cat > "$PORTABLE/run-portable.sh" <<'EOF'
-#!/usr/bin/env bash
-# bili-dl Linux 绿色版启动器：所有依赖都在包内，无需安装 GTK/WebKit/GStreamer/FFmpeg。
-set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-# WebKit helper 使用包内相对路径 webkit/，启动器固定切到包根目录再 exec。
-cd "$ROOT"
-
-# 不设置 LD_LIBRARY_PATH：库路径由下方 --library-path 显式给目标程序，
-# 全局设置会让 dirname/mkdir 等系统命令也去加载包内 libc，在老 glibc 上崩溃。
-export GST_PLUGIN_PATH="$ROOT/lib/gstreamer-1.0${GST_PLUGIN_PATH:+:$GST_PLUGIN_PATH}"
-export GSETTINGS_SCHEMA_DIR="$ROOT/share/glib-2.0/schemas"
-# 变量未设置时补回 GLib 默认数据目录，再前置包内 share（避免丢掉系统数据）。
-: "${XDG_DATA_DIRS:=/usr/local/share:/usr/share}"
-export XDG_DATA_DIRS="$ROOT/share:$XDG_DATA_DIRS"
-export SSL_CERT_FILE="$ROOT/etc/ssl/certs/ca-certificates.crt"
-
-CACHE_HOME="${HOME:-$ROOT/.cache-home}"
-export GST_REGISTRY="$CACHE_HOME/.cache/bili-dl/gstreamer-registry"
-mkdir -p "$(dirname "$GST_REGISTRY")"
-
-# 优先用包内动态加载器启动，让 libc 与加载器都来自包内、版本自洽。
-LOADER=""
-for cand in "$ROOT"/lib/ld-linux* "$ROOT"/lib/ld.so; do
-  [ -x "$cand" ] || continue
-  LOADER="$cand"
-  break
-done
-
-# 老系统（glibc < 2.34，如银河麒麟 V10 的 2.31）上，WebKit helper 由系统加载器
-# exec，会加载包内较新的 libc 而报 GLIBC_xxx not found。按需把 helper 换成包装
-# 脚本，让它也走包内加载器；幂等（已包装过则跳过），只在新系统不改动任何文件。
-# 取最后一列版本号（银河麒麟: "... 2.31"；Debian: "... 2.41"），再取次版本号。
-sys_glibc_minor="$(ldd --version 2>/dev/null | head -1 | awk '{print $NF}' | cut -d. -f2)"
-if [ -n "$sys_glibc_minor" ] && [ "$sys_glibc_minor" -lt 34 ] 2>/dev/null; then
-  for name in WebKitNetworkProcess WebKitWebProcess WebKitGPUProcess; do
-    f="$ROOT/webkit/$name"
-    [ -f "$f" ] && [ ! -e "$f.bin" ] || continue
-    head -c 4 "$f" | grep -q 'ELF' || continue
-    mv -f "$f" "$f.bin"
-    cat > "$f" <<WRAP
-#!/bin/sh
-HERE=\$(cd "\$(dirname "\$0")" && pwd -P)
-LOADER=\$(ls "\$HERE/../lib"/ld-linux* 2>/dev/null | head -1)
-exec "\$LOADER" --library-path "\$HERE/../lib" "\$HERE/$name.bin" "\$@"
-WRAP
-    chmod 755 "$f"
-  done
-fi
-
-if [ -n "$LOADER" ]; then
-  exec "$LOADER" --library-path "$ROOT/lib" "$ROOT/bili-desktop" "$@"
-fi
-exec "$ROOT/bili-desktop" "$@"
-EOF
-chmod 755 "$PORTABLE/run-portable.sh"
-
-# ---- 8. 最终校验 ----
+# ---- 7. 最终校验 ----
 verify_portable_deps() {
   local f soname required
   for required in \
-    bili-desktop bili-dl ffmpeg bili-dl.json run-portable.sh \
+    bili-desktop bili-dl ffmpeg bili-dl.json \
     webkit/WebKitNetworkProcess webkit/WebKitWebProcess \
     webkit/libwebkit2gtkinjectedbundle.so \
     share/glib-2.0/schemas/gschemas.compiled \

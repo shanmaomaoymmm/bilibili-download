@@ -2,15 +2,16 @@
  * 全平台无人值守打包入口（新机器只需先装 Rust / MSYS2 / WSL / Node+pnpm）。
  *
  * 用法（仓库根目录）：
- *   pnpm package:all                       # Windows + Win7 兼容版 + Linux + macOS + HarmonyOS
+ *   pnpm package:all                       # Windows + winlegacy 兼容版 + Linux + macOS + HarmonyOS
  *   pnpm package:all -- --skip-macos       # 跳过 macOS
- *   pnpm package:all -- --skip-win7        # 跳过 Win7 兼容版（否则在 Windows 通用版之后构建）
+ *   pnpm package:all -- --skip-win7        # 跳过 winlegacy 兼容版（否则在 Windows 通用版之后构建）
  *   pnpm package:all -- --reset-wsl        # 删除并重建专用 WSL 后打包（会清除旧镜像）
  *   pnpm package:all -- --harmony-mode debug
  *
  * 各平台脚本本身也都可以单独调用；此入口只负责按依赖顺序串联和基础预检。
- * Win7 兼容版依赖 Windows x64 绿色版作为输入，因此仅在本机 Windows 且未跳过
- * Windows 阶段时构建；它使用单独的 target 目录与 WebView2 109 运行时，不影响通用版。
+ * winlegacy 兼容版依赖同架构 Windows 绿色版作为输入，因此仅在本机 Windows 且
+ * 未跳过 Windows 阶段时构建；它使用单独的 target 目录与 WebView2 109 运行时，
+ * 不影响通用版。
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -33,10 +34,12 @@ const opts = {
   wslDistro: process.env.BILI_WSL_DISTRO || 'bili-dl-builder',
   harmonyMode: 'release',
   mode: process.env.BILI_PACKAGE_MODE || 'auto',
+  network: '',
 };
 
 const argv = process.argv.slice(2).filter((a) => a !== '--');
-for (const a of argv) {
+for (let i = 0; i < argv.length; i += 1) {
+  const a = argv[i];
   if (a === '--skip-windows') opts.windows = false;
   else if (a === '--skip-win7') opts.win7 = false;
   else if (a === '--skip-linux') opts.linux = false;
@@ -47,17 +50,25 @@ for (const a of argv) {
   else if (a.startsWith('--wsl-distro=')) opts.wslDistro = a.slice('--wsl-distro='.length);
   else if (a.startsWith('--harmony-mode=')) opts.harmonyMode = a.slice('--harmony-mode='.length);
   else if (a.startsWith('--mode=')) opts.mode = a.slice('--mode='.length);
+  else if (a === '--network' || a.startsWith('--network=')) {
+    const value = a === '--network' ? argv[++i] : a.slice('--network='.length);
+    if (value !== 'host' && value !== 'none') {
+      throw new Error(`--network 只能是 host 或 none，收到: ${value}`);
+    }
+    opts.network = value;
+  }
   else if (a === '--help' || a === '-h') {
     process.stdout.write(
       '全平台打包入口\n\n'
       + '  pnpm package:all -- [选项]\n\n'
       + '选项：\n'
       + '  --skip-windows | --skip-win7 | --skip-linux | --skip-macos | --skip-harmony\n'
-      + '  --skip-win7              跳过 Win7 兼容版（默认构建，依赖 Windows 通用版）\n'
+      + '  --skip-win7              跳过 winlegacy 兼容版 x64/x86（默认构建，依赖 Windows 通用版）\n'
       + '  --no-zip                 macOS 只打 dmg，不额外打 portable.zip\n'
       + '  --reset-wsl              删除并重建专用 WSL（清除旧 Docker 镜像）\n'
       + '  --wsl-distro=<name>      指定 WSL 发行版，默认 bili-dl-builder\n'
       + '  --mode=auto|wsl|direct   Linux/macOS 打包模式，默认自动识别\n'
+      + '  --network=host|none     容器网络模式；缓存缺包时用 host 在线补齐，默认 Linux none / macOS host\n'
       + '  --harmony-mode=debug    鸿蒙构建模式，默认 release\n',
     );
     process.exit(0);
@@ -93,9 +104,12 @@ function resetDedicatedWsl() {
 /** Linux / macOS 统一走共享路由：Windows 自动 WSL，Linux 直接执行。 */
 function runUnixPlatform(platform) {
   // 全量入口始终打全部架构和类型；--no-zip 只影响 macOS 的类型列表。
-  const forwarded = platform === 'macos'
-    ? ['--arch', 'all', '--type', opts.withZip ? 'all' : 'dmg']
-    : ['--arch', 'all', '--type', 'all'];
+  const forwarded = [
+    ...(platform === 'macos'
+      ? ['--arch', 'all', '--type', opts.withZip ? 'all' : 'dmg']
+      : ['--arch', 'all', '--type', 'all']),
+    ...(opts.network ? ['--network', opts.network] : []),
+  ];
   const route = resolveUnixPackageRoute(platform, {
     mode: opts.mode,
     forwarded,
@@ -115,8 +129,8 @@ if (opts.windows) {
   }]);
 }
 if (opts.win7) {
-  if (!IS_WIN || !opts.windows) log('跳过 Win7 兼容版：依赖 Windows 通用版（当前非 Windows 或已跳过 Windows）');
-  else steps.push(['Windows 7 兼容版', () => run('pnpm', ['package:win7'])]);
+  if (!IS_WIN || !opts.windows) log('跳过 Windows 兼容版：依赖 Windows 通用版（当前非 Windows 或已跳过 Windows）');
+  else steps.push(['Windows 兼容版 winlegacy x64/x86', () => run('pnpm', ['package:winlegacy'])]);
 }
 if (opts.linux) steps.push(['Linux 六架构', () => runUnixPlatform('linux')]);
 if (opts.macos) steps.push(['macOS 三架构', () => runUnixPlatform('macos')]);

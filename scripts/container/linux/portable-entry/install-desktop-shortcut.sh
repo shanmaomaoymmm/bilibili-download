@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd -P)"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 APP_DIR="$DATA_DIR/applications"
-ICON="$ROOT/share/icons/hicolor/128x128/apps/bili-desktop.png"
+ICON="$ROOT/app-icon.png"
 DESKTOP_FILE="$APP_DIR/bili-dl.desktop"
 
 mkdir -p "$APP_DIR"

@@ -17,7 +17,7 @@ import WebGate from './components/WebGate.vue';
 import './styles/fluent.scss';
 import './styles/layout.scss';
 
-const { nav, modalOpen, uiFrozen, init, dispose } = useAppState();
+const { nav, modalOpen, uiFrozen, nativeDecorations, init, dispose } = useAppState();
 
 // 顶栏切换页面时把内容区滚回顶部；桌面端各页面自带滚动容器，这里
 // 只影响手机端唯一的 .content 滚动容器（对不滚动的容器赋值无副作用）。
@@ -91,9 +91,9 @@ onBeforeUnmount(() => {
   <div
     v-else-if="ready"
     class="app-shell"
-    :class="{ 'modal-open': modalOpen, 'frozen': uiFrozen, 'web-mode': IS_WEB, 'opaque': PLATFORM_OPAQUE }"
+    :class="{ 'modal-open': modalOpen, 'frozen': uiFrozen, 'web-mode': IS_WEB, 'opaque': PLATFORM_OPAQUE, 'native-decorations': nativeDecorations }"
   >
-    <TitleBar v-if="!IS_WEB" />
+    <TitleBar v-if="!IS_WEB && !nativeDecorations" />
     <div class="body">
       <NavPane :web-logout-action="IS_WEB ? logoutWeb : undefined" />
       <main ref="contentEl" class="content">
@@ -157,6 +157,12 @@ onBeforeUnmount(() => {
 
 // Web 模式没有 TitleBar，需自行留出顶部边距，避免内容贴住浏览器地址栏。
 .app-shell.web-mode .body {
+  padding-top: 12px;
+}
+
+// Linux / Win7 兼容版 / 鸿蒙使用系统原生标题栏，应用内没有自绘 TitleBar，
+// 内容区同样需要顶部留白，避免页面标题贴住原生标题栏。
+.app-shell.native-decorations .body {
   padding-top: 12px;
 }
 

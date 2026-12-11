@@ -202,7 +202,7 @@ $setupOnly = [bool]$selection.SetupOnly
 $archList = @(Split-Values -Values $selection.Arch)
 $typeList = @(Split-Values -Values $selection.Type)
 $forward = @($selection.Forward)
-$validArchs = @('x64', 'i386', 'arm64', 'armhf', 'riscv64', 'loongarch64', 'all')
+$validArchs = @('x64', 'i386', 'arm64', 'armhf', 'riscv64', 'loongarch64', 'arm64-hw', 'all')
 $validTypes = @('deb', 'rpm', 'tgz', 'all')
 
 # Concurrency: CLI > environment variable > auto (build.sh derives from CPU/memory).
