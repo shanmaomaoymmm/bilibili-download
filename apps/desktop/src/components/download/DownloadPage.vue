@@ -66,6 +66,20 @@ function onTabChange(e: Event) {
   fluent-tab {
     min-width: 0;
   }
+
+  // WebView2 109（winlegacy 包）不支持 CSS Anchor Positioning，Fluent 3.2.5
+  // 把下划线整块写在 `@supports (anchor-name: --a)` 内，老内核只会显示整块高亮。
+  // 用外层 !important 覆盖 tab shadow DOM 里的 :host([aria-selected])::after，
+  // 把高亮改画成底部指示线；新内核走 Fluent 原生动画，不受这里影响。
+  @supports not ((anchor-name: --a) and (text-size-adjust: auto)) {
+    fluent-tab[aria-selected='true']::after {
+      inset: auto var(--tabIndicatorInsetInline) 0 !important;
+      height: var(--strokeWidthThicker, 2px) !important;
+      margin: 0 !important;
+      background-color: var(--colorCompoundBrandStroke, #0f6cbd) !important;
+      pointer-events: none;
+    }
+  }
 }
 .back-bar {
   margin-bottom: 16px;

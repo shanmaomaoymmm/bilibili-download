@@ -24,6 +24,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { ROOT, CACHE, resolveArch, winlegacyPaths, clangEnvFor } from './config.mjs';
+import { setWindowConfig } from '../lib/ensure-window-config.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ARCH = resolveArch();
@@ -54,18 +55,8 @@ function main() {
 
   let built = false;
   try {
-    // 2. 临时改窗口配置为不透明 + 原生装饰
-    const conf = JSON.parse(readFileSync(CONF, 'utf8'));
-    let changed = 0;
-    for (const w of (conf.app?.windows ?? [])) {
-      for (const k of ['transparent', 'shadow', 'noRedirectionBitmap']) {
-        if (k in w) { w[k] = false; changed++; }
-      }
-      // Win7 兼容版由 Windows 画标题栏/边框/阴影/缩放热区，应用不自绘窗口装饰。
-      w.decorations = true;
-    }
-    writeFileSync(CONF, JSON.stringify(conf, null, 2));
-    log(`临时关闭 ${changed} 处透明/阴影/无重定向位图配置，并开启原生窗口装饰`);
+    // 2. 临时切到「不透明 + 原生装饰」。与 Linux 打包链共用预设，避免手写字段遗漏。
+    setWindowConfig('native', log);
 
     // 3. 增量编译 GUI
     // 必须带 --features custom-protocol：否则编译成开发版，前端 URL 指向
@@ -80,9 +71,11 @@ function main() {
     if (!existsSync(BUILT_EXE)) throw new Error(`编译产物不存在: ${BUILT_EXE}`);
     built = true;
   } finally {
-    // 4. 无论成功失败都恢复配置
-    writeFileSync(CONF, readFileSync(CONF_BAK));
-    log('已恢复原 tauri.conf.json（Win10 版保持透明窗口）');
+    // 4. 无论成功失败都恢复通用版自绘配置。
+    //    不能恢复「备份时的配置」：若上一次构建中断残留了 native 预设，
+    //    照原样恢复会让后续通用 Windows/macOS 包编译出无材质、非自绘窗口。
+    setWindowConfig('default', log);
+    log('已恢复通用版 tauri.conf.json（自绘窗口 + 透明材质）');
   }
 
   if (!built) throw new Error('编译未完成');
