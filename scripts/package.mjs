@@ -5,17 +5,18 @@
  *   pnpm package:windows                         # 当前架构的安装版 + 绿色版
  *   pnpm package:windows -- --arch all           # 全部架构
  *   pnpm package:windows -- --arch arm64         # 只打 arm64
- *   pnpm package:windows -- --type portable      # 只打绿色版
+ *   pnpm package:windows -- --type portable      # 只打内置环境绿色版
+ *   pnpm package:windows -- --type portable-noenv # 只打不带包内环境绿色版
+ *   pnpm package:windows -- --type msi            # 只打 MSI 安装版
  *   pnpm package:windows -- --type all           # 全部包类型
- *   pnpm package:windows -- --portable-only      # 兼容旧写法：只重建绿色版
+ *   pnpm package:windows -- --portable-only      # 兼容旧写法：只重建内置环境绿色版
  *
  * 产物命名：
  *   releases/bili-dl_<version>_win_x64_setup.exe
+ *   releases/bili-dl_<version>_win_x64_setup.msi
  *   releases/bili-dl_<version>_win_x64_portable.zip
- *   releases/bili-dl_<version>_win_x86_setup.exe
- *   releases/bili-dl_<version>_win_x86_portable.zip
- *   releases/bili-dl_<version>_win_arm64_setup.exe
- *   releases/bili-dl_<version>_win_arm64_portable.zip
+ *   releases/bili-dl_<version>_win_x64_portable-noenv.zip
+ *   （x86 / arm64 同规则）
  *
  * 每个包都内置 GUI 可执行文件、Rust CLI 可执行文件、bili-dl.json 标记和
  * 英文名 CLI-USAGE.md，解压/安装后可直接运行 GUI 与 CLI，无需 Node.js。
@@ -40,6 +41,7 @@ import { createHash } from 'node:crypto';
 import { buildTrimmedFFmpeg } from './build-ffmpeg.mjs';
 import { currentArch, parseSelection, preferredType } from './lib/package-selection.mjs';
 import { ensureTransparentWindowConfig } from './lib/ensure-window-config.mjs';
+import { buildMsiInstaller } from './windows-installer.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -182,14 +184,18 @@ function pathsFor(arch, triple) {
   const stage = path.join(RELEASES, `.stage-${VERSION}-${arch}-${stamp}`);
   const runtime = path.join(stage, 'runtime');
   const portable = path.join(stage, `bili-dl_${VERSION}_win_${arch}`);
+  const slim = path.join(stage, `bili-dl_${VERSION}_win_${arch}_noenv`);
   const config = path.join(ROOT, 'scripts', `.tauri-package-${arch}.json`);
   return {
     stage,
     runtime,
     portable,
+    slim,
     config,
     setup: path.join(RELEASES, `bili-dl_${VERSION}_win_${arch}_setup.exe`),
+    msi: path.join(RELEASES, `bili-dl_${VERSION}_win_${arch}_setup.msi`),
     zip: path.join(RELEASES, `bili-dl_${VERSION}_win_${arch}_portable.zip`),
+    slimZip: path.join(RELEASES, `bili-dl_${VERSION}_win_${arch}_portable-noenv.zip`),
     triple,
     arch,
   };
@@ -200,7 +206,9 @@ function clean(p, types) {
   // 只清理本轮要重建的类型，避免只要绿色版时误删已有的安装版（反之亦然）。
   const outputs = [p.config];
   if (types.includes('setup')) outputs.push(p.setup);
+  if (types.includes('msi')) outputs.push(p.msi);
   if (types.includes('portable')) outputs.push(p.zip);
+  if (types.includes('portable-noenv')) outputs.push(p.slimZip);
   // 大体积 zip 走系统回收站可能被安全策略拦截；改为移到缓存备份目录让位，不删除数据。
   const backupDir = path.join(DEPS_CACHE, 'old-releases');
   for (const f of outputs) {
@@ -220,7 +228,7 @@ function clean(p, types) {
 }
 
 /** 复制 Rust CLI 可执行文件与发布包标记。 */
-function stageCli(p) {
+function stageCli(p, includeFfmpeg = true) {
   const src = path.join(releaseDir(p.triple), CLI_NAME);
   if (!existsSync(src)) throw new Error(`找不到 Rust CLI: ${src}`);
   const dest = path.join(p.runtime, CLI_NAME);
@@ -249,10 +257,13 @@ function stageCli(p) {
   // （Tauri NSIS 默认 downloadBootstrapper），内置反而浪费体积并绕过系统更新。
 
   // 开箱即用：打包时由源码生成裁剪版 FFmpeg（x64/x86/arm64），安装版与绿色版共享。
-  const ffmpeg = buildTrimmedFFmpeg(p.arch);
-  copyFileSync(ffmpeg.exe, path.join(p.runtime, 'ffmpeg.exe'));
-  copyFileSync(ffmpeg.license, path.join(p.runtime, 'FFMPEG-LICENSE.txt'));
-  log(`[${p.arch}] 内置裁剪版 FFmpeg: ${path.relative(ROOT, ffmpeg.exe)}`);
+  // 只打「不带包内环境绿色版」时跳过，避免为了一个轻量包编译 FFmpeg。
+  if (includeFfmpeg) {
+    const ffmpeg = buildTrimmedFFmpeg(p.arch);
+    copyFileSync(ffmpeg.exe, path.join(p.runtime, 'ffmpeg.exe'));
+    copyFileSync(ffmpeg.license, path.join(p.runtime, 'FFMPEG-LICENSE.txt'));
+    log(`[${p.arch}] 内置裁剪版 FFmpeg: ${path.relative(ROOT, ffmpeg.exe)}`);
+  }
 }
 
 /** Tauri 打包时把 runtime 原样放到安装目录根，与 GUI 可执行文件同级。 */
@@ -301,6 +312,32 @@ function buildGuiRelease(p) {
   log(`[${p.arch}] GUI: ${path.relative(ROOT, exe)}`);
 }
 
+/** 生成不含 WebView2 / FFmpeg 的暂存目录，供轻量绿色版与 MSI 安装版共用。 */
+function buildSlimStage(p) {
+  cpSync(p.runtime, p.slim, { recursive: true, dereference: true });
+  const exe = path.join(releaseDir(p.triple), GUI_NAME);
+  if (!existsSync(exe)) throw new Error(`找不到 GUI 可执行文件: ${exe}`);
+  copyFileSync(exe, path.join(p.slim, GUI_NAME));
+  log(`[${p.arch}] 无环境暂存目录: ${path.relative(ROOT, p.slim)}`);
+}
+
+/** 从目录打包成 zip（不含顶层目录）。 */
+function zipDir(source, dest) {
+  const sevenZip = [
+    path.join(process.env.ProgramFiles ?? 'C:\\Program Files', '7-Zip', '7z.exe'),
+    path.join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', '7-Zip', '7z.exe'),
+  ].find(existsSync);
+  if (sevenZip) {
+    run(sevenZip, ['a', '-tzip', '-mx=5', dest, '.'], { cwd: source, shell: false });
+  } else {
+    const quoted = (v) => `'${v.replace(/'/g, "''")}'`;
+    const command = `Compress-Archive -Path ${quoted(`${source}\\*`)} `
+      + `-DestinationPath ${quoted(dest)} -Force`;
+    run('powershell.exe', ['-NoProfile', '-Command', command], { shell: false });
+  }
+  if (!existsSync(dest)) throw new Error(`zip 未生成: ${dest}`);
+}
+
 function buildPortable(p) {
   cpSync(p.runtime, p.portable, { recursive: true, dereference: true });
   const exe = path.join(releaseDir(p.triple), GUI_NAME);
@@ -313,23 +350,7 @@ function buildPortable(p) {
   cpSync(wv2, path.join(p.portable, 'webview2'), { recursive: true, dereference: true });
   log(`[${p.arch}] 绿色版内置 WebView2 运行时: ${path.relative(ROOT, wv2)}`);
 
-  // 包内含 WebView2 运行时（近 1 GB 小文件），Compress-Archive 极慢；
-  // 优先用 7-Zip（压缩率与速度都更好），未安装时回退系统 PowerShell。
-  const sevenZip = [
-    path.join(process.env.ProgramFiles ?? 'C:\\Program Files', '7-Zip', '7z.exe'),
-    path.join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', '7-Zip', '7z.exe'),
-  ].find(existsSync);
-  if (sevenZip) {
-    // 从 portable 目录内压缩所有内容（不含顶层目录），与 Compress-Archive 的 `\\*` 行为一致。
-    run(sevenZip, ['a', '-tzip', '-mx=5', p.zip, '.'], { cwd: p.portable, shell: false });
-  } else {
-    const quoted = (v) => `'${v.replace(/'/g, "''")}'`;
-    const command = `Compress-Archive -Path ${quoted(`${p.portable}\\*`)} `
-      + `-DestinationPath ${quoted(p.zip)} -Force`;
-    run('powershell.exe', ['-NoProfile', '-Command', command], { shell: false });
-  }
-
-  if (!existsSync(p.zip)) throw new Error('绿色版 zip 未生成');
+  zipDir(p.portable, p.zip);
   log(`[${p.arch}] 绿色版: ${path.relative(ROOT, p.zip)}`);
 }
 
@@ -374,7 +395,8 @@ if (rawArgs.some((a) => a === '--help' || a === '-h')) {
     '用法: pnpm package:windows -- [选项]',
     '',
     '  --arch <x64|x86|arm64|all>    默认当前架构；all 为全部架构',
-    '  --type <setup|portable|all>   默认 setup（安装包）；all 为安装包 + 绿色版',
+    '  --type <setup|msi|portable|portable-noenv|all>',
+    '                                默认 setup（NSIS 安装包）；all 打全部四种',
     '  --portable-only               兼容旧写法，等价于 --type portable',
     '环境变量:',
     '  CARGO_TARGET_DIR         隔离 Rust 构建目录（出现旧指纹时可用）',
@@ -390,15 +412,19 @@ if (rawArgs.some((a) => a === '--help' || a === '-h')) {
 const legacyPortableOnly = rawArgs.includes('--portable-only');
 const selection = parseSelection(rawArgs.filter((a) => a !== '--portable-only'), {
   archValues: Object.keys(ARCH_TARGETS),
-  typeValues: ['setup', 'portable'],
-  typeAliases: { installer: 'setup', nsis: 'setup', exe: 'setup', zip: 'portable' },
+  typeValues: ['setup', 'msi', 'portable', 'portable-noenv'],
+  typeAliases: {
+    installer: 'setup', nsis: 'setup', exe: 'setup', zip: 'portable',
+    slim: 'portable-noenv', noenv: 'portable-noenv', light: 'portable-noenv',
+  },
   defaultArch: currentArch('win32'),
   defaultType: preferredType('win32'),
 });
 if (selection.rest.length) throw new Error(`未知参数: ${selection.rest.join(', ')}`);
 const archs = selection.archs.includes('all') ? Object.keys(ARCH_TARGETS) : selection.archs;
+const ALL_TYPES = ['setup', 'msi', 'portable', 'portable-noenv'];
 const types = selection.types.includes('all')
-  ? ['setup', 'portable']
+  ? ALL_TYPES
   : (legacyPortableOnly && !selection.explicitType ? ['portable'] : selection.types);
 
 if (process.platform !== 'win32') {
@@ -461,23 +487,46 @@ for (const arch of archs) {
       }
     }
     run('cargo', ['build', '-p', 'bili-cli', '--release', '--target', triple], { env: cliEnv });
-    stageCli(p);
     const wantSetup = types.includes('setup');
+    const wantMsi = types.includes('msi');
     const wantPortable = types.includes('portable');
+    const wantSlim = types.includes('portable-noenv');
+    // 轻量绿色版不内置 FFmpeg；其余形态都需要，避免无意义地编译裁剪版。
+    stageCli(p, types.some((t) => t !== 'portable-noenv'));
     if (wantSetup) {
       writeTauriPackageConfig(p);
       buildInstaller(p);
     }
-    if (wantPortable) {
-      // 只打绿色版时 tauri 不会产出 GUI，需单独 cargo 构建；
-      // 同时打安装包时复用 buildInstaller 已产出的 GUI 可执行文件。
+    if (wantMsi || wantSlim || wantPortable) {
+      // 只打绿色版 / MSI 时 tauri 不会产出 GUI，需单独 cargo 构建；
+      // 同时打 NSIS 安装包时复用 buildInstaller 已产出的 GUI 可执行文件。
       if (!wantSetup) buildGuiRelease(p);
-      buildPortable(p);
     }
+    if (wantMsi || wantSlim) buildSlimStage(p);
+    if (wantMsi) {
+      buildMsiInstaller({
+        staging: p.slim,
+        output: p.msi,
+        version: VERSION,
+        arch,
+        productName: 'Bilibili Downloader',
+        installDirName: 'bilidler',
+      });
+    }
+    if (wantSlim) {
+      zipDir(p.slim, p.slimZip);
+      log(`[${arch}] 无环境绿色版: ${path.relative(ROOT, p.slimZip)}`);
+    }
+    if (wantPortable) buildPortable(p);
     results.push({
       arch,
       ok: true,
-      files: [wantSetup ? p.setup : null, wantPortable ? p.zip : null].filter(Boolean),
+      files: [
+        wantSetup ? p.setup : null,
+        wantMsi ? p.msi : null,
+        wantPortable ? p.zip : null,
+        wantSlim ? p.slimZip : null,
+      ].filter(Boolean),
       stage: p.stage,
     });
   } catch (err) {

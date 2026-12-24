@@ -710,7 +710,7 @@ export class TauriBridge {
   }
 
   private qualityToQn(token: string): number {
-    const map: Record<string, number> = { 'auto': 80, '360': 16, '480': 32, '720': 64, '1080': 80, '1080+': 112, '4k': 120 };
+    const map: Record<string, number> = { 'auto': 80, '360': 16, '480': 32, '720': 64, '1080': 80, '1080+': 112, '4k': 120, '8k': 127 };
     return map[token] ?? 80;
   }
 

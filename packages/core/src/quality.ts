@@ -1,7 +1,7 @@
 /**
  * 清晰度档位解析。
  *
- * 用户-facing 档位：360 / 480 / 720 / 1080 / 1080+ / 4k
+ * 用户-facing 档位：360 / 480 / 720 / 1080 / 1080+ / 4k / 8k
  * 不填（或 0 / auto）= 取该视频实际可下载的最高规格。
  *
  * B站 qn 代码与档位对应：
@@ -13,14 +13,14 @@
  * 「帧率默认最高」：同档内把高帧率变体排在前面（74 优先于 64，116 优先于 80）。
  */
 
-export type QualityToken = '360' | '480' | '720' | '1080' | '1080+' | '4k';
+export type QualityToken = '360' | '480' | '720' | '1080' | '1080+' | '4k' | '8k';
 
 export type QualityChoice =
   | { mode: 'auto' }
   | { mode: 'fixed'; token: QualityToken };
 
 export const QUALITY_TOKENS: readonly QualityToken[] = [
-  '360', '480', '720', '1080', '1080+', '4k',
+  '360', '480', '720', '1080', '1080+', '4k', '8k',
 ];
 
 /** 每个档位的主 qn（用于升级判定与旧数字兼容）。 */
@@ -31,6 +31,7 @@ export const QUALITY_MAIN_QN: Record<QualityToken, number> = {
   '1080': 80,
   '1080+': 112,
   '4k': 120,
+  '8k': 127,
 };
 
 /** 同档候选 qn，按优先级排列：高帧率 / 高规格在前。 */
@@ -42,6 +43,7 @@ const VARIANTS: Record<QualityToken, number[]> = {
   '1080': [116, 80],
   '1080+': [116, 112],
   '4k': [120, 125, 126],
+  '8k': [127],
 };
 
 /** 旧数字 qn → 档位。 */
@@ -56,7 +58,7 @@ const QN_TO_TOKEN: Record<number, QualityToken> = {
   120: '4k',
   125: '4k',
   126: '4k',
-  127: '4k',
+  127: '8k',
 };
 
 /** 解析 -q / config.quality。非法输入给出可选值列表。 */
@@ -76,7 +78,7 @@ export function parseQuality(input?: string | number | null): QualityChoice {
     // 旧版非标准数字：向上找到第一个不低于它的档位（等价于「填错升一格」）
     const up = QUALITY_TOKENS.find((t) => QUALITY_MAIN_QN[t] >= n);
     if (up) return { mode: 'fixed', token: up };
-    return { mode: 'fixed', token: '4k' };
+    return { mode: 'fixed', token: '8k' };
   }
 
   throw new Error(
@@ -108,7 +110,7 @@ export function qualityLabel(choice: QualityChoice): string {
   if (choice.mode === 'auto') return '自动最高';
   const labels: Record<QualityToken, string> = {
     '360': '360P', '480': '480P', '720': '720P',
-    '1080': '1080P', '1080+': '1080P+', '4k': '4K',
+    '1080': '1080P', '1080+': '1080P+', '4k': '4K', '8k': '8K',
   };
   return labels[choice.token];
 }

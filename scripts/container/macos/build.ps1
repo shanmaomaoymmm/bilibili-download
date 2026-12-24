@@ -10,7 +10,7 @@
 
 .PARAMETER Args
   All arguments are forwarded to build.sh, e.g.:
-    -Args @('--arch','arm64','x64','--version','0.1.0')
+    -Args @('--arch','arm64','x64','--version','0.1.1')
     -Args @('--rebuild-image')
     -Args @('--network','none')
 #>
@@ -27,7 +27,7 @@ if (-not $Distro) { $Distro = 'bili-dl-builder' }
 
 if ($args -contains '-Help' -or $args -contains '--help' -or $args -contains '-H') {
   Write-Host 'Usage:'
-  Write-Host '  pwsh -File scripts/container/macos/build.ps1 -Args @("--arch","arm64","x64","--version","0.1.0")'
+  Write-Host '  pwsh -File scripts/container/macos/build.ps1 -Args @("--arch","arm64","x64","--version","0.1.1")'
   Write-Host '  pwsh -File scripts/container/macos/build.ps1 -Args @("--rebuild-image")'
   Write-Host '  pwsh -File scripts/container/macos/build.ps1 -Args @("--network","none")'
   exit 0

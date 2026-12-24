@@ -14,11 +14,14 @@ export const IS_WEB = !('__TAURI_INTERNALS__' in window) && !('__TAURI__' in win
 /** 鸿蒙端由 ArkWeb 注入原生桥；桌面 Tauri 与远程浏览器都没有该对象。 */
 export const IS_HARMONY = !IS_WEB && typeof (window as any).__BiliNative !== 'undefined';
 
+/** 兼容版（老旧 Windows + Supermium 社区内核）也注入 __BiliNative，但平台标签应显示 Windows。 */
+export const IS_COMPAT = IS_HARMONY && typeof (window as any).__BILI_COMPAT__ !== 'undefined';
+
 export type OsPlatform = 'windows' | 'macos' | 'linux' | 'harmony' | 'web';
 
 /** 当前运行平台：决定标题栏样式、窗口材质与「自动」主题色是否可用。 */
 export const OS_PLATFORM: OsPlatform = IS_HARMONY
-  ? 'harmony'
+  ? (IS_COMPAT ? 'windows' : 'harmony')
   : IS_WEB
     ? 'web'
     : /Mac/i.test(navigator.userAgent)

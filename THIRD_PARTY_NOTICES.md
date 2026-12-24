@@ -45,7 +45,23 @@
 
 ---
 
-## 2. 其他依赖
+## 2. Supermium（compat 兼容版浏览器内核）
+
+`bili-dl_<版本>_wincompat_<arch>_portable.zip` 内置 Supermium 150 r2.02 便携版（x86/x64 各一份，`chrome.exe` 文件版本 `150.0.7871.255`），作为 XP / Vista / Win7 共用的社区 Chromium 内核。本项目不修改 Supermium 二进制，只以 `--app=` 启动本地页面并通过回环桥调用 CLI。
+
+| 项目 | 说明 |
+|---|---|
+| 上游 | [win32ss/supermium](https://github.com/win32ss/supermium)，release `v150-r2.02` |
+| 二进制版权声明 | Copyright 2026 Legacy Software Corporation. All rights reserved. |
+| 许可 | Chromium BSD-style（BSD-3-Clause 变体） |
+| 许可证全文 | `third_party/supermium/SUPERMIUM-LICENSE.txt`，并随 compat 包以 `SUPERMIUM-LICENSE.txt` 分发 |
+| 获取方式 | 打包脚本下载并校验官方 release 的 `supermium_150_{32,64}_nonsetup.zip` |
+
+Chromium 与 Supermium 的商标、版权与许可归各自权利人所有；本文件不构成授权转让。
+
+---
+
+## 3. 其他依赖
 
 项目通过 Cargo（Rust）与 pnpm（Node.js）拉取的构建/运行依赖，各自遵循其声明的许可证；依赖清单见 `Cargo.lock` 与 `pnpm-lock.yaml`。这些依赖通常在构建期解析，不作为独立二进制随发布包分发（FFmpeg 除外，见上）。
 
@@ -54,5 +70,5 @@
 ## 说明
 
 - 本文件提供第三方组件的「显著声明」。各组件许可证全文随对应平台的分发产物提供。
-- 若你是下游分发者，升级 FFmpeg 或任一依赖版本时，请同步更新本文件与随包文本。
+- 若你是下游分发者，升级 FFmpeg、Supermium 或任一依赖版本时，请同步更新本文件与随包文本。
 - 本文件是合规说明，不构成法律意见；上架应用市场前建议由法务复核。

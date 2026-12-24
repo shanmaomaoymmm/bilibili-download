@@ -28,7 +28,7 @@ pub fn detect() -> PlatformInfo {
 
 /// 读取当前 Windows 的内部版本号；读取失败时返回 0，回退到通用 Windows。
 #[cfg(target_os = "windows")]
-fn current_windows_build() -> u32 {
+pub(crate) fn current_windows_build() -> u32 {
     use winreg::enums::HKEY_LOCAL_MACHINE;
     use winreg::RegKey;
 

@@ -27,7 +27,7 @@ export interface RunOptions {
   kind?: InputKind;
   dir?: string;
   concurrency?: number;
-  /** 清晰度档位字符串（360/480/720/1080/1080+/4k）或旧数字 qn；不填=自动最高。 */
+  /** 清晰度档位字符串（360/480/720/1080/1080+/4k/8k）或旧数字 qn；不填=自动最高。 */
   quality?: string | number;
   /** 视频编码优先级：avc（默认）/ hevc / av1，可传多个按顺序回退。 */
   codec?: Codec | Codec[] | string | string[];

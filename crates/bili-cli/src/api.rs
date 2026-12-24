@@ -196,7 +196,7 @@ impl BiliApi {
             .map(|a| a.iter().filter(|v| v.get("id").and_then(Value::as_u64).unwrap_or(0) > 0 && (v.get("baseUrl").or_else(|| v.get("base_url"))).is_some()).collect())
             .unwrap_or_default();
         let auds = d.get("dash").and_then(|x| x.get("audio")).and_then(Value::as_array).cloned().unwrap_or_default();
-        let order = ["360", "480", "720", "1080", "1080+", "4k"];
+        let order = ["360", "480", "720", "1080", "1080+", "4k", "8k"];
         let mut qset: Vec<String> = Vec::new();
         let mut cset: Vec<String> = Vec::new();
         for v in &vids {
@@ -222,6 +222,7 @@ impl BiliApi {
                 Some("1080") => 4,
                 Some("1080+") => 5,
                 Some("4k") => 6,
+                Some("8k") => 7,
                 _ => 0,
             };
             idx * 1_000_000_000 + v.get("bandwidth").and_then(Value::as_u64).unwrap_or(0)

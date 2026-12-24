@@ -76,7 +76,7 @@ export class BiliService {
       const vids = (dash['video'] as Array<Record<string, Object>>) ?? [];
       const auds = (dash['audio'] as Array<Record<string, Object>>) ?? [];
 
-      const qOrder: Array<string> = ['360', '480', '720', '1080', '1080+', '4k'];
+      const qOrder: Array<string> = ['360', '480', '720', '1080', '1080+', '4k', '8k'];
       const qSet: Array<string> = [];
       const cSet: Array<string> = [];
       let bestBandwidth: number = 0;
@@ -118,7 +118,7 @@ export class BiliService {
   }
 
   private qnToToken(id: number): string {
-    const map: Record<number, string> = { 16: '360', 32: '480', 64: '720', 80: '1080', 112: '1080+', 120: '4k', 127: '4k' };
+    const map: Record<number, string> = { 16: '360', 32: '480', 64: '720', 80: '1080', 112: '1080+', 120: '4k', 125: '4k', 126: '4k', 127: '8k' };
     return map[id] ?? '';
   }
 

@@ -4,7 +4,7 @@
 # 故 rpm 用 rpmbuild 从便携版 tar.gz 的内容手工组装，BuildArch 为 loongarch64。
 set -uo pipefail
 
-VERSION="$(node -p "require('./package.json').version" 2>/dev/null || echo 0.1.0)"
+VERSION="$(node -p "require('./package.json').version" 2>/dev/null || echo 0.1.1)"
 ARCH=loongarch64
 PKG_ARCH=loong64
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

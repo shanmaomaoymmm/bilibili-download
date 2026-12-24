@@ -27,7 +27,7 @@ export interface PageInspection {
   cid: number;
   part: string;
   duration: number;
-  /** 可用清晰度档位 token（如 360/480/720/1080/1080+/4k），从实际流推导。 */
+  /** 可用清晰度档位 token（如 360/480/720/1080/1080+/4k/8k），从实际流推导。 */
   qualities: string[];
   /** 可用编码（avc/hevc/av1）。 */
   codecs: Codec[];
@@ -212,7 +212,7 @@ export class BiliApi {
     const audio: any[] = d.dash?.audio || [];
 
     // 可用档位 token（去重、按档位顺序）
-    const tokenOrder = ['360', '480', '720', '1080', '1080+', '4k'];
+    const tokenOrder = ['360', '480', '720', '1080', '1080+', '4k', '8k'];
     const qset = new Set<string>();
     for (const v of vids) {
       const t = qnToToken(Number(v.id));
@@ -230,7 +230,7 @@ export class BiliApi {
 
     // 取最高档、码率最高的视频流估算大小：带宽(bps) × 秒 / 8 / 1024 / 1024
     const best = [...vids].sort((a, b) => {
-      const QA: Record<string, number> = { '360': 16, '480': 32, '720': 74, '1080': 116, '1080+': 120, '4k': 126 };
+      const QA: Record<string, number> = { '360': 16, '480': 32, '720': 74, '1080': 116, '1080+': 120, '4k': 126, '8k': 127 };
       const qa = qnToToken(Number(a.id)), qb = qnToToken(Number(b.id));
       return (QA[qb || ''] || 0) - (QA[qa || ''] || 0) || (b.bandwidth || 0) - (a.bandwidth || 0);
     })[0];

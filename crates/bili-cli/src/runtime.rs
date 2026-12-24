@@ -22,7 +22,7 @@ use crate::resolver::{detect_kind, resolve};
 use crate::types::Config;
 
 #[derive(Parser, Debug)]
-#[command(name = "bili-dl", version = "0.1.0", about = "Portable Bilibili downloader")]
+#[command(name = "bili-dl", version = "0.1.1", about = "Portable Bilibili downloader")]
 pub struct Cli {
     #[arg(long, global = true)]
     json: bool,
@@ -51,6 +51,13 @@ pub struct Cli {
     /// 启动 Web 远程服务（可复用桌面端界面，手机同局域网访问）。
     #[arg(short = 's', long, global = true)]
     serve: bool,
+    /// 启动兼容版本机服务：只绑 127.0.0.1、端口 0 由系统分配真随机端口、无鉴权。
+    /// 供 Supermium 以 --app= 加载同一份 Vue dist 使用，与 --serve 互斥。
+    #[arg(long, global = true, conflicts_with = "serve")]
+    serve_local: bool,
+    /// 兼容版把实际监听端口写入该文件，供 launcher 轮询。
+    #[arg(long, global = true)]
+    port_file: Option<String>,
     /// Web 远程端口，默认 2636。
     #[arg(long, global = true, default_value_t = 2636)]
     port: u16,
@@ -197,6 +204,9 @@ pub async fn run_with_args(
 
     if cli.serve {
         return crate::web::serve(cli.port).await;
+    }
+    if cli.serve_local {
+        return crate::web::serve_local(cli.port, cli.port_file.as_deref()).await;
     }
 
     let command = cli

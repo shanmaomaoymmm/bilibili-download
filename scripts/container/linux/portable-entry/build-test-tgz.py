@@ -19,7 +19,7 @@ import time
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
 RELEASES = os.path.join(ROOT_DIR, 'releases')
 ENTRY_DIR = os.path.dirname(os.path.abspath(__file__))
-VERSION = '0.1.0'
+VERSION = '0.1.1'
 ARCH = 'x64'
 # 正式包内的顶层目录带版本号；test 包改成不带版本号的固定名，
 # 这样升级时解压到同一位置即可覆盖，已安装的桌面快捷方式路径也不会失效。

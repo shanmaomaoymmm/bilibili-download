@@ -6,6 +6,7 @@
  */
 import mpl from './assets/legal/LICENSE-MPL-2.0.txt?raw';
 import thirdParty from './assets/legal/THIRD_PARTY_NOTICES.md?raw';
+import supermiumLicense from './assets/legal/supermium/SUPERMIUM-LICENSE.txt?raw';
 import ffmpegNotice from './assets/legal/ffmpeg/NOTICE.md?raw';
 import ffmpegLgpl from './assets/legal/ffmpeg/FFmpeg-LGPL-2.1.txt?raw';
 import freetype from './assets/legal/ffmpeg/FreeType-FTL.txt?raw';
@@ -34,6 +35,7 @@ export const projectLicense: LicenseDoc = {
 /** 第三方组件声明与许可证全文。 */
 export const thirdPartyDocs: LicenseDoc[] = [
   { id: 'notices', title: '第三方组件声明', subtitle: '组件清单、版本与上游地址', text: thirdParty },
+  { id: 'supermium', title: 'Supermium / Chromium', subtitle: 'compat 兼容版社区内核（BSD-style）', text: supermiumLicense },
   { id: 'ffmpeg-notice', title: 'FFmpeg 随包声明', subtitle: 'ffmpeg-for-HarmonyOS v0.3.2 / FFmpeg 7.1.1', text: ffmpegNotice },
   { id: 'ffmpeg-lgpl', title: 'FFmpeg LGPL-2.1', subtitle: 'libav* 动态库 / 裁剪版 ffmpeg', text: ffmpegLgpl },
   { id: 'freetype', title: 'FreeType FTL', subtitle: '静态链接依赖', text: freetype },

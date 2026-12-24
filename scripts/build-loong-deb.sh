@@ -4,7 +4,7 @@
 # 故 deb 用 dpkg-deb 从便携版 tar.gz 的内容手工组装；架构字段用 Debian 官方名 loong64。
 set -uo pipefail
 
-VERSION="$(node -p "require('./package.json').version" 2>/dev/null || echo 0.1.0)"
+VERSION="$(node -p "require('./package.json').version" 2>/dev/null || echo 0.1.1)"
 ARCH=loongarch64
 DEB_ARCH=loong64
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

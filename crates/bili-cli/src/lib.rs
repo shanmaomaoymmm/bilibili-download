@@ -1,6 +1,7 @@
 pub mod api;
 pub mod auth;
 pub mod codec;
+pub(crate) mod compat_http;
 pub mod collection;
 pub mod config;
 pub mod download;
@@ -8,6 +9,8 @@ pub mod gui_config;
 pub mod http;
 pub mod i18n;
 pub mod inspect;
+#[cfg(target_os = "windows")]
+pub(crate) mod legacy_http;
 pub mod naming;
 pub mod paths;
 pub mod platform;

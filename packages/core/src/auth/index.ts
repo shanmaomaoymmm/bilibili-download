@@ -161,7 +161,7 @@ export async function authenticate(
 
   reporter.log('未检测到登录态。扫码登录可解锁更高清晰度与大会员内容。', 'warn');
   reporter.log('游客模式限制：', 'warn');
-  reporter.log('  · 最高约 480P，无法获取 120/4K/杜比视界', 'warn');
+  reporter.log('  · 最高约 480P，无法获取 4K/8K/杜比视界', 'warn');
   reporter.log('  · 充电专属、大会员视频不可下载', 'warn');
   reporter.log('  · 列表接口更易触发风控，可能需要重试', 'warn');
 

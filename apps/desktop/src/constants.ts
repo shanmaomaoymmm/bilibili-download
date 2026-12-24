@@ -29,6 +29,7 @@ export const QUALITY_OPTIONS: Option<string>[] = [
   { value: '1080', label: '1080P' },
   { value: '1080+', label: '1080P+' },
   { value: '4k', label: '4K' },
+  { value: '8k', label: '8K' },
 ];
 
 export const QUALITY_LABEL_MAP: Record<string, string> = {
@@ -39,6 +40,7 @@ export const QUALITY_LABEL_MAP: Record<string, string> = {
   '1080': '1080P',
   '1080+': '1080P+',
   '4k': '4K',
+  '8k': '8K',
 };
 
 export const CODEC_OPTIONS: Option<Codec>[] = [

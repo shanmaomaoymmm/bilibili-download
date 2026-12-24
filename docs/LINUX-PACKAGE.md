@@ -58,7 +58,7 @@ Linux 版窗口完全由桌面环境的窗口管理器接管：编译期把 `tau
 
 包根目录的 `bili-desktop` / `bili-dl` 是 shell 入口脚本，真正 ELF 为同名 `.bin`。入口脚本 source `portable-launch.sh`，按包所在目录设置 `GST_PLUGIN_PATH`、`GSETTINGS_SCHEMA_DIR`、`XDG_DATA_DIRS`、`SSL_CERT_FILE`、`GST_REGISTRY`（注册表缓存落在 `$HOME/.cache/bili-dl/`），切到包根目录，再用包内动态加载器（`lib/ld-linux-*`）以 `--library-path lib` 启动真实 ELF，让加载器与 libc 都来自包内、版本自洽——因此老系统也能运行，不依赖宿主 glibc。包内主程序与 WebKit helper 另用 `patchelf --force-rpath --set-rpath '$ORIGIN/lib'` 指向同级 `lib/`（用 DT_RPATH 而非 DT_RUNPATH，确保间接依赖也能解析）。ELF interpreter 保持系统默认：内核不展开 interpreter 里的 `$ORIGIN`，强行改写会导致任何系统都无法执行。
 
-**老系统（glibc < 2.34，如银河麒麟 V10 SP1 / glibc 2.31）直接用 `./bili-desktop` 启动即可**：入口脚本用包内动态加载器启动主程序，并在首次运行时把 WebKit helper 自动包装为走包内加载器（幂等，重复运行不再改动）；该包装对新系统同样生效，因为包内二进制可能是比宿主更新的 glibc 版本（如 Ubuntu 24.04 的 2.39 对应包内要求 2.41），不包装会崩。包内也已补齐 `libpthread.so.0` 等 glibc 转发存根，避免回退到系统旧库触发 `GLIBC_PRIVATE` 符号冲突。同时在构建镜像里补装 `libgles2` / `libgbm1`，由依赖收集脚本把 `libGLESv2.so.2` 等软件图形栈打进包内，因此 VMware 未开启 3D 的银河麒麟 V10 SP1 也能显示窗口。实测 CLI 输出 `bili-dl 0.1.0`，GUI 窗口标题为 `Bilibili Downloader`。
+**老系统（glibc < 2.34，如银河麒麟 V10 SP1 / glibc 2.31）直接用 `./bili-desktop` 启动即可**：入口脚本用包内动态加载器启动主程序，并在首次运行时把 WebKit helper 自动包装为走包内加载器（幂等，重复运行不再改动）；该包装对新系统同样生效，因为包内二进制可能是比宿主更新的 glibc 版本（如 Ubuntu 24.04 的 2.39 对应包内要求 2.41），不包装会崩。包内也已补齐 `libpthread.so.0` 等 glibc 转发存根，避免回退到系统旧库触发 `GLIBC_PRIVATE` 符号冲突。同时在构建镜像里补装 `libgles2` / `libgbm1`，由依赖收集脚本把 `libGLESv2.so.2` 等软件图形栈打进包内，因此 VMware 未开启 3D 的银河麒麟 V10 SP1 也能显示窗口。实测 CLI 输出 `bili-dl 0.1.1`，GUI 窗口标题为 `Bilibili Downloader`。
 
 WebKitGTK release 版会把 `WebKitNetworkProcess` / `WebKitWebProcess` / `WebKitGPUProcess` 的查找目录写死在库里，且不读环境变量覆盖。打包时会把这些辅助进程和 injected bundle 收进包内 `webkit/`，把库里的绝对路径改写为相对路径 `webkit/`。因为 `bili-desktop` 入口脚本会切到包根目录，所以 WebKit 子进程能被正确找到。
 
@@ -238,7 +238,7 @@ export MSYS2_ARG_CONV_EXCL='*'   # Git Bash 不要把 Windows 路径转成 /c/..
    ./lib/ld-linux-x86-64.so.2 --library-path ./lib ./bili-dl --version
    ```
 
-   预期输出 `bili-dl 0.1.0`。
+   预期输出 `bili-dl 0.1.1`。
 
 4. GUI 验证（必须带 `-interactive` 才能拿到 `DISPLAY`）：
 
@@ -253,7 +253,15 @@ export MSYS2_ARG_CONV_EXCL='*'   # Git Bash 不要把 Windows 路径转成 /c/..
 
 调试结束后删除客户机 `/tmp/bili-kylin`、`/tmp/bili-dl-x64.tar.gz` 与 `/tmp/kylin-*.log`，不留系统级改动。
 
-## 7. 相关文件
+## 7. AppImage 与麒麟 deb（从 tar.gz 派生）
+
+`scripts/linux-appimage.mjs` 不重新交叉编译，直接消费已产出的自包含 tar.gz：
+
+- AppImage：把整个 `bilidler/` 放进 `AppDir/usr/opt/bilidler`，根 `AppRun` 调用原入口脚本；构建时预置 WebKit helper 包装脚本，避免运行时在只读挂载里改写。运行时文件从 AppImageKit `continuous` 渠道下载并缓存到 `.deps-cache/appimage/`。官方仅提供 `x86_64` / `i686` / `aarch64` / `armhf` 四种 runtime，所以 riscv64 与 loong64 没有 AppImage（脚本显式跳过，不伪造）。
+- 麒麟 deb：仅 `arm64-hw`，以 `Architecture: arm64` 生成，内容安装到 `/usr/lib/bilidler`，`bili-desktop` / `bili-dl` 包装脚本放在 `/usr/bin/`，与通用 deb 的目录约定一致；包名仍为 `bilibili-downloader`。
+- 入口：`pnpm package:linux:extensions`、`pnpm package:linux:appimage`、`pnpm package:linux:hw-deb`；`package:all` 默认在 Linux 本体之后执行，可用 `--skip-linux-extensions` 跳过。
+
+## 8. 相关文件
 
 ```
 scripts/container/
@@ -270,6 +278,7 @@ scripts/container/
   wsl-builder.config.json  随机密码（gitignore，不提交）
 scripts/
   package-linux.mjs    deb/rpm/tar.gz 构建（tgz 额外接入 FFmpeg 与依赖收集）
+  linux-appimage.mjs   从 tar.gz 派生 AppImage 与麒麟 arm64-hw deb
   ffmpeg-build-linux.sh   裁剪版 FFmpeg 交叉编译（供 tgz 内置）
   setup-loong-sysroot.sh   loong64 sysroot 构建
   build-loong-deb.sh   loong64 deb 手工构造

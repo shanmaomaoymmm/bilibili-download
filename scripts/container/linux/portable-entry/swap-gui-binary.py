@@ -15,7 +15,7 @@ import tarfile
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
 RELEASES = os.path.join(ROOT_DIR, 'releases')
-TEST_TAR = os.path.join(RELEASES, 'bili-dl_0.1.0_test_linux_x64_portable.tar.gz')
+TEST_TAR = os.path.join(RELEASES, 'bili-dl_0.1.1_test_linux_x64_portable.tar.gz')
 TMP_TAR = TEST_TAR + '.new'
 SUMS = os.path.join(RELEASES, 'SHA256SUMS')
 MEMBER = 'bili-dl/bili-desktop.bin'

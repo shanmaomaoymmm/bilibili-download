@@ -1,15 +1,16 @@
 use crate::i18n::{tr, trf};
 use anyhow::{anyhow, Result};
 
-pub const TOKENS: [&str; 6] = ["360", "480", "720", "1080", "1080+", "4k"];
-const MAIN_QN: [u64; 6] = [16, 32, 64, 80, 112, 120];
-const VARIANTS: [&[u64]; 6] = [
+pub const TOKENS: [&str; 7] = ["360", "480", "720", "1080", "1080+", "4k", "8k"];
+const MAIN_QN: [u64; 7] = [16, 32, 64, 80, 112, 120, 127];
+const VARIANTS: [&[u64]; 7] = [
     &[16],
     &[32],
     &[74, 64],
     &[116, 80],
     &[116, 112],
     &[120, 125, 126],
+    &[127],
 ];
 
 #[derive(Debug, Clone)]
@@ -34,7 +35,7 @@ pub fn parse_quality(input: Option<&str>) -> Result<QualityChoice> {
         if let Some(i) = MAIN_QN.iter().position(|q| *q >= n) {
             return Ok(QualityChoice::Fixed(TOKENS[i].into()));
         }
-        return Ok(QualityChoice::Fixed("4k".into()));
+        return Ok(QualityChoice::Fixed("8k".into()));
     }
     Err(anyhow!(trf("无效清晰度 \"{}\"，可选：{}（不填=自动最高）", &[("__0", (input.unwrap_or("")).to_string()), ("__1", (TOKENS.join(" / ")).to_string())])))
 }
@@ -72,7 +73,8 @@ pub fn token_from_qn(qn: u64) -> Option<&'static str> {
         64 | 74 => Some("720"),
         80 => Some("1080"),
         112 | 116 => Some("1080+"),
-        120 | 125 | 126 | 127 => Some("4k"),
+        120 | 125 | 126 => Some("4k"),
+        127 => Some("8k"),
         _ => None,
     }
 }
@@ -87,6 +89,7 @@ pub fn label(choice: &QualityChoice) -> String {
             "1080" => "1080P",
             "1080+" => "1080P+",
             "4k" => "4K",
+            "8k" => "8K",
             _ => t,
         }
         .into(),

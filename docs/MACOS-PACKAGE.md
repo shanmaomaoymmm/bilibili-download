@@ -89,7 +89,7 @@ bash scripts/container/macos/build.sh
 bash scripts/container/macos/prepare-deps.sh
 
 # 只打 Apple Silicon，指定版本
-bash scripts/container/macos/build.sh --arch arm64 --version 0.1.0
+bash scripts/container/macos/build.sh --arch arm64 --version 0.1.1
 
 # 强制重建镜像 / 只看会执行什么
 bash scripts/container/macos/build.sh --rebuild-image
@@ -217,8 +217,8 @@ Mac 侧验收（**只能由用户人工完成，不得声称已验证**）：
 - 已落地：适配代码、容器 Dockerfile、依赖预下载脚本、WSL/Windows 入口、Linux 容器内主构建脚本、本方案文档。
 - **完整构建已成功**：在 WSL 专用发行版 `bili-dl-builder` 中实测 `docker_run_exit=0`，阶段 A–H 全部 `[OK]`。
   三架构 × 两种格式共 6 个产物全部产出：
-  - `bili-dl_0.1.0_macos_{arm64,x64,universal}_setup.dmg`（Zapp 生成，9.3M / 9.8M / 19M）
-  - `bili-dl_0.1.0_macos_{arm64,x64,universal}_portable.zip`（8.9M / 9.4M / 18M）
+  - `bili-dl_0.1.1_macos_{arm64,x64,universal}_setup.dmg`（Zapp 生成，9.3M / 9.8M / 19M）
+  - `bili-dl_0.1.1_macos_{arm64,x64,universal}_portable.zip`（8.9M / 9.4M / 18M）
   - `SHA256SUMS`（6 条，全部 `sha256sum -c` 通过）、`BUILD_REPORT.md`、`INSTALL-macOS.txt`
 - 静态校验：3 个 DMG 尾部 `koly` trailer magic 正确；签名由 `rcodesign print-signature-info` 逐架构校验通过；
   universal 主二进制与 sidecar 均为 `Mach-O universal binary with 2 architectures [x86_64, arm64]`；

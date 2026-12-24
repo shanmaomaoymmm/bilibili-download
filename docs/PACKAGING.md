@@ -1,14 +1,15 @@
 # 打包与发布
 
-本项目可为 Windows / Linux / macOS / HarmonyOS 四个平台产出安装包与绿色版。所有产物输出到仓库根目录的 `releases/`（该目录被 Git 忽略，仅保留 `.gitkeep`；`SHA256SUMS`、`BUILD_REPORT.md` 与全部产物都是本地交付物，不提交）。
+本项目可为 Windows / Linux / macOS / HarmonyOS 四个平台产出安装包与绿色版。当前版本的产物输出到仓库根目录的 `releases/`；历史版本整体迁到 `releases/history/<版本号>/`（包、发版说明与当时的 `SHA256SUMS` 一起归档）。`releases/` 被 Git 忽略，仅保留 `.gitkeep`；`SHA256SUMS`、`BUILD_REPORT.md` 与全部产物都是本地交付物，不提交。
 
 ## 全平台一键打包
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm package:all                         # Windows + winlegacy 兼容版 + Linux + macOS + HarmonyOS
+pnpm package:all                         # Windows + compat 兼容版 + Linux + macOS + HarmonyOS
 pnpm package:all -- --skip-macos         # 跳过 macOS
-pnpm package:all -- --skip-win7          # 跳过 winlegacy 兼容版
+pnpm package:all -- --skip-compat        # 跳过 compat 兼容版（旧名 --skip-win7 同义）
+pnpm package:all -- --skip-linux-extensions # 只跳过 AppImage / 麒麟 deb 派生步骤
 pnpm package:all -- --reset-wsl          # 删除旧专用 WSL，重建镜像后全量打包
 pnpm package:all -- --harmony-mode=debug # 鸿蒙打 debug 包
 ```
@@ -19,11 +20,11 @@ pnpm package:all -- --harmony-mode=debug # 鸿蒙打 debug 包
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm package:all                    # Windows + winlegacy + Linux + macOS + HarmonyOS
+pnpm package:all                    # Windows + compat + Linux + macOS + HarmonyOS
 pnpm package:all -- --network=host  # 容器 pnpm/cargo 缓存缺包时，放行网络在线补齐
 ```
 
-只重打 Linux（19 个产物：6 架构 × deb/rpm/tgz + 麒麟 `arm64-hw` tgz）：
+只重打 Linux 本体（19 个产物：6 架构 × deb/rpm/tgz + 麒麟 `arm64-hw` tgz；AppImage 与麒麟 deb 是随后从 tar.gz 派生的步骤）：
 
 ```bash
 pnpm package:linux:all              # 默认断网，依赖缓存齐全时最快
@@ -38,7 +39,7 @@ node scripts/package-unix.mjs linux --arch all --type all --network host
 
 前置依赖：Node.js ≥ 20 + pnpm、Rust、MSYS2（Windows）、WSL2（Linux/macOS 打包用）与 DevEco Studio（鸿蒙打包用）。`package:all` 只做串联与前置检查，各平台脚本仍可单独运行；它会自动创建/复用专用 WSL 与 Docker 镜像，自动构建桌面前端，按需补齐 MSYS2 包和 Rust target。`--reset-wsl` 会清除旧 WSL 与镜像，用于验证全新环境下可复现打包。
 
-完整跑一遍共 **32 个发布文件**：Windows 6 个（x64/x86/arm64 各 setup + portable）、winlegacy 兼容版 2 个（x64/x86 绿色版）、Linux 19 个（amd64/i386/arm64/armhf/riscv64/loong64 各 deb/rpm/tar.gz 共 18 个 + 麒麟专用 arm64-hw tar.gz 1 个）、macOS 6 个（x64/arm64/universal 各 dmg/zip，保留各自平台习惯命名）、HarmonyOS 1 个（arm64 HAP）。用 `--skip-win7` 则回到 30 个。`package:all` 在所有平台结束后统一汇总 `SHA256SUMS`，覆盖全部产物。
+完整跑一遍共 **50 个发布文件**：Windows 12 个（x64/x86/arm64 各 NSIS exe、MSI、内置环境绿色版、不带环境绿色版）、compat 兼容版 6 个（x64/x86 各绿色版 + NSIS exe + MSI）、Linux 25 个（amd64/i386/arm64/armhf/riscv64/loong64 各 deb/rpm/tar.gz 共 18 个 + 麒麟 arm64-hw tar.gz 1 个 + AppImage 5 个 + 麒麟 arm64-hw deb 1 个）、macOS 6 个（x64/arm64/universal 各 dmg/zip，保留各自平台习惯命名）、HarmonyOS 1 个（arm64 HAP）。用 `--skip-compat` 减 6 个，用 `--skip-linux-extensions` 减 6 个。`package:all` 在所有平台结束后统一汇总 `SHA256SUMS`，覆盖 `releases/` 根目录下全部产物（不递归 history）。
 
 产物文件名中的架构用**目标系统的平台架构名**：Windows `x86`/`x64`/`arm64`，Linux 用 Debian 风格的 `i386`/`amd64`/`arm64`/`armhf`/`riscv64`/`loong64`（外加麒麟专用 `arm64-hw`）。CLI `--arch` 参数仍用内部标识（Linux `x64`/`loongarch64` 等），与产物名不同。
 
@@ -48,7 +49,7 @@ node scripts/package-unix.mjs linux --arch all --type all --network host
 
 - `pnpm package` 打**当前平台 + 当前架构**；`pnpm package:windows` 只打 Windows。
 - `--arch` 默认当前架构，`all` 为全部架构（Windows: x64/x86/arm64；Linux: x64/i386/arm64/armhf/riscv64/loongarch64；macOS: x64/arm64/universal）。
-- `--type` 默认当前系统最优先的包类型（Debian→deb，RHEL 系→rpm，Windows→setup，macOS→dmg），`all` 为全部类型；也接受 `installer` / `portable` 通用别名。
+- `--type` 默认当前系统最优先的包类型（Debian→deb，RHEL 系→rpm，Windows→setup，macOS→dmg），`all` 为全部类型；也接受 `installer` / `portable` 通用别名。Windows 额外支持 `msi` 与 `portable-noenv`（别名 `slim` / `noenv`）。
 - Linux / macOS 只打本机架构时不使用 Docker，直接调用宿主工具链；跨架构或 `all` 才走容器。
 - `pnpm package:linux` / `pnpm package:macos` 会自动识别运行环境：Windows 上走 WSL，Linux 上直接执行 `build.sh`；`--mode=wsl|direct` 可覆盖，`--dry-run` 只看命令。Linux 下直接用原生交叉打包脚本仍是 `pnpm package:linux:native`。
 
@@ -66,13 +67,14 @@ pnpm package x64          # 只打指定架构
 pnpm package x64 arm64    # 打多个指定架构
 ```
 
-产物每个架构各一套：
+产物每个架构各四种：
 
-- `bili-dl_<版本>_win_x64_setup.exe` / `bili-dl_<版本>_win_x64_portable.zip`
-- `bili-dl_<版本>_win_x86_setup.exe` / `bili-dl_<版本>_win_x86_portable.zip`
-- `bili-dl_<版本>_win_arm64_setup.exe` / `bili-dl_<版本>_win_arm64_portable.zip`
+- `bili-dl_<版本>_win_<arch>_setup.exe`（NSIS 安装版）
+- `bili-dl_<版本>_win_<arch>_setup.msi`（WiX MSI 安装版）
+- `bili-dl_<版本>_win_<arch>_portable.zip`（内置环境绿色版）
+- `bili-dl_<版本>_win_<arch>_portable-noenv.zip`（不带环境绿色版）
 
-`setup.exe` 是 NSIS 安装版（默认当前用户安装到 `%LOCALAPPDATA%\bilidler`，无空格，无需管理员权限）；`portable.zip` 是绿色版，解压即用，请放在可写目录。每个架构的包内容一致，都包含 GUI 可执行文件、Rust CLI 可执行文件、`bili-dl.json` 标记文件和英文名 `CLI-USAGE.md`（源码见 `CLI-USAGE.md`）；两者的 WebView2 策略不同。**不需要在本机安装 Node.js**。GUI 直接双击 exe；CLI 在包根目录执行 `bili-dl.exe --help`。GUI 与 CLI 共用包内 `data\`，登录一次两边都可用。
+`<arch>` 为 `x64` / `x86` / `arm64`。两种安装版都装到 `%LOCALAPPDATA%\bilidler`（无空格、无需管理员权限），只是封装格式不同；`portable.zip` 内置 WebView2 与 FFmpeg，`portable-noenv.zip` 两者均不内置（调用系统 WebView2，合流需要在设置里指定系统 FFmpeg）。命令行入口是 `pnpm package:windows -- --type <setup|msi|portable|portable-noenv|all>`，单独命令见 `package:windows:msi` / `package:windows:portable-noenv`。绿色版解压即用，请放在可写目录。每个架构的包内容一致，都包含 GUI 可执行文件、Rust CLI 可执行文件、`bili-dl.json` 标记文件和英文名 `CLI-USAGE.md`（源码见 `CLI-USAGE.md`）；两者的 WebView2 策略不同。**不需要在本机安装 Node.js**。GUI 直接双击 exe；CLI 在包根目录执行 `bili-dl.exe --help`。GUI 与 CLI 共用包内 `data\`，登录一次两边都可用。
 
 > **绿色版完全离线开箱即用**：绿色版内置 WebView2 固定版本运行时（`webview2\`，GUI 自动读取，不依赖系统常青版、无需联网引导）与 FFmpeg（`ffmpeg.exe`，DASH 合流用；打包时由源码生成裁剪版，x64/x86/arm64 均内置），包体约 300–400 MB/架构。**安装版不带 WebView2，调用系统 WebView2**（Tauri NSIS 默认引导行为：系统已装常青版则直接用，缺失时安装器联网引导安装），但同样内置裁剪版 FFmpeg。两种形态的 CLI 都静态链接 CRT，无需安装 VC++ 2015-2022 Redistributable。首次构建绿色版会下载并缓存 WebView2 固定运行时到 `.deps-cache\`（约 350–420 MB/架构，可复用）；首次打包 FFmpeg 会在 `.deps-cache\ffmpeg-src\` 下载源码并按架构编译，后续复用缓存。
 
@@ -82,18 +84,24 @@ Windows 打包还需本机 **MSYS2**（默认 `C:\msys64`，可用 `MSYS2_HOME` 
 
 > 绿色版的 `data\`、`download\` 都写在解压目录；安装版写在 `%LOCALAPPDATA%\bilidler\`（**无空格**，避免命令行/脚本路径加引号的麻烦；开始菜单与卸载项显示名仍是 `Bilibili Downloader`）。安装目录名由自定义 NSIS 模板 `scripts/nsis-installer.nsi` 的 `INSTALL_DIR_NAME` 定义，通过临时配置的 `bundle.windows.nsis.template` 注入；改目录名只需改这一处。用自定义模板是 Tauri 2 不支持 `installDir` 配置字段的替代方案，其余安装行为（当前用户安装、WebView2 引导、卸载器）与官方模板一致。`pnpm package` 每轮使用独立的 `.stage-*` 临时目录，成功后自动清理；设置 `BILI_KEEP_STAGE=1` 可保留用于排查。
 
-### Windows 兼容版（winlegacy）
+### Windows 兼容版（compat: XP / Vista / Win7 一套线）
 
-`package:all` 在 Windows 通用版之后会自动构建 x64 与 x86 两个兼容版绿色包（产物 `bili-dl_<版本>_winlegacy_x64_portable.zip`、`bili-dl_<版本>_winlegacy_x86_portable.zip`）；单独构建用 `pnpm package:winlegacy`（或只打单架构：`pnpm package:winlegacy:x64` / `pnpm package:winlegacy:x86`），跳过用 `pnpm package:all -- --skip-win7`。它依赖已有的同架构 `bili-dl_<版本>_win_<arch>_portable.zip`，因此只在 Windows 本机、且未跳过 Windows 阶段时构建。
+`package:all` 在 Windows 通用版之后会自动构建 x64 与 x86 兼容版，每个架构三种形态：绿色版 `bili-dl_<版本>_wincompat_<arch>_portable.zip`、NSIS 安装版 `..._setup.exe`、MSI 安装版 `..._setup.msi`。单独构建用 `pnpm package:compat`（或只打单架构：`pnpm package:compat:x64` / `pnpm package:compat:x86`）；已有绿色包时可用 `pnpm package:compat:installers` 只重建安装版；跳过用 `pnpm package:all -- --skip-compat`（旧参数 `--skip-win7` 同义）。它不依赖通用版 zip，直接复用同一份桌面 Vue dist 并注入 `compat-bridge.js`。
 
-Win7 与 Win8/10 的系统 API 差异较大，该包做了四处兼容处理（详见 `scripts/win7-compat/`）：
+兼容版不再内置 WebView2，改为一套社区内核与桥接：
 
-- **GUI 不透明 + 原生装饰构建**：Win7 上 `transparent:true` + `noRedirectionBitmap:true` 会导致 tao 创建窗口失败，因此用 `win7-compat` feature 临时关闭透明/阴影/无重定向位图、开启 `decorations:true`（标题栏/边框/缩放交给系统），编译后自动恢复通用版配置并使用独立 target 目录，不影响通用版。
-- **PE 导入表改写**：`bcryptprimitives!ProcessPrng` 等 Win8+ 才有的导入改向 `bili_compat.dll`，`GetSystemTimePreciseAsFileTime` 降级为 `GetSystemTimeAsFileTime`。`bili_compat.dll` 必须随 exe 同目录分发。
-- **WebView2 109 固定运行时**：109.0.1518.78 是最后一个支持 Win7 的版本，按架构替换通用版内置的 158；首次构建会下载并校验 x64/x86 CAB（缓存在 `.deps-cache\webview2-<arch>-109.cab`）。
-- **提示逻辑**：Win10+ 用户误用该包时首次启动会提示改用通用版；「前往下载通用版」按钮打开 `UPGRADE_DOWNLOAD_URL`（`apps/desktop/src-tauri/src/main.rs`），正式发布页为 `https://github.com/shanmaomaoymmm/bilibili-download/releases/`。
+- **Supermium 150 社区 Chromium**：x86/x64 便携包各缓存于 `.deps-cache\supermium-150-<arch>.zip`，首次构建下载并校验 SHA256。它支持 XP/Vista/Win7，实测 UA 为 Chrome/150。
+- **系统窗口管理器**：`bili-desktop.exe` 启动 Supermium `--app=` 后创建标准 Win32 `WS_OVERLAPPEDWINDOW`，按进程 ID 找到浏览器窗口并作为子窗口上移，隐藏 Chromium 自绘标题栏；标题栏、按钮、边框、拖动与缩放均由系统绘制。前端注入桥后 `nativeDecorations=true`，不渲染自绘 `TitleBar`。外壳通过包内 `app.ico`（BMP 格式，兼容 XP）设置标题栏与任务栏图标；`TOP_GAP=8` 只负责隐藏自绘标题栏，标题栏与页面内容之间的可见留白由 compat 桥注入的 24px 正文内边距提供。
+- **XP 字体**：launcher 用 `GetVersionEx` 判断 XP，在 URL 附 `?bili-xp=1`；桥脚本据此注入黑体样式（SimHei），只覆盖页面大字号标题与 `--font-display`，避免 XP 回退到宋体后大字发虚。
+- **本机回环桥**：CLI 的 `--serve-local` 只绑 `127.0.0.1`，端口由系统分配并写入临时文件；前端 `invoke` 走 `/api/compat/invoke`，事件走 `/api/events`，复用鸿蒙同款 `NativeRuntime` 语义。
+- **XP 服务后端**：tokio/mio 在 XP 的 Winsock 路径会报 10041/10022，因此 compat 服务用 `std::net::TcpListener` 阻塞线程（`crates/bili-cli/src/compat_http.rs`），命令仍在 tokio runtime 内执行。
+- **XP/Vista 出站 HTTPS**：reqwest/hyper 的 socket2 建 socket 同样在老系统报 WSAEINVAL(10022)，解析链接与下载 API 全失败；`crates/bili-cli/src/legacy_http.rs` 用 `std::net::TcpStream` + rustls(ring) + webpki-roots 的同步 GET 绕开 tokio/socket2，按 Windows build < 7600 自动切换（`http.rs::use_legacy_http`），Win7+ 与通用版不变。关键点是 `feed_tls` 必须循环消费一次 TCP read 里的全部 TLS 记录，否则响应体截断。XP 实机解析链接 5/5 通过。
+- **PE 导入表改写**：CLI 先按 Win7 规则改写，x86 再按 XP 规则把高版本系统 DLL 改向无 CRT 的 `bx.dll`，并把 PE 系统版本降到 5.1；x64 附带 `bili_compat.dll`。x86 的关键是补齐 `CoTaskMemFree` forwarder，否则 XP 加载阶段就会报 `0xC0000139`。
+- **无 CRT 本地程序**：`bx.dll` 与 `bili-desktop.exe` 均用 `/NODEFAULTLIB /ENTRY:... /GS-` 编译，避免静态 CRT 反向导入 XP 缺失的 `Fls*` 等 API；launcher 额外把 PE 版本降到 5.1。
 
-该包是面向老系统的兼容形态，不是默认发布形态；x86 包用于 32 位 Windows 7，需在真实环境验证。前置依赖为 Visual Studio（含 MSVC x64/x86 工具链与 Windows 10 SDK）、Python 3 与 7-Zip。x86 编译时 `ring` 的 C 代码自动改用 VS 自带 x64 主机 clang，避免 MSVC cl.exe 交叉编译挂起。
+安装版沿用无空格目录约定：NSIS 与 MSI 都把内容装到 `%LOCALAPPDATA%\bilidler`；两者都从同一份绿色包内容生成（`scripts/windows-installer.mjs`），不会二次组装。NSIS 使用 MUI2 标准向导（欢迎 → 许可协议 → 选择组件 → 安装目录 → 安装 → 完成），每页可取消并有中止警告；开始菜单与桌面快捷方式是两个独立可勾选组件，安装目录可手动输入或用「浏览」选择。许可文本写入为 UTF-16LE(BOM)，避免中文乱码；快捷方式显式引用包内 `app.ico`；卸载前先关闭本应用进程。MSI 通过嵌入的 `compat-close.exe` 在 `InstallValidate` 前按安装目录关闭本应用的启动器、CLI 与 Supermium 子进程，避免 files in use 卡死；WiX 同时创建开始菜单与桌面快捷方式并引用嵌入图标。安装版需要 NSIS 与 WiX 3.14 工具链，脚本优先使用 Tauri 缓存目录，缺失时自动下载官方包到 `.deps-cache\`。
+
+该包是面向老系统的兼容形态，不是默认发布形态。x86 包已在 XP、Vista x64、Win7 x64 三个系统实测通过，x64 包已在 Vista x64、Win7 x64 复验通过：CLI `--version`、本机服务启动、完整 GUI 渲染、系统原生窗口装饰均正常。前置依赖为 Visual Studio（含 MSVC x64/x86 工具链与 Windows 10 SDK）、Python 3 与 7-Zip。x86 编译时 `ring` 的 C 代码自动改用 VS 自带 x64 主机 clang，避免 MSVC cl.exe 交叉编译挂起。
 
 Windows 入口 `build.ps1` 同时支持 Windows PowerShell 5.1 与 PowerShell 7（`pwsh`）：
 
@@ -142,6 +150,21 @@ BILI_BUILD_JOBS=4 BILI_DOWNLOAD_JOBS=16 bash scripts/container/build.sh
 
 **tar.gz 是自包含绿色版**：顶层目录固定为 `bilidler`（无版本号，便于覆盖升级），真实 ELF 为 `bili-desktop.bin` / `bili-dl.bin`，对外入口是同名的 `bili-desktop` / `bili-dl` 脚本，自动走包内动态加载器并按需包装 WebKit helper（兼容银河麒麟等老系统）；包内内置目标架构的 GTK/WebKitGTK/GStreamer 运行库与数据（GSettings schema、图标、主题、MIME、字体、CA 证书）、WebKit 子进程与 injected bundle，以及裁剪版 FFmpeg，解压即用，无需安装 GTK/WebKit/GStreamer/FFmpeg/Node.js。入口脚本只用包内加载器，与宿主 glibc 版本无关；普通老系统（glibc < 2.34）直接 `./bili-desktop` 即可。**麒麟 Kirin 机器**（如 Kirin 9006C / 银河麒麟 V10 SP1 2503）请用 `arm64-hw` 包：它额外内置 Debian Mesa 25（`lib/dri/`）与 `libmesa17.so` 兼容 shim，入口自动 `LD_PRELOAD` 并强制软件渲染，解决系统 Mesa 依赖私有符号 `mesa_memcpy@GLIBC_2.17` 的启动崩溃；最小内核 ≥ 4.x、可用 X11/Wayland 会话，GPU 驱动/D-Bus/字体体验取决于宿主。
 
+### Linux 扩展包（AppImage / 麒麟 deb）
+
+`package:all` 在 Linux 本体打包完成后会从 tar.gz 派生扩展包，无需再次交叉编译：
+
+```bash
+pnpm package:linux:extensions          # 全部可支持架构的 AppImage + 麒麟 arm64-hw deb
+pnpm package:linux:appimage            # 只打 AppImage
+pnpm package:linux:hw-deb              # 只打麒麟 arm64-hw deb
+node scripts/linux-appimage.mjs --arch x64 --type appimage   # 单架构
+```
+
+- AppImage 产物为 `bili-dl_<版本>_linux_<arch>_portable.AppImage`，内部把完整 `bilidler/` 自包含树放进 `usr/opt/bilidler`，`AppRun` 调用原有入口脚本；WebKit helper 在构建阶段预置包装脚本，规避 AppImage 只读挂载。官方 AppImageKit 只提供 `x86_64` / `i686` / `aarch64` / `armhf` runtime，因此 **riscv64 与 loong64 没有上游 runtime，脚本明确跳过**，不生成伪 AppImage。
+- 麒麟专用 `bili-dl_<版本>_linux_arm64-hw_setup.deb` 从 `arm64-hw` tar.gz 生成，`Architecture: arm64`，内容安装到 `/usr/lib/bilidler`，`/usr/bin/bili-desktop` 与 `/usr/bin/bili-dl` 是包装脚本，桌面项与图标沿用包内资源。
+- 工具链由入口脚本在**宿主侧**自动从 GitHub 下载到 `.deps-cache/appimage/`（WSL 默认无外网），随后把 AppImage 工具复制到 `/tmp` 执行与解压，规避 Windows 盘符 `noexec`；`dpkg-deb` 缺失时报错（在构建镜像/WSL 中一定有）。
+
 完整设计、镜像分层、依赖来源与排障见 [LINUX-PACKAGE.md](./LINUX-PACKAGE.md)。
 
 ## macOS（纯 Linux 容器交叉打包）
@@ -149,7 +172,7 @@ BILI_BUILD_JOBS=4 BILI_DOWNLOAD_JOBS=16 bash scripts/container/build.sh
 ```bash
 # Linux / WSL：容器内交叉编译 + 自签 + dmg/zip，默认三架构
 bash scripts/container/macos/build.sh
-bash scripts/container/macos/build.sh --arch arm64 --version 0.1.0
+bash scripts/container/macos/build.sh --arch arm64 --version 0.1.1
 bash scripts/container/macos/build.sh --dry-run
 ```
 

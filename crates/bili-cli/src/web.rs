@@ -18,10 +18,10 @@ use crate::webauthn::{
     add_credential, clear_credentials, list_credentials, revoke_credential, rp_id_usable,
     update_counter, webauthn_for_request,
 };
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use axum::{
     body::Body,
-    extract::{Path, State},
+    extract::{Extension, Path, State},
     http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
     response::{sse::Event, IntoResponse, Response, Sse},
     routing::{get, post},
@@ -59,10 +59,16 @@ pub(crate) struct WebState {
     active_run: Arc<Mutex<Option<String>>>,
     /// 发往浏览器的事件总线（cli-line / cli-done）。
     tx: broadcast::Sender<String>,
+    /// 兼容版本机回环模式：只绑 127.0.0.1、无鉴权。所有端点直接放行。
+    local_only: bool,
 }
 
 impl WebState {
     fn new() -> Result<Self> {
+        Self::with_mode(false)
+    }
+
+    fn with_mode(local_only: bool) -> Result<Self> {
         ensure_layout()?;
         let (tx, _) = broadcast::channel(256);
         Ok(Self {
@@ -72,6 +78,7 @@ impl WebState {
             child: Arc::new(Mutex::new(None)),
             active_run: Arc::new(Mutex::new(None)),
             tx,
+            local_only,
         })
     }
 
@@ -110,11 +117,26 @@ pub struct NativeRuntime {
 
 impl NativeRuntime {
     pub fn new() -> Result<Self> {
+        Self::with_mode(false)
+    }
+
+    /// local=true 用于兼容版回环服务：WebState 跳过会话鉴权。
+    pub fn with_mode(local: bool) -> Result<Self> {
         Ok(Self {
-            state: Arc::new(WebState::new()?),
+            state: Arc::new(WebState::with_mode(local)?),
             cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             web: Mutex::new(None),
         })
+    }
+
+    #[allow(dead_code)] // 保留 axum 版 compat 路由的调试入口；XP 实际走 compat_http。
+    pub(crate) fn state_handle(&self) -> SharedState {
+        self.state.clone()
+    }
+
+    /// compat 专用 std::net 服务用：取出事件广播发送端，不暴露整个 WebState。
+    pub(crate) fn event_tx(&self) -> tokio::sync::broadcast::Sender<String> {
+        self.state.tx.clone()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<String> {
@@ -292,6 +314,10 @@ fn session_token(headers: &HeaderMap) -> Option<String> {
 }
 
 fn authorized(state: &SharedState, headers: &HeaderMap) -> bool {
+    // 兼容版本机回环模式：只在本机随机端口监听，无需会话鉴权。
+    if state.local_only {
+        return true;
+    }
     // 账户被 CLI / GUI 在另一个进程重置后，旧会话必须立即失效。
     if !load_config().map(|c| has_web_credentials(&c)).unwrap_or(false) {
         if let Ok(mut sessions) = state.sessions.lock() {
@@ -366,6 +392,15 @@ fn has_password() -> bool {
 
 async fn session_handler(State(state): State<SharedState>, headers: HeaderMap) -> Json<Value> {
     state.prune();
+    if state.local_only {
+        return Json(json!({
+            "firstRun": false,
+            "authenticated": true,
+            "local": true,
+            "expiresAt": null,
+            "webAuthnAvailable": false,
+        }));
+    }
     let cfg = load_config().ok();
     let authenticated = authorized(&state, &headers);
     let expires_at = if authenticated {
@@ -489,6 +524,29 @@ async fn invoke_handler(
             Json(json!({ "error": format!("{e:#}") })),
         )
             .into_response(),
+    }
+}
+
+/// 兼容版本机回环端点：入参是 JSON 字符串信封 `{"cmd":..,"args":..}`（与鸿蒙 NAPI 完全一致），
+/// 返回 `{ok:true,data}` / `{ok:false,error}`。命令走 NativeRuntime，与鸿蒙共用同一套语义，
+/// 包括进程内 run_cli（事件经 state.tx → SSE）、web_remote_* 与数据库命令。
+/// 只绑 127.0.0.1 的随机端口，无鉴权；鉴权由 `local_only` 的网络边界保证。
+#[allow(dead_code)] // axum 版参考实现；XP 实际走 compat_http::serve_invoke。
+async fn compat_invoke_handler(
+    Extension(runtime): Extension<Arc<NativeRuntime>>,
+    body: String,
+) -> Response {
+    let payload: Value = match serde_json::from_str(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return Json(json!({ "ok": false, "error": format!("非法请求信封: {e}") })).into_response();
+        }
+    };
+    let cmd = payload.get("cmd").and_then(Value::as_str).unwrap_or("");
+    let args = payload.get("args").cloned().unwrap_or_else(|| json!({}));
+    match runtime.invoke(cmd, &args).await {
+        Ok(data) => Json(json!({ "ok": true, "data": data })).into_response(),
+        Err(e) => Json(json!({ "ok": false, "error": format!("{e:#}") })).into_response(),
     }
 }
 
@@ -1110,7 +1168,7 @@ fn db_delete_tasks(ids: &[String]) -> Result<Value> {
 // 静态资源与视频文件
 // ---------------------------------------------------------------------------
 
-fn mime_for(path: &FsPath) -> &'static str {
+pub(crate) fn mime_for(path: &FsPath) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
         "html" => "text/html; charset=utf-8",
         "js" => "text/javascript; charset=utf-8",
@@ -1434,6 +1492,64 @@ pub async fn serve(port: u16) -> Result<()> {
     let (listener, port) = bind_web_listener(port).await?;
     println!("{}", trf("[bili-dl] Web 远程已启动：http://0.0.0.0:{port}", &[("port", (port).to_string())]));
     serve_listener(listener, state, std::future::pending()).await
+}
+
+/// 兼容版本机回环服务：只绑 127.0.0.1；port=0 时由系统分配真随机端口；无鉴权。
+/// 启动后把实际端口写入 port_file，供 launcher 轮询。命令走 NativeRuntime（鸿蒙同款），
+/// 前端注入 compat-bridge.js 后以为自己仍在 Tauri 中。
+pub async fn serve_local(port: u16, port_file: Option<&str>) -> Result<()> {
+    let runtime = Arc::new(NativeRuntime::with_mode(true).context("创建兼容版本机运行时失败")?);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    // XP 上 tokio/mio 的 socket 创建/接管路径会触发 10041/10022；
+    // compat 服务改用 std::net 的阻塞监听线程，命令执行仍复用 tokio runtime。
+    let listener = std::net::TcpListener::bind(addr)
+        .with_context(|| format!("绑定本机回环地址 {addr} 失败"))?;
+    let actual_port = listener.local_addr().context("读取本机监听端口失败")?.port();
+    if let Some(pf) = port_file {
+        if let Some(parent) = FsPath::new(pf).parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        std::fs::write(pf, actual_port.to_string()).context("写入端口文件失败")?;
+    }
+    println!(
+        "{}",
+        trf("[bili-dl] 兼容版本机服务已启动：http://127.0.0.1:{port}", &[("port", (actual_port).to_string())])
+    );
+    let events = runtime.event_tx();
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || crate::compat_http::serve_std(listener, events, runtime, handle))
+        .await
+        .context("compat 服务线程启动失败")?
+        .context("compat 服务运行失败")
+}
+
+/// compat 专用 router：与 serve_listener 共用静态资源/事件/文件路由，
+/// 但 invoke 端点换成走 NativeRuntime 的 `/api/compat/invoke`（鸿蒙同款信封）。
+#[allow(dead_code)] // axum 版参考实现；XP 实际走 compat_http::serve_std。
+async fn serve_compat_listener<F>(
+    listener: TcpListener,
+    state: SharedState,
+    runtime: Arc<NativeRuntime>,
+    shutdown: F,
+) -> Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let app = Router::new()
+        .route("/api/session", get(session_handler))
+        .route("/api/events", get(events_handler))
+        .route("/api/compat/invoke", post(compat_invoke_handler))
+        .route("/files/{*rel}", get(file_handler))
+        .fallback(static_handler)
+        .layer(Extension(runtime))
+        .with_state(state);
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await?;
+    Ok(())
 }
 
 /// 使用给定 WebState 与关闭信号运行服务，供进程内宿主（鸿蒙 NAPI）复用。

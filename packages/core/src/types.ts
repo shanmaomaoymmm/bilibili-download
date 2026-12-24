@@ -41,7 +41,7 @@ export interface Config {
   collectionDirTemplate: string;
   /** 并发数（worker 数）。 */
   concurrency: number;
-  /** 默认清晰度：360/480/720/1080/1080+/4k；0 或 "auto" = 实际最高档。兼容旧数字 qn。 */
+  /** 默认清晰度：360/480/720/1080/1080+/4k/8k；0 或 "auto" = 实际最高档。兼容旧数字 qn。 */
   quality: number | string;
   /** 视频编码优先级：单个值或列表，如 ['av1','hevc']，AVC 始终作为最后兜底。 */
   codec: Codec | Codec[];

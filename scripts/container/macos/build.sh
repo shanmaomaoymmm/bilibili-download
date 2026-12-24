@@ -12,7 +12,7 @@
 #   bash scripts/container/macos/build.sh --arch all --type all   # 三架构 + dmg/zip
 #   bash scripts/container/macos/build.sh --arch arm64            # 只打 Apple Silicon
 #   bash scripts/container/macos/build.sh --type portable         # 只打 zip
-#   bash scripts/container/macos/build.sh --version 0.1.0 --deployment-target 11.0
+#   bash scripts/container/macos/build.sh --version 0.1.1 --deployment-target 11.0
 #   bash scripts/container/macos/build.sh --rebuild-image         # 强制重建镜像
 #   bash scripts/container/macos/build.sh --network none          # 断网打包（需预热缓存）
 #   bash scripts/container/macos/build.sh --dry-run               # 只打印命令
